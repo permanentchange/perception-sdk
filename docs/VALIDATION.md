@@ -35,15 +35,30 @@ GitHub PR合并检查对象为该提交与main基线b4751aa的临时合并，两
 
 CI安装了yaml-cpp开发包，实际编译config.cpp并执行centerpoint_config，覆盖严格字段、重复键、路径解析、样例manifest及失败不覆盖原配置。该测试此前因本地依赖缺失未执行，现已由上述CI补足。CI没有编译CUDA源码、运行TensorRT/libspconv或验证模型。后续提交是否通过应查看对应Actions，不把一次CPU通过扩展为整个GPU链路通过。
 
+## 用户实机验证：SmartCudaa / x86_64（2026-12-01）
+
+以下根据用户提供的终端构建、ldd、CTest日志记录，非助手直接访问机器执行。源码基线 `e4c3afb6c447e4f5bc3d397d9c9148c381f730b9`，已包含第三方头文件 SYSTEM 修正。环境：Ubuntu 22.04.5、RTX 4090（测试命令选择物理 GPU 4 的 UUID，进程内逻辑设备0）、GCC 11.4、CMake 3.22.1、CUDA 12.8.61 / SM89、TensorRT 10.3.0.26、libspconv x86_64_cuda12.8、Protobuf 3.12.4、yaml-cpp 0.7。此前 CUDA 11.7 / TRT 8.6.1 的严格编译因 vendor header 警告失败；该组合尚未重新验收。
+
+| 项目 | 实际结果 |
+|---|---|
+| Release 严格警告，完整真实后端配置、编译、链接 | 成功；libperception.so、centerpoint_reference、centerpoint_voxel_demo、centerpoint_gpu_test 均生成 |
+| ldd | libcudart.so.12、libnvinfer.so.10、libnvinfer_plugin.so.10、libspconv.so 均解析到指定版本；无 not found |
+| centerpoint_core | Passed，0.00 s |
+| unavailable_contract | Passed，0.27 s |
+| centerpoint_config | Passed，0.01 s |
+| centerpoint_gpu | Passed，0.34 s（不是 Skipped） |
+| CTest | 4/4通过，总计0.61 s |
+
+以上通过真实后端编译和合成GPU算子门槛，未执行模型Engine加载、稀疏编码器前向、真实Head前向、Host/Device模型结果比较或性能验收。测试耗时不是推理延迟。CUDA 12.8/TRT 10.3 为实测候选组合，不宣称全部厂商兼容性或最终生产基线。
+
 ## 尚未执行的验收
 
 | 项目 | 原因/要求 |
 |---|---|
-| CUDA/TensorRT/libspconv后端编译 | 本地无相关编译/开发环境；CPU CI也未配置该环境 |
-| GPU合成单元测试 | 无GPU，不计为通过 |
+| CUDA 11.7 / TRT 8.6 严格构建复测 | 修复SYSTEM头文件后未在该组合重新编译 |
 | 同次真实Head CPU/GPU对照 | 无模型Engine/推理环境 |
 | 训练参考Golden Data/旧部署回归 | 未提供已核验参考输出 |
-| Ubuntu22.04 x86 GPU、Jetson Orin | 未实机执行 |
+| x86 GPU完整真实模型验收、Jetson Orin | x86构建及GPU合成单测已通过，模型与完整验收未完成；Orin尚未实测 |
 | GPU故障、真实多实例并发、长时资源/性能 | 未实测 |
 | GPU生产包、DEB正式发布 | 尚未验收，不发布 |
 
