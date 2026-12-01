@@ -13,6 +13,7 @@ class ITracker {
 public:
     virtual ~ITracker() = default;
 
+    // Recoverable errors preserve state; InvalidState requires Reset/recreation.
     [[nodiscard]] virtual Status Update(const DetectionResult& detections,
                                         const FrameContext& context,
                                         TrackingResult& result) = 0;

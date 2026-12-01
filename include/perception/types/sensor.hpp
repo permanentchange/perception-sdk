@@ -30,12 +30,12 @@ struct PointCloudView {
 };
 
 enum class PixelFormat : std::uint8_t { RGB8, BGR8, NV12 };
-enum class YuvMatrix : std::uint8_t { BT601, BT709 };
-enum class YuvRange : std::uint8_t { Limited, Full };
+enum class YuvMatrix : std::uint8_t { BT601, BT709, Unspecified };
+enum class YuvRange : std::uint8_t { Limited, Full, Unspecified };
 
 struct YuvColorInfo {
-    YuvMatrix matrix;
-    YuvRange range;
+    YuvMatrix matrix{YuvMatrix::Unspecified};
+    YuvRange range{YuvRange::Unspecified};
 };
 
 struct ImagePlane {

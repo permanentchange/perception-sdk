@@ -7,6 +7,7 @@
 #include <new>
 #include <set>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace perception {
@@ -59,13 +60,26 @@ Status cloud_ok(const PointCloudView& cloud, const FrameHeader& header) {
     if (!cloud.point_stride || !multiply(cloud.point_count, cloud.point_stride, bytes))
         return invalid("invalid point count/stride");
     std::set<std::string> fields;
-    for (const auto& f : cloud.fields) {
+    for (std::size_t i = 0; i < cloud.fields.size(); ++i) {
+        const auto& f = cloud.fields[i];
         const auto width = scalar_bytes(f.scalar_type);
-        if (f.name.empty() || !fields.insert(f.name).second || !width ||
+        const auto lower = [](char c) { return c >= 'a' && c <= 'z'; };
+        const bool valid_name = !f.name.empty() && lower(f.name.front()) &&
+            std::all_of(f.name.begin(), f.name.end(), [&](char c) {
+                return lower(c) || (c >= '0' && c <= '9') || c == '_';
+            });
+        if (!valid_name || !fields.insert(f.name).second || !width ||
             f.offset_bytes > cloud.point_stride || width > cloud.point_stride-f.offset_bytes)
             return invalid("invalid point field");
         if ((f.name == "x" || f.name == "y" || f.name == "z") && f.scalar_type != ScalarType::Float32)
             return unsupported("XYZ must be Float32");
+        // Earlier fields have already been validated, so both ends are bounded.
+        for (std::size_t j = 0; j < i; ++j) {
+            const auto& other = cloud.fields[j];
+            if (f.offset_bytes < other.offset_bytes + scalar_bytes(other.scalar_type) &&
+                other.offset_bytes < f.offset_bytes + width)
+                return invalid("overlapping point fields");
+        }
     }
     if (!fields.count("x") || !fields.count("y") || !fields.count("z")) return invalid("missing XYZ");
     return host_buffer(cloud.buffer, bytes);
@@ -140,8 +154,10 @@ public:
                 next.detection.objects.push_back({{{5,0,0.8f},4,2,1.6f,0},1,0.75f,Vector2f{0,0}});
             }
             auto labels = std::make_shared<const std::vector<std::uint8_t>>(
-                std::initializer_list<std::uint8_t>{255,255,0,1,255,0,1,255});
-            next.occupancy = {h, {-1,-1,-1}, {1,1,1}, 2,2,2,
+                std::initializer_list<std::uint8_t>{
+                    255,255,255,255, 255,255,0,255, 255,255,255,255,
+                    255,255,255,1,   255,255,255,255, 2,255,255,255});
+            next.occupancy = {h, {-2,-3,-1}, {0.5f,1,0.25f}, 2,3,4,
                 Buffer(std::shared_ptr<const void>(labels, labels->data()), labels->size())};
             result = std::move(next);
             return {};
@@ -153,7 +169,7 @@ public:
 private:
     BEVFusionConfig config_;
     const ClassTable objects_{{1,"car"},{2,"pedestrian"}};
-    const ClassTable occupancy_{{0,"Free"},{1,"car"},{255,"Unknown"}};
+    const ClassTable occupancy_{{0,"Free"},{1,"car"},{2,"road"},{255,"Unknown"}};
     std::vector<std::string> cameras_;
 };
 
@@ -164,8 +180,7 @@ public:
             if (c.name == "car" || c.name == "pedestrian") supported_.push_back(c.id);
     }
     Status Update(const DetectionResult& detections, const FrameContext& context, TrackingResult& result) override {
-        if (failed_) return error(ErrorCode::InvalidState, "Reset required after failed Update");
-        failed_ = true;
+        if (failed_) return error(ErrorCode::InvalidState, "Reset required for invalid tracker state");
         return guard([&]() -> Status {
             const auto& h = context.header;
             if (h.frame_id != config_.ego_frame_id || !same_header(h,detections.header) || !pose_ok(context))
@@ -191,16 +206,23 @@ public:
                     }
                 }
                 if (!id) {
-                    if (next_id == std::numeric_limits<std::uint64_t>::max()) return error(ErrorCode::InvalidState,"mock ID exhausted");
+                    if (next_id == std::numeric_limits<std::uint64_t>::max()) {
+                        failed_ = true;
+                        return error(ErrorCode::InvalidState, "mock ID exhausted; Reset required");
+                    }
                     id = next_id++;
                 }
                 next.objects.push_back({id,d.box,d.class_id,d.score,d.velocity});
             }
             auto previous = next.objects;
             auto reference = context.ego_pose->reference_frame_id;
+            // Commit only after every potentially allocating operation succeeds.
+            static_assert(std::is_nothrow_move_assignable_v<decltype(previous_)>);
+            static_assert(std::is_nothrow_move_assignable_v<decltype(reference_)>);
+            static_assert(std::is_nothrow_move_assignable_v<TrackingResult>);
             previous_ = std::move(previous); reference_ = std::move(reference);
             next_id_ = next_id; last_time_ = h.timestamp_ns;
-            result = std::move(next); failed_ = false;
+            result = std::move(next);
             return {};
         });
     }

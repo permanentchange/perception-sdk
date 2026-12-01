@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(Perception VERSION 0.1.0 LANGUAGES CXX)
+project(Perception VERSION 0.1.1 LANGUAGES CXX)
 option(PERCEPTION_BUILD_MOCK "Build the TEST-ONLY mock SDK" OFF)
 if(NOT PERCEPTION_BUILD_MOCK)
     message(FATAL_ERROR "No production implementation yet. For tests only, set -DPERCEPTION_BUILD_MOCK=ON")

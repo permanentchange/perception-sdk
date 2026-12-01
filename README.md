@@ -2,7 +2,7 @@
 
 面向智能车辆、移动机器人等场景的原生 C++ 环境感知算法库。通过任务级数据契约与多任务联合推理 API 提供感知能力，内部复用模型推理、CPU/CUDA 计算及基础数据组件。
 
-**项目状态：接口基线阶段（M3）。** 已建立公共数据/API 规范初稿、C++17 公共头文件和仅供测试的 CPU Mock SDK，完成本地构建、安装及独立消费者验证。真实算法、正式 SDK 和目标平台验证尚未完成。
+**项目状态：接口基线修正阶段（M3.1，v0.1.1）。** 已完成公共数据/API 契约修正、CPU Mock 及扩展契约测试，本地构建、安装及独立消费者验证通过。真实模型契约仍需参考数据验证，接口尚未正式冻结；真实算法、正式 SDK 和目标平台验证尚未完成。
 
 ## 第一版目标
 
@@ -48,11 +48,11 @@ API First：先确定公共数据语义、调用接口和行为契约，提供�
 ```sh
 cmake -S . -B build -DPERCEPTION_BUILD_MOCK=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-ctest --test-dir build --output-on-failure
+(cd build && ctest --output-on-failure)
 ./build/mock_demo
 ```
 
-示例运行三个模拟帧，前两帧产生一个检测目标和相同模拟 track ID，第三帧为空检测；每帧 OCC 为 2×2×2 的固定 8 字节测试栅格。这不是 BEVFusion 或 GRAE-3DMOT 的真实输出。
+示例运行三个模拟帧，前两帧产生一个检测目标和相同模拟 track ID，第三帧为空检测；每帧 OCC 为 2×3×4 的固定 24 字节非对称测试栅格，XYZ 分辨率分别为 0.5、1、0.25 m。这不是 BEVFusion 或 GRAE-3DMOT 的真实输出。
 
 安装到独立测试目录，并验证外部项目链接：
 
@@ -64,12 +64,14 @@ cmake --build build-consumer
 ./build-consumer/mock_consumer
 ```
 
-CMake 导出目标为 `Perception::perception`，实际库名为 `libperception_mock.so`，不冒充正式 `libperception.so`。构建和安装后的包消费均要求显式接受 Mock，工厂仅接受 `mock://bevfusion` / `mock://grae_3dmot` 测试标识。
+CMake 导出目标为 `Perception::perception`，包版本为 0.1.1（示例使用 EXACT 匹配），实际库名为 `libperception_mock.so`，不冒充正式 `libperception.so`。构建和安装后的包消费均要求显式接受 Mock，工厂仅接受 `mock://bevfusion` / `mock://grae_3dmot` 测试标识。
 
 - [mock_demo.cpp](examples/mock_demo.cpp)：完整调用流程。
 - [mock_fixture.hpp](examples/mock_fixture.hpp)：模拟强类型配置、类别绑定及传感器数据。
-- [mock_contract.cpp](tests/mock_contract.cpp)：正常/错误输入、空检测、OCC 索引、结果生命期和 Reset 测试。
+- [mock_contract.cpp](tests/mock_contract.cpp)：正常/错误输入、点云字段、非对称 OCC 索引与物理坐标、类别映射、结果生命期、错误后继续跟踪和 Reset 测试。
 - Mock 仅支持 Host/HostPinned 输入、RGB8/BGR8 图像及 Host OCC 输出；不实现 GPU、NV12、真实 YAML 配置加载或实际模型计算。完整限制见 [API_SPEC](docs/API_SPEC.md#9-当前-mock-实现与验证)。
+
+可恢复的 Tracking Update 错误保留上次成功状态和输出；只有 InvalidState 才要求 Reset 或重建，真正的定位/时钟不连续仍由调用者主动 Reset。详细行为及真实模型接入门槛见 [API_SPEC](docs/API_SPEC.md)。
 
 ## 技术参考
 
