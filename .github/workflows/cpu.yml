@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install YAML development dependency
-        run: sudo apt-get update && sudo apt-get install -y libyaml-cpp-dev clang
+        run: sudo apt-get update && sudo apt-get install -y libyaml-cpp-dev clang python3-yaml
       - name: Build and test Mock plus YAML contracts
         run: |
           cmake -S . -B build-mock -DPERCEPTION_BUILD_MOCK=ON -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
@@ -48,3 +48,5 @@ jobs:
           done
       - name: Offline result comparison tests
         run: python3 tests/compare_detections_test.py
+      - name: Standalone model package conversion tests
+        run: python3 tests/convert_centerpoint_model_test.py
