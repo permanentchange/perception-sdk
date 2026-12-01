@@ -36,3 +36,15 @@ jobs:
           cmake -S examples/consumer -B build-consumer-empty -DCMAKE_PREFIX_PATH="$PWD/install-empty"
           cmake --build build-consumer-empty -j2
           ./build-consumer-empty/consumer
+      - name: Reject non-real packages for a required CenterPoint component
+        run: |
+          for kind in mock empty; do
+            if cmake -S examples/consumer -B "build-reject-$kind" -DCMAKE_PREFIX_PATH="$PWD/install-$kind" -DPERCEPTION_ACCEPT_MOCK=ON -DPERCEPTION_REQUIRE_CENTERPOINT=ON > "reject-$kind.log" 2>&1; then
+              cat "reject-$kind.log"
+              exit 1
+            fi
+            cat "reject-$kind.log"
+            grep 'does not contain the real CenterPoint-Voxel backend' "reject-$kind.log"
+          done
+      - name: Offline result comparison tests
+        run: python3 tests/compare_detections_test.py

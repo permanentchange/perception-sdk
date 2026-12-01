@@ -1,0 +1,66 @@
+# v8.0 manifest used for x86 RTX 4090 / Orin NX Super smoke tests.
+# Not a model release: matching weights/Engine and verified Ego/training semantics required.
+schema_version: 1
+kind: centerpoint_voxel
+model:
+  sparse_onnx: assets/centerpoint.scn.onnx
+  head_engine: assets/rpn_centerhead.engine
+  head_input: input
+  # head_input_shape is only needed for a dynamic TensorRT input; do not guess it.
+  features:
+    - {name: x}
+    - {name: y}
+    - {name: z}
+    - {name: intensity}
+    - {name: has_intensity}
+  range: [-8, -8, -1, 16, 8, 3]
+  post_range: [-10, -10, -1, 18, 10, 3]
+  voxel_size: [0.05, 0.05, 0.1]
+  sparse_shape: [41, 320, 480] # BZYX coordinates; sparse grid Z,Y,X
+  model_to_ego: [0, 0, 0, 0] # x,y,z,yaw; VERIFY model origin and axes before use
+  stride: 8
+  log_dimensions: true
+  has_velocity: true
+  velocity_semantics: unavailable # change only after verifying physical_model_xy
+  model_labels:
+    - vehicle.electric_two_wheeler.unridden
+    - human.pedestrian
+    - vehicle.electric_two_wheeler.ridden
+    - vehicle.bicycle.unridden
+    - vehicle.general
+    - vehicle.sightseeing
+    - vehicle.bicycle.ridden
+    - vehicle.tricycle.unridden
+    - vehicle.tricycle.ridden
+  public_classes:
+    - {id: 0, name: bi}
+    - {id: 1, name: ped}
+    - {id: 2, name: tri}
+    - {id: 3, name: car}
+    - {id: 4, name: sight}
+  label_mapping: [0, 1, 0, 0, 3, 4, 0, 2, 2]
+  # Tensor order: reg, height, dim, rot(sin,cos), vel(vx,vy), heatmap logits.
+  # Explicit semantic names in the v8.0 Head ONNX.
+  tasks:
+    - {labels: [0, 2], tensors: [reg_0, height_0, dim_0, rot_0, vel_0, hm_0]}
+    - {labels: [1], tensors: [reg_1, height_1, dim_1, rot_1, vel_1, hm_1]}
+    - {labels: [3, 6], tensors: [reg_2, height_2, dim_2, rot_2, vel_2, hm_2]}
+    - {labels: [4], tensors: [reg_3, height_3, dim_3, rot_3, vel_3, hm_3]}
+    - {labels: [5], tensors: [reg_4, height_4, dim_4, rot_4, vel_4, hm_4]}
+    - {labels: [7, 8], tensors: [reg_5, height_5, dim_5, rot_5, vel_5, hm_5]}
+runtime:
+  max_points: 300000
+  max_voxels: 100000
+  max_points_per_voxel: 16
+  topk: 500
+  # Matches the OLD normal GPU path, not automatically the training reference.
+  topk_policy: filter_then_topk
+  decode_threshold: 0.1
+postprocess:
+  nms: iou_min_bev
+  groups:
+    - {labels: [0, 1, 2, 3, 4, 5, 6, 7, 8], threshold: 0.3, pre_max: 500, post_max: 50}
+  class_thresholds: [0.52, 0.63, 0.55, 0.60, 0.50, 0.10, 0.47, 0.40, 0.60]
+  final_threshold: 0.3
+  self_box: [0.7, 0, 0, 1.8, 1.4, 0.2, 0]
+  self_threshold: 0.01
