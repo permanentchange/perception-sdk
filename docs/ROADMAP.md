@@ -5,17 +5,17 @@
 | 阶段 | 本次状态 | 完成门槛 |
 |---|---|---|
 | CP-1 来源/模型基线 | 来源固定，样例manifest与差异说明已写；缺真实Golden Data | 确认训练字段、坐标、速度、Top-K及参考输出 |
-| CP-2 接口/构建 | ILidarDetector、严格配置、真实/Mock隔离源码及CPU测试完成 | GPU构建环境也可成功配置/编译 |
-| CP-3 最小真实链路 | CUDA→稀疏→TRT→Decode/NMS源码接通，未实测 | 真实模型经公共API输出并对照参考 |
+| CP-2 接口/构建 | ILidarDetector、严格配置、真实/Mock隔离与CPU测试完成；x86 GPU配置/编译/链接已通过 | Orin兼容性仍随CP-5验证 |
+| CP-3 最小真实链路 | CUDA→稀疏→TRT→Decode/NMS源码接通，已编译并通过合成GPU算子测试；真实模型未实测 | 真实模型经公共API输出并对照参考 |
 | CP-4 契约补齐 | 速度、字段、设备、错误、类别和测试代码完成 | GPU数据路径及故障/并发验证 |
-| CP-5 双平台验收 | 工具与命令已提供，未执行 | x86 GPU和Orin分别编译/精度/性能/持续运行/安装验收 |
+| CP-5 双平台验收 | x86构建和GPU合成测试通过；真实模型与Orin验收待执行 | x86 GPU和Orin分别编译/精度/性能/持续运行/安装验收 |
 | CP-6 架构收敛 | 无旧C API/旧SDK链接；复盘已记录 | 真实证据确认边界并冻结，整理必要公共组件 |
 
 CPU层可支持上下游并行开发；BEVFusion与GRAE可独立推进真实模型准备，不等待整个CenterPoint验收。正式算法绝不使用Mock替代。
 
 ## 具体下一项验收
 
-在真实目标机提供匹配模型、TensorRT/CUDA/libspconv环境，编译候选；执行合成GPU单测、同次Head的CPU/GPU解码核对、Host/Device输入比较，再与训练/导出参考对照。详见算法文档及VALIDATION中的待验证表。
+x86 RTX 4090已编译候选并通过合成GPU单测。下一步准备匹配模型与本机TensorRT Engine，执行公共API推理、同次Head的CPU/GPU解码核对、Host/Device输入比较，再与训练/导出参考对照；Orin单独编译与验收。详见算法文档及VALIDATION中的待验证表。
 
 已明确的修复不能为了旧结果完全一致而撤销；每个有意差异必须单独说明。旧部署仅是一个比较对象，不能替代真实模型语义或Golden Data。
 
