@@ -1,6 +1,6 @@
 # 公共数据标准（DATA_SPEC）
 
-状态：v0.1 评审初稿。适用于第一版 Detection、Occupancy（OCC）和 Tracking。本文定义数据语义和逻辑结构，具体 C++ 类型签名、成员初始化、错误码及 ABI 在 API_SPEC.md 和公共头文件评审时落实。本文不声明 SDK 已实现或已通过实机验证。
+状态：v0.1 评审初稿。适用于第一版 Detection、Occupancy（OCC）和 Tracking。本文定义数据语义和逻辑结构，具体 C++ 类型签名和行为见 [API_SPEC.md](API_SPEC.md) 及 [公共头文件](../include/perception) 初稿；ABI 尚未冻结。本文不声明 SDK 已实现或已通过实机验证。
 
 关联文档：[需求](REQUIREMENTS.md) · [架构](ARCHITECTURE.md) · [路线](ROADMAP.md)。
 
@@ -61,7 +61,7 @@ flowchart LR
 
 ## 3. 内存与所有权
 
-逻辑 BufferView 包含 data（只读地址）、size_bytes、memory_type、device_id；Buffer 为持有有效存储的 RAII 结果对象。device_id 在 CUDA Device 时必须有效；Host 与 Pinned Host 不要求绑定 GPU device_id。实际持有句柄及复制/移动细节由 API_SPEC 定义。
+逻辑 BufferView 包含 data（只读地址）、size_bytes、memory_type、device_id；Buffer 为持有有效存储的 RAII 结果对象。device_id 在 CUDA Device 时必须有效；Host 与 Pinned Host 的 device_id 固定为 -1。实际持有句柄及复制/移动细节见 [API_SPEC.md](API_SPEC.md)。
 
 | MemoryType | 约定 |
 | --- | --- |
@@ -105,7 +105,7 @@ flowchart LR
 
 相机数量及必需 ID 由模型配置决定；不依赖 vector 的排列顺序，ID 不得重复。第一版目标优先支持 RGB8、BGR8、NV12，实际格式支持情况以算法能力为准。
 
-RGB8/BGR8 为单平面、每像素 3 个 uint8 通道；row_stride_bytes 至少为 width * 3。NV12 为 Y 平面与交错 UV 平面（UV 顺序），宽高为偶数，两平面分别给出步长和足够的缓冲区容量；若支持 NV12，颜色矩阵和量化范围必须由输入/配置明确，不能猜测。每个平面至少覆盖最后一行的有效像素；不能假定紧密行排列。
+RGB8/BGR8 为单平面、每像素 3 个 uint8 通道；row_stride_bytes 至少为 width * 3。NV12 为 Y 平面与交错 UV 平面（UV 顺序），宽高为偶数，两平面分别给出步长和足够的缓冲区容量；若支持 NV12，ImageView.yuv_color 必须明确颜色矩阵和量化范围（首版表达 BT601/BT709、Limited/Full），不能猜测。每个平面至少覆盖最后一行的有效像素；不能假定紧密行排列。
 
 上游负责采集和同步。SDK 负责模型输入的尺寸调整、裁剪、填充、格式转换、归一化等，并同步处理模型使用的内参。第一版评审建议采用已校正的针孔图像及其对应内参；若需要直接传入畸变图像，应先明确支持的畸变模型与校正责任，不能把未校正图像按针孔几何直接使用。
 
@@ -128,7 +128,7 @@ RGB8/BGR8 为单平面、每像素 3 个 uint8 通道；row_stride_bytes 至少�
 
 EgoPose 的逻辑字段：timestamp_ns、reference_frame_id、T_reference_from_ego。reference_frame_id 识别连续 Odom 等局部固定参考系。位姿时间必须对应感知参考时刻 t0（若外部使用高频位姿，外部先完成必要插值）。无有效位姿时用 optional 缺失表达，不使用单位变换冒充静止。
 
-FrameContext 包含 FrameHeader、可选 EgoPose，以及按需提供的相机时序对齐变换。BEVFusion 单帧模型不无条件依赖定位。以 Ego 检测输入进行跨帧跟踪时，若算法需要连续位姿，调用者必须提供；缺失时返回明确错误，不假设自车不动。预先对齐至稳定参考系的第三方输入须符合算法声明的输入约束。定位跳变或参考系重置由上游通知并 Reset 时序实例。
+FrameContext 包含 FrameHeader、可选 EgoPose，以及按需提供的 camera_alignments（CameraAlignment 列表，按 camera_id 匹配）。BEVFusion 单帧模型不无条件依赖定位。以 Ego 检测输入进行跨帧跟踪时，若算法需要连续位姿，调用者必须提供；缺失时返回明确错误，不假设自车不动。预先对齐至稳定参考系的第三方输入须符合算法声明的输入约束。定位跳变或参考系重置由上游通知并 Reset 时序实例。
 
 ### 4.5 FrameBundle
 
@@ -266,7 +266,7 @@ struct BEVFusionResult {
 
 联合推理固定同时返回两个结果；二者的 header 与输入 FrameBundle 的参考时刻、序列号、Ego 坐标标识一致。每个结果持有自身数据，可以独立消费。成功表示两项数据均符合契约；Detection 可以为空，OCC 仍须具有合法栅格。任一项失败则本次联合输出整体不可用，不提供部分成功。调用者不得把失败当成无目标或 Free 空间，也不得把之前成功的结果误认为本次结果。
 
-GRAE-3DMOT 消费 DetectionResult 和对应 FrameContext，输出同一参考时刻的 TrackingResult。检测与上下文的时间、坐标和类别契约必须匹配；OCC 不作为当前跟踪输入。算法可以拒绝不满足实际输入要求的第三方检测。具体错误处理、重置、返回值与配置函数由 API_SPEC 定义。
+GRAE-3DMOT 消费 DetectionResult 和对应 FrameContext，输出同一参考时刻的 TrackingResult。检测与上下文的时间、坐标和类别契约必须匹配；OCC 不作为当前跟踪输入。算法可以拒绝不满足实际输入要求的第三方检测。具体错误处理、重置、返回值与配置函数见 [API_SPEC.md](API_SPEC.md)。
 
 ## 10. 评审与待验证
 
@@ -281,4 +281,4 @@ GRAE-3DMOT 消费 DetectionResult 和对应 FrameContext，输出同一参考时
 | 算法 | BEVFusion 与 GRAE 模型输入约束、速度语义、坐标转换、ID 生命周期 |
 | 工程 | C++ 类型、Buffer 生命周期、Status、线程约定、编译及双平台契约测试 |
 
-评审通过后，进入 API_SPEC.md 与可编译公共头文件设计；基于上述契约准备正常帧、空检测、错误输入、位姿重置和 OCC 索引边界等测试。先形成最小 Mock SDK 支持并行开发，不预先建设通用框架。
+API_SPEC.md 与公共头文件已形成评审初稿。评审后基于上述契约准备正常帧、空检测、错误输入、位姿重置和 OCC 索引边界等测试。先形成最小 Mock SDK 支持并行开发，不预先建设通用框架。

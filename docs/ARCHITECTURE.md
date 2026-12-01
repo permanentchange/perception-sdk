@@ -1,6 +1,6 @@
 # 总体架构
 
-状态：架构决策基线，已同步首版 Detection + OCC + Tracking 范围。数据标准已形成评审初稿；具体函数签名、内部实现和 ABI 尚未冻结。
+状态：架构决策基线，已同步首版 Detection + OCC + Tracking 范围。数据与 API 规范及公共头文件已形成评审初稿；内部实现和 ABI 尚未冻结。
 
 ## 1. 原则
 
@@ -87,6 +87,6 @@ flowchart LR
 
 ## 9. 接口冻结边界
 
-[DATA_SPEC.md](DATA_SPEC.md) 已形成数据语义及布局初稿；API_SPEC.md 将定义函数和行为契约，可编译公共头文件与规范共同评审。先冻结对外契约，内部 Tensor、算子、具体模型版本与优化方案保持灵活。现阶段无实际编译、推理或性能验证。
+[DATA_SPEC.md](DATA_SPEC.md) 与 [API_SPEC.md](API_SPEC.md) 已形成数据及行为契约初稿；[公共头文件](../include/perception) 已建立，并与规范共同评审。先冻结对外契约，内部 Tensor、算子、具体模型版本与优化方案保持灵活。现阶段仅完成本地 C++17 头文件语法检查，未链接真实 SDK，未进行推理或性能验证。
 
 需求见 [REQUIREMENTS.md](REQUIREMENTS.md)，里程碑见 [ROADMAP.md](ROADMAP.md)。
