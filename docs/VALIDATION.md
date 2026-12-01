@@ -182,6 +182,14 @@ test1旧版公开API（feat/jetpack6@eaafddc）7框 vs 新版前次输出8框，
 
 离线复测将附件旧result.json与首轮Host结果整理为对应两种序列JSONL的单帧记录，没有重新推理，也不上传原始权重/点云/诊断包。比较门槛默认BEV IoU>=0.5、3D中心距离<=0.5 m，仅用于几何关联；不等于独立精度阈值、不比较速度，既有严格输入诊断原样保留。真实GPU安装后独立消费者仍待用户实机执行（见BUILD_AND_RUN），本地没有CUDA/TensorRT/GPU，不把CPU结果扩展为真实安装验收。
 
+## 独立模型包转换工具（合入前补充）
+
+`tools/convert_centerpoint_model.py` 从实际 v8.0 导出目录读取原参数，生成新 schema 1 manifest/deployment、复制两个 ONNX、调用目标设备 trtexec 重建 Head Engine、写入相对路径 SHA256SUMS。仅支持当前明确的导出契约，不引用原应用或原模型目录；不使用原 plan，不覆盖原目录，不发布失败的包。显式 Ego/变换选择，速度仍 unavailable。
+
+本地 Python 单测 4/4 通过：实测配置 fixture 转换与 v8.0 样例逐字段一致，源参数变化传递，拒绝不支持配置/重复字段/缺失资产/目录覆盖，模拟 trtexec 正常生成/非零失败/未生成 Engine，核对输出 SHA256、独立文件和源目录不变。模拟子进程不代表实际 GPU Engine 构建；新工具真实执行待目标机验证。远程工具及测试 blob 与本地测试源码一致。真实核心算法和公共 API 未改。
+
+构建指南使用独立 libspconv 分发目录；历史来源与验证记录仅用于许可和追溯，不是运行依赖。
+
 ## 尚未执行的验收
 
 | 项目 | 原因/要求 |

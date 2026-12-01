@@ -27,7 +27,7 @@
 
 加载函数读取部署YAML，字段为model_config_path、device_id、ego_frame_id、可选最终score_threshold。manifest固定 `schema_version:1`、`kind:centerpoint_voxel`，包含model/runtime/postprocess。未知/重复键、错误数组长度、类别或容量冲突明确报错。
 
-旧导出候选样例在 `models/centerpoint_voxel/model.example.yaml`；实际 v8.0 烟测参数固化为 `models/centerpoint_voxel/model.v8.example.yaml`，其中使用显式 reg_N/height_N/dim_N/rot_N/vel_N/hm_N。两个配置不能混用。**必须核对训练与导出信息、Ego 与速度语义，不能直接视作模型真值**。模型包准备及真实安装消费见 [BUILD_AND_RUN](../BUILD_AND_RUN.md)。
+旧导出候选样例在 `models/centerpoint_voxel/model.example.yaml`；实际 v8.0 烟测参数固化为 `models/centerpoint_voxel/model.v8.example.yaml`，其中使用显式 reg_N/height_N/dim_N/rot_N/vel_N/hm_N。两个配置不能混用。**必须核对训练与导出信息、Ego 与速度语义，不能直接视作模型真值**。v8.0 导出目录可直接使用 `tools/convert_centerpoint_model.py` 一次转换为独立模型包，不依赖原应用；模型包准备及真实安装消费见 [BUILD_AND_RUN](../BUILD_AND_RUN.md)。
 
 ### model
 
