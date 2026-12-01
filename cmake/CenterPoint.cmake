@@ -75,7 +75,9 @@ add_library(centerpoint_backend OBJECT
     src/algorithms/centerpoint_voxel/config.cpp src/algorithms/centerpoint_voxel/runtime.cpp
     src/algorithms/centerpoint_voxel/voxelize.cu src/algorithms/centerpoint_voxel/decode.cu)
 perception_cpp(centerpoint_backend)
-target_include_directories(centerpoint_backend PRIVATE ${TENSORRT_INCLUDE_DIR} ${SPCONV_ROOT}/include ${parser_dir})
+# Third-party headers may emit warnings internally (notably TensorRT 8.6).
+# Keep -Werror for our own C++ sources, not vendor header internals.
+target_include_directories(centerpoint_backend SYSTEM PRIVATE ${TENSORRT_INCLUDE_DIR} ${SPCONV_ROOT}/include ${parser_dir})
 target_link_libraries(centerpoint_backend PRIVATE ${yaml_target} CUDA::cudart)
 set_target_properties(centerpoint_backend PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_VISIBILITY_PRESET hidden)
 set(centerpoint_libraries ${yaml_target} CUDA::cudart ${TENSORRT_LIBRARY} ${TENSORRT_PLUGIN_LIBRARY}
