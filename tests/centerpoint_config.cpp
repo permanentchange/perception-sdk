@@ -15,7 +15,7 @@ struct Temp {
 };
 }
 int main(int argc,char** argv) {
-    CHECK(argc==2);std::ifstream in(argv[1]);CHECK(bool(in));std::ostringstream text;text<<in.rdbuf();
+    CHECK(argc==3);std::ifstream in(argv[1]);CHECK(bool(in));std::ostringstream text;text<<in.rdbuf();
     Temp tmp;auto path=tmp.write("model.yaml",text.str());centerpoint::Model model;
     CHECK(centerpoint::LoadModel(path,model).ok());
     CHECK(model.tasks.size()==6 && model.features[4].name=="has_intensity" && !model.physical_velocity);
@@ -37,5 +37,15 @@ int main(int argc,char** argv) {
     CHECK(!LoadCenterPointVoxelConfig(tmp.write("deploy.yaml","model_config_path: model.yaml\nmodel_config_path: other.yaml\n"),c).ok());
     CHECK(!LoadCenterPointVoxelConfig((tmp.dir/"missing.yaml").string(),c).ok() && c.model_config_path==path);
     CHECK(!centerpoint::LoadModel(tmp.write("legacy.yaml","model: {runtime_backend: centerpoint_voxel}\n"),model).ok());
+    centerpoint::Model v8;
+    CHECK(centerpoint::LoadModel(argv[2],v8).ok());
+    CHECK(v8.range[2]==-1 && v8.range[5]==3 && v8.post_range[2]==-1 && v8.post_range[5]==3);
+    CHECK(v8.voxel[2]==0.1f && v8.max_voxels==100000 && v8.max_points_per_voxel==16);
+    CHECK(v8.class_thresholds[6]==0.47f && v8.has_velocity && !v8.physical_velocity);
+    CHECK(v8.tasks.size()==6 && v8.tasks[0].labels==std::vector<int>({0,2}));
+    const std::array<std::string,6> roles{"reg","height","dim","rot","vel","hm"};
+    for(std::size_t i=0;i<v8.tasks.size();++i)
+        for(std::size_t k=0;k<roles.size();++k)
+            CHECK(v8.tasks[i].tensors[k]==roles[k]+"_"+std::to_string(i));
     std::cout<<"strict YAML schema, resolution and failure atomicity passed\n";
 }

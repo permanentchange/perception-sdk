@@ -116,7 +116,9 @@ if(BUILD_TESTING)
             add_executable(centerpoint_config_test tests/centerpoint_config.cpp src/algorithms/centerpoint_voxel/config.cpp $<TARGET_OBJECTS:centerpoint_core>)
             perception_cpp(centerpoint_config_test)
             target_link_libraries(centerpoint_config_test PRIVATE ${yaml_target})
-            add_test(NAME centerpoint_config COMMAND centerpoint_config_test ${PROJECT_SOURCE_DIR}/models/centerpoint_voxel/model.example.yaml)
+            add_test(NAME centerpoint_config COMMAND centerpoint_config_test
+                ${PROJECT_SOURCE_DIR}/models/centerpoint_voxel/model.example.yaml
+                ${PROJECT_SOURCE_DIR}/models/centerpoint_voxel/model.v8.example.yaml)
         else()
             message(STATUS "YAML config tests NOT built: yaml-cpp development package unavailable")
         endif()
