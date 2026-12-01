@@ -1,6 +1,6 @@
 # CenterPoint-Voxel：迁移、模型契约与验收
 
-状态：0.2.0 **源码候选**。CPU测试已通过，用户x86 RTX 4090（CUDA 12.8 / TRT 10.3）完整GPU构建及合成算子测试已通过；v8.0真实模型烟测、实采帧Host/Device和同次Head对照及100帧原生PCD复验已通过；独立精度、长时稳定性和双平台验收尚未完成。源代码接通不等于真实链路验收完成。
+状态：0.2.0 **源码候选**。CPU测试已通过，用户x86 RTX 4090（CUDA 12.8 / TRT 10.3）完整GPU构建及合成算子测试已通过；v8.0真实模型烟测、实采帧Host/Device和同次Head对照及100帧原生PCD复验已通过；Orin NX Super（CUDA 12.6 / TRT 10.3）ARM64完整构建、动态依赖及合成GPU单测5/5通过，真实模型仍待测；独立精度、长时稳定性和双平台验收尚未完成。源代码接通不等于真实链路验收完成。
 
 ## 1. 来源与实际改编范围
 
@@ -88,7 +88,7 @@ nms选择iou_bev、iou_min_bev或circle。前二者阈值为比率，circle阈�
 
 CPU层：字段/容量/坐标、候选解码、两种Top-K、NMS、自车过滤、映射、速度、形状折叠、Mock状态和安装消费。
 
-GPU层（用户x86 RTX 4090环境已通过，Orin待运行）：
+GPU层（用户x86 RTX 4090与Orin NX Super均已通过）：
 ```sh
 ./build-gpu/centerpoint_gpu_test
 ```
