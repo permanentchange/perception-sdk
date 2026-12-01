@@ -1,8 +1,8 @@
 # 0.2.0 验证记录
 
-本次环境：Debian 13 x86_64，GCC 14.2、Clang 17、CMake 3.31.6。没有nvcc/NVIDIA GPU/TensorRT开发环境，也没有yaml-cpp开发包；本记录不宣称已在Ubuntu22.04或Jetson运行。GitHub CI是否通过以具体commit的Actions结果为准，不能把工作流文件存在当作通过。
+本地环境：Debian 13 x86_64，GCC 14.2、Clang 17、CMake 3.31.6。没有nvcc/NVIDIA GPU/TensorRT开发环境，也没有yaml-cpp开发包。提交后另在GitHub Ubuntu22.04 CPU runner完成下述CI；这不等于Ubuntu22.04 GPU或Jetson验收。
 
-## 已实际执行
+## 已实际执行：本地
 
 | 项目 | 结果 |
 |---|---|
@@ -19,12 +19,27 @@
 
 现有Mock回归源码保留；新增Core测试包括字段混合类型/非对齐访问/默认字段/容量、模型平面转换、Top-K顺序差异、同分稳定排序、速度随NMS保留、物理速度旋转、无效速度、IoU/IoMin、Circle单位、分组后映射、self_box及形状折叠。CPU多边形NMS并未与旧GPU实现实测比较。
 
-## 本环境未执行
+## 已实际执行：Ubuntu22.04 CPU CI
+
+源码提交：`8f08731bd2b0c7d1b861f91c816cf64443d16f3f`。
+PR运行：[CPU contracts / 46600783365](https://github.com/permanentchange/perception-sdk/actions/runs/46600783365)。
+GitHub PR合并检查对象为该提交与main基线b4751aa的临时合并，两个编译器任务均已完成且结论success。
+
+| 项目 | GCC任务 | Clang任务 |
+|---|---|---|
+| 严格警告构建，公共头文件独立包含 | 通过 | 通过 |
+| Mock + CPU Core + YAML CTest | 5/5通过 | 5/5通过 |
+| no-backend + YAML CTest | 3/3通过 | 3/3通过 |
+| Mock安装后独立消费者 | 通过 | 通过 |
+| no-backend安装后独立消费者 | 通过 | 通过 |
+
+CI安装了yaml-cpp开发包，实际编译config.cpp并执行centerpoint_config，覆盖严格字段、重复键、路径解析、样例manifest及失败不覆盖原配置。该测试此前因本地依赖缺失未执行，现已由上述CI补足。CI没有编译CUDA源码、运行TensorRT/libspconv或验证模型。后续提交是否通过应查看对应Actions，不把一次CPU通过扩展为整个GPU链路通过。
+
+## 尚未执行的验收
 
 | 项目 | 原因/要求 |
 |---|---|
-| YAML配置测试 | 缺yaml-cpp开发包；测试源码已提供，装依赖或CI执行后才可记通过 |
-| CUDA/TensorRT/libspconv后端编译 | 无相关编译/开发环境 |
+| CUDA/TensorRT/libspconv后端编译 | 本地无相关编译/开发环境；CPU CI也未配置该环境 |
 | GPU合成单元测试 | 无GPU，不计为通过 |
 | 同次真实Head CPU/GPU对照 | 无模型Engine/推理环境 |
 | 训练参考Golden Data/旧部署回归 | 未提供已核验参考输出 |
