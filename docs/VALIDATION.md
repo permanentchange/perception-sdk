@@ -101,6 +101,20 @@ CI安装了yaml-cpp开发包，实际编译config.cpp并执行centerpoint_config
 
 用户提供的Orin v8.0原配置与x86烟测参数一致，SCN ONNX SHA256为85f5c45437e9947dc0ef7b9de60be31d6694bc6774c1fa658617c53ebe592683，Head ONNX SHA256为b3f63f35c323d34bb52382f540e96635d694bfcb5a8d02008ab815d220d3fe4b；与x86资产是否字节相同尚待比较。Orin现有模型Engine未在本次测试中加载；需要独立重建本机Engine并实测SCN与Head前向。合成GPU单测不包含实际稀疏编码器推理，ARM64 CUDA12.8 libspconv与CUDA12.6组合目前仅验证编译/链接和动态依赖，不代表真实模型或厂商兼容性已认证。测试总耗时不是Infer延迟。
 
+## 用户实机：Orin NX Super v8.0 真实模型及原生PCD（2026-12-01）
+
+用户提供同一ARM64构建的终端日志，未重新编译（源码abc32d1，环境见上一节）。使用本机trtexec TRT10.3从Head ONNX重建Engine（FP16输入/FP32输出，--fp16 --skipInference，PASSED，文件约14M；构建时长未提供）。原模型包未覆盖；根据原v8配置及SDK模板生成manifest，沿用已验证的参数/语义Tensor名、filter_then_topk、单位model_to_ego及velocity_semantics unavailable。实际推理成功进一步证明该设备上aarch64_cuda12.8 libspconv与CUDA12.6的这组运行链路可执行，不是全部厂商兼容性认证。
+
+| PCD | 点数 | 读入及解析 ms | Infer ms | 检测数 |
+|---|---:|---:|---:|---:|
+| test1.pcd（Binary XYZ） | 129172 | 8.822557 | 30.949274 | 8 |
+| test2.pcd（Binary XYZ） | 129037 | 13.225276 | 65.675228 | 11 |
+| test3.pcd（ASCII XYZ Float32 + UInt8 intensity/has_intensity） | 137568 | 126.178558 | 74.492378 | 6 |
+
+单实例初始化396.454 ms，3/3成功且均非空，累计25个检测，公共类别分布bi=12,ped=9,tri=0,car=3,sight=1。三帧Infer P50 65.6752 ms，P95/P99均74.4924 ms；仅首帧预热3次，每个不同场景只测一次，不能作为稳定性能百分位或与x86不同样本直接比较。时间戳未从文件名推断，全部为0。输出速度均null，符合当前manifest。
+
+真实模型和PCD两种输入文件格式已通过烟测；同次Head CPU/GPU、真实Host/Device对照、同样本重复测量、设备频率/温度、100帧共同数据集、独立精度与长时运行仍待验收。不能从当前日志确定耗时瓶颈，不能将25个检测当作真值。
+
 ## 尚未执行的验收
 
 | 项目 | 原因/要求 |
@@ -108,7 +122,7 @@ CI安装了yaml-cpp开发包，实际编译config.cpp并执行centerpoint_config
 | CUDA 11.7 / TRT 8.6 严格构建复测 | 修复SYSTEM头文件后未在该组合重新编译 |
 | 真实混合类型/非对齐Device输入与多实例 | 实采帧同次Head和Host/Device五维Float32烟测已通过；更多真实数据布局与并发待测 |
 | 训练参考Golden Data/旧部署回归 | 未提供已核验参考输出 |
-| x86 GPU完整真实模型验收、Jetson Orin | x86构建、GPU合成单测、真实模型非空输出与100帧批量已通过，独立精度/长期稳定性仍未完成；Orin编译/链接及GPU合成单测5/5已通过，真实模型/性能/持续运行仍待验收 |
+| x86 GPU完整真实模型验收、Jetson Orin | x86构建、GPU合成单测、真实模型非空输出与100帧批量已通过，独立精度/长期稳定性仍未完成；Orin编译/链接及GPU合成单测5/5、真实v8.0模型与3帧原生PCD烟测已通过，真实Host/Device及解码对照、共同数据集性能/独立精度/持续运行仍待验收 |
 | GPU故障、真实多实例并发、长时资源/性能 | 未实测 |
 | GPU生产包、DEB正式发布 | 尚未验收，不发布 |
 
