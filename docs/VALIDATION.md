@@ -84,6 +84,23 @@ CI安装了yaml-cpp开发包，实际编译config.cpp并执行centerpoint_config
 
 单帧复验仍输出3个sight，分数及框与上次烟测接近，未要求重新构建Engine逐位相同。100帧执行成功率不是检测准确率；47帧空结果待旧部署/标注对照。当前证据仅覆盖该x86模型与输入，未验证真实多实例并发、长期资源稳定性、独立精度、Orin或生产发布。坐标/速度/训练语义仍有待核验。
 
+## 用户实机：Jetson Orin NX Super ARM64 构建及 GPU 单测（2026-12-01）
+
+用户提供环境预检、git分支、编译末段、ldd -r 与CTest终端日志，非助手直接操作设备。源码 `abc32d18c331dbd7a1cfd9f023e7101a4a6b3a41`，libspconv来源仓库 `9e7d2f759f05c182f9bb85749957b8b957a72cad`。Ubuntu 22.04.5 aarch64、L4T R36.4.3、Orin NX Super 16GB级（系统报告15 GiB）、MAXN_SUPER、CUDA 12.6.68 / SM87、TensorRT 10.3.0.30、GCC 11.4、CMake 3.22.1、yaml-cpp 0.7。系统Protobuf 3.12.4与/usr/local旧3.8.0共存；采用独立构建目录、显式系统protoc/头文件/库路径及隔离LD_LIBRARY_PATH，不卸载旧依赖。
+
+| 项目 | 用户日志结果 |
+|---|---|
+| ARM64 Release真实后端编译/链接（严格警告） | 成功，centerpoint_pcd_batch等目标生成 |
+| ldd -r libperception.so | libcudart.so.12来自CUDA12.6，libnvinfer.so.10、libnvinfer_plugin.so.10、ARM64 aarch64_cuda12.8 libspconv、libprotobuf.so.23、libyaml-cpp.so.0.7；未见not found/undefined symbol或旧libprotobuf.so.19 |
+| pcd_reader | Passed 0.00 s |
+| centerpoint_core | Passed 0.00 s |
+| unavailable_contract | Passed 0.21 s |
+| centerpoint_config | Passed 0.01 s |
+| centerpoint_gpu | Passed 0.12 s，未跳过 |
+| CTest汇总 | 5/5通过，总计0.35 s |
+
+用户提供的Orin v8.0原配置与x86烟测参数一致，SCN ONNX SHA256为85f5c45437e9947dc0ef7b9de60be31d6694bc6774c1fa658617c53ebe592683，Head ONNX SHA256为b3f63f35c323d34bb52382f540e96635d694bfcb5a8d02008ab815d220d3fe4b；与x86资产是否字节相同尚待比较。Orin现有模型Engine未在本次测试中加载；需要独立重建本机Engine并实测SCN与Head前向。合成GPU单测不包含实际稀疏编码器推理，ARM64 CUDA12.8 libspconv与CUDA12.6组合目前仅验证编译/链接和动态依赖，不代表真实模型或厂商兼容性已认证。测试总耗时不是Infer延迟。
+
 ## 尚未执行的验收
 
 | 项目 | 原因/要求 |
@@ -91,7 +108,7 @@ CI安装了yaml-cpp开发包，实际编译config.cpp并执行centerpoint_config
 | CUDA 11.7 / TRT 8.6 严格构建复测 | 修复SYSTEM头文件后未在该组合重新编译 |
 | 真实混合类型/非对齐Device输入与多实例 | 实采帧同次Head和Host/Device五维Float32烟测已通过；更多真实数据布局与并发待测 |
 | 训练参考Golden Data/旧部署回归 | 未提供已核验参考输出 |
-| x86 GPU完整真实模型验收、Jetson Orin | x86构建、GPU合成单测、真实模型非空输出与100帧批量已通过，独立精度/长期稳定性仍未完成；Orin尚未实测 |
+| x86 GPU完整真实模型验收、Jetson Orin | x86构建、GPU合成单测、真实模型非空输出与100帧批量已通过，独立精度/长期稳定性仍未完成；Orin编译/链接及GPU合成单测5/5已通过，真实模型/性能/持续运行仍待验收 |
 | GPU故障、真实多实例并发、长时资源/性能 | 未实测 |
 | GPU生产包、DEB正式发布 | 尚未验收，不发布 |
 
