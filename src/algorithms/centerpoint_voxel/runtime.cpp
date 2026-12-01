@@ -14,6 +14,7 @@
 #include <limits>
 #include <mutex>
 #include <set>
+#include <string>
 
 #if NV_TENSORRT_MAJOR < 8 || (NV_TENSORRT_MAJOR == 8 && NV_TENSORRT_MINOR < 5)
 #error "CenterPoint requires the TensorRT 8.5+ name-based tensor API"
@@ -47,6 +48,33 @@ std::vector<std::int64_t> dimensions(const nvinfer1::Dims& d) {
     if(d.nbDims<=0) throw std::runtime_error("invalid TensorRT rank");
     std::vector<std::int64_t> result;
     for(int i=0;i<d.nbDims;++i) result.push_back(d.d[i]);
+    return result;
+}
+std::string tensor_dtype(nvinfer1::DataType type) {
+    if(type==nvinfer1::DataType::kFLOAT) return "FP32";
+    if(type==nvinfer1::DataType::kHALF) return "FP16";
+    return "dtype("+std::to_string(static_cast<int>(type))+")";
+}
+std::string tensor_shape(const nvinfer1::Dims& d) {
+    if(d.nbDims<0) return "<invalid>";
+    std::string result="[";
+    for(int i=0;i<d.nbDims;++i) {
+        if(i) result+=",";
+        result+=std::to_string(d.d[i]);
+    }
+    return result+"]";
+}
+std::string tensor_description(const nvinfer1::ICudaEngine& engine,const char* name) {
+    const auto mode=engine.getTensorIOMode(name);
+    const char* role=mode==nvinfer1::TensorIOMode::kINPUT?"input":mode==nvinfer1::TensorIOMode::kOUTPUT?"output":"unknown";
+    return std::string(name)+" "+role+" "+tensor_dtype(engine.getTensorDataType(name))+" "+tensor_shape(engine.getTensorShape(name));
+}
+std::string tensor_inventory(const nvinfer1::ICudaEngine& engine) {
+    std::string result="; Engine I/O tensors:";
+    for(int i=0;i<engine.getNbIOTensors();++i) {
+        const char* name=engine.getIOTensorName(i);
+        if(name) result+="\n  "+tensor_description(engine,name);
+    }
     return result;
 }
 struct HeadStorage {
@@ -110,7 +138,7 @@ struct Runtime::Impl {
         }
         if(inputs!=1 || !tensors.count(model.head_input) || engine->getTensorIOMode(model.head_input.c_str())!=nvinfer1::TensorIOMode::kINPUT ||
            engine->getTensorDataType(model.head_input.c_str())!=nvinfer1::DataType::kHALF)
-            throw std::runtime_error("head requires the declared single FP16 input");
+            throw std::runtime_error("head requires the declared single FP16 input: "+model.head_input+tensor_inventory(*engine));
         auto shape=engine->getTensorShape(model.head_input.c_str());
         if(!model.head_input_shape.empty()) {
             if(model.head_input_shape.size()!=std::size_t(shape.nbDims)) throw std::runtime_error("head_input_shape rank mismatch");
@@ -135,12 +163,16 @@ struct Runtime::Impl {
             for(int k=0;k<6;++k) {
                 if(!channels[k]) continue;
                 const auto& name=task.tensors[k];
-                if(!tensors.count(name) || !used.insert(name).second || engine->getTensorIOMode(name.c_str())!=nvinfer1::TensorIOMode::kOUTPUT ||
-                   engine->getTensorDataType(name.c_str())!=nvinfer1::DataType::kFLOAT) throw std::runtime_error("head output name/dtype mismatch: "+name);
+                if(!tensors.count(name)) throw std::runtime_error("head output tensor not found: "+name+tensor_inventory(*engine));
+                if(!used.insert(name).second) throw std::runtime_error("head tensor declared more than once: "+name);
+                if(engine->getTensorIOMode(name.c_str())!=nvinfer1::TensorIOMode::kOUTPUT)
+                    throw std::runtime_error("head tensor is not an output: "+tensor_description(*engine,name.c_str()));
+                if(engine->getTensorDataType(name.c_str())!=nvinfer1::DataType::kFLOAT)
+                    throw std::runtime_error("head output must be FP32; actual: "+tensor_description(*engine,name.c_str()));
                 const auto d=context->getTensorShape(name.c_str());
                 const auto n=volume(d);
                 if(d.nbDims!=4 || d.d[0]!=1 || d.d[1]!=channels[k] || d.d[2]!=expected_h || d.d[3]!=expected_w)
-                    throw std::runtime_error("head channel/spatial shape mismatch: "+name);
+                    throw std::runtime_error("head shape mismatch: "+name+" expected [1,"+std::to_string(channels[k])+","+std::to_string(expected_h)+","+std::to_string(expected_w)+"] actual "+tensor_shape(d));
                 std::size_t bytes=0;
                 if(!CheckedMultiply(n,sizeof(float),bytes)) throw std::runtime_error("head byte count overflow");
                 storage->output[k].Reserve(bytes);
@@ -158,7 +190,7 @@ struct Runtime::Impl {
             CP_CUDA(cudaMemcpyAsync(storage->labels.data(),task.labels.data(),task.labels.size()*sizeof(int),cudaMemcpyHostToDevice,stream));
             heads.push_back(std::move(storage));
         }
-        if(used!=tensors) throw std::runtime_error("undeclared head tensors; manifest and engine disagree");
+        if(used!=tensors) throw std::runtime_error("undeclared head tensors; manifest and engine disagree"+tensor_inventory(*engine));
         // Use the same distribution's headers, parser source and binary. No global logger changes.
         sparse=spconv::load_engine_from_onnx(model.sparse_onnx,spconv::Precision::Float16,false,false,false,10000,stream);
         if(!sparse || sparse->num_input()!=1 || sparse->num_output()!=1) throw std::runtime_error("sparse engine must expose one input and one output");
