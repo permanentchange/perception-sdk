@@ -2,13 +2,13 @@
 
 原生 C++ 环境感知 SDK，目标为 Ubuntu 22.04 x86_64 NVIDIA GPU 与 ARM64 Jetson Orin / JetPack 6.2。
 
-**当前版本：0.2.0 源码候选，不是经过 GPU 验收的生产发布。** 已增加 CenterPoint-Voxel 公共接口、真实 CUDA/libspconv/TensorRT 实现源码、CPU 契约测试、Mock、硬件验证工具。用户x86_64 RTX 4090环境（CUDA 12.8 / TRT 10.3）已通过真实后端构建和GPU合成测试；真实模型推理、精度、性能与双平台验收仍待完成。验证事实见 [VALIDATION.md](docs/VALIDATION.md)。
+**当前版本：0.2.0 源码候选，不是经过 GPU 验收的生产发布。** 已增加 CenterPoint-Voxel 公共接口、真实 CUDA/libspconv/TensorRT 实现源码、CPU 契约测试、Mock、硬件验证工具。用户x86_64 RTX 4090环境（CUDA 12.8 / TRT 10.3）已通过真实后端构建、GPU合成测试及v8.0真实模型烟测（非空输出）；独立精度、批量性能与双平台验收仍待完成。验证事实见 [VALIDATION.md](docs/VALIDATION.md)。
 
 ## 能力与边界
 
 | 算法 | 输入与输出 | 当前实现 |
 |---|---|---|
-| CenterPoint-Voxel | 一份 Ego 点云 → Detection | x86 GPU构建及合成测试通过，待真实模型验收 |
+| CenterPoint-Voxel | 一份 Ego 点云 → Detection | x86 GPU构建、合成测试及真实模型烟测通过，待完整验收 |
 | BEVFusion | 点云 + 图像 → 固定 Detection + OCC | 仅 Mock；正式工厂返回 NotSupported |
 | GRAE-3DMOT | Detection + FrameContext → Tracking | 仅 Mock；正式工厂返回 NotSupported |
 
