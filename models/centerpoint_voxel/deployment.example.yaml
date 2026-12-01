@@ -1,0 +1,5 @@
+model_config_path: model.example.yaml
+device_id: 0
+ego_frame_id: ego
+# Optional final-score override; does not override per-class/decode thresholds.
+# score_threshold: 0.4

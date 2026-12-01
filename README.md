@@ -1,87 +1,81 @@
 # Perception SDK
 
-面向智能车辆、移动机器人等场景的原生 C++ 环境感知算法库。通过任务级数据契约与多任务联合推理 API 提供感知能力，内部复用模型推理、CPU/CUDA 计算及基础数据组件。
+原生 C++ 环境感知 SDK，目标为 Ubuntu 22.04 x86_64 NVIDIA GPU 与 ARM64 Jetson Orin / JetPack 6.2。
 
-**项目状态：接口基线修正阶段（M3.1，v0.1.1）。** 已完成公共数据/API 契约修正、CPU Mock 及扩展契约测试，本地构建、安装及独立消费者验证通过。真实模型契约仍需参考数据验证，接口尚未正式冻结；真实算法、正式 SDK 和目标平台验证尚未完成。
+**当前版本：0.2.0 源码候选，不是经过 GPU 验收的生产发布。** 已增加 CenterPoint-Voxel 公共接口、真实 CUDA/libspconv/TensorRT 实现源码、CPU 契约测试、Mock、硬件验证工具。真实后端尚未在本次开发环境编译或运行；模型精度、性能与双平台验收仍待完成。验证事实见 [VALIDATION.md](docs/VALIDATION.md)。
 
-## 第一版目标
+## 能力与边界
 
-| 能力 | 计划 | 状态 |
-| --- | --- | --- |
-| 多传感器 3D 目标检测 | BEVFusion Detection Head | P0，计划实现 |
-| 三维语义占用估计（OCC） | 同一个 BEVFusion 模型的 OCC Head，类似 FlashOCC 的输出形式 | P0，计划实现 |
-| 在线 3D 多目标跟踪 | GRAE-3DMOT | P0，计划实现 |
+| 算法 | 输入与输出 | 当前实现 |
+|---|---|---|
+| CenterPoint-Voxel | 一份 Ego 点云 → Detection | 真实后端源码候选，待 GPU 编译/实测 |
+| BEVFusion | 点云 + 图像 → 固定 Detection + OCC | 仅 Mock；正式工厂返回 NotSupported |
+| GRAE-3DMOT | Detection + FrameContext → Tracking | 仅 Mock；正式工厂返回 NotSupported |
 
-BEVFusion 每次联合推理固定输出 Detection + OCC，共享特征计算；GRAE-3DMOT 独立调用，可接收满足其公共数据契约及算法输入要求的第三方检测结果，不依赖 OCC。三个结果可独立消费。上游提交一份已完成拼接、去畸变和运动补偿的 Ego 点云及多路图像。
+长期支持 Detection、Tracking、Prediction、Segmentation、Occupancy、Free Space 和在线地图感知。首版优先 CenterPoint-Voxel、BEVFusion 联合感知及 GRAE。上游负责采集、同步、点云拼接、去畸变、运动补偿与定位；SDK 不实现 ROS、Python API、规划或控制。
 
-长期规划还包括 Prediction、Segmentation、Free Space、Online Mapping 等任务。独立未来轨迹预测不属于当前 P0 范围。
+**统一数据表达，不统一算法决策。** 架构保持独立设计；CenterPoint 选择性改编 `lidar-inference-tool` 的计算实现，不链接旧 `libinference.so`。不引入通用计算图、插件注册或全局调度器。
 
-## 目标环境
+## CPU Mock：上下游并行开发
 
-- Ubuntu 22.04：x86_64 + NVIDIA GPU、ARM64 Jetson Orin（JetPack 6.2）。
-- C/C++/CUDA，工程基线采用 C++17 和 CMake；优先 TensorRT 推理。
-- 对外仅提供 C++ API，计划交付单个 SDK 共享库 `libperception.so`，模型单独交付。
-- 不依赖 ROS2 或 Python 运行环境；传感器采集、同步、定位和自车运动补偿由外部系统负责。
-
-具体 CUDA/TensorRT、稀疏卷积依赖兼容性和模型部署性能需在目标硬件上验证。
-
-## 开发原则
-
-API First：先确定公共数据语义、调用接口和行为契约，提供可编译头文件与 Mock SDK，再推动上下游、算法及测试团队并行开发。全新设计，不迁移现有仓库。保持内部模块化，避免没有实际需求的框架。统一数据表达，不统一算法决策。
-
-## 设计文档
-
-| 文档 | 职责 |
-| --- | --- |
-| [需求与功能边界](docs/REQUIREMENTS.md) | 产品目标、首版范围、职责和非目标 |
-| [总体架构](docs/ARCHITECTURE.md) | 已确认的架构约束与工程原则 |
-| [开发路线](docs/ROADMAP.md) | 接口优先的交付顺序与验收门槛 |
-| [公共数据标准](docs/DATA_SPEC.md)（评审初稿） | 时间、坐标、内存、传感器及三个感知结果的契约 |
-| [公共 API 规范](docs/API_SPEC.md)（评审初稿） | C++ 调用、配置、所有权、错误、状态与线程行为 |
-
-公共头文件位于 [include/perception/](include/perception)。
-
-## Mock SDK 快速开始（仅供测试）
-
-**禁止在车辆、机器人或生产环境中将 Mock 输出用于感知、规划或控制。** Mock 不读取传感器数据推断环境，只产生确定性的人工测试结果。使用 CMake 3.16+ 与 C++17 编译器即可，无需 CUDA、TensorRT、真实模型或 YAML 解析库。
+Mock 只产生人工数据，禁止用于实际感知、规划或控制。不需要 CUDA 或 TensorRT。
 
 ```sh
-cmake -S . -B build -DPERCEPTION_BUILD_MOCK=ON -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
-(cd build && ctest --output-on-failure)
-./build/mock_demo
-```
-
-示例运行三个模拟帧，前两帧产生一个检测目标和相同模拟 track ID，第三帧为空检测；每帧 OCC 为 2×3×4 的固定 24 字节非对称测试栅格，XYZ 分辨率分别为 0.5、1、0.25 m。这不是 BEVFusion 或 GRAE-3DMOT 的真实输出。
-
-安装到独立测试目录，并验证外部项目链接：
-
-```sh
-cmake --install build --prefix "$PWD/install-mock"
+cmake -S . -B build-mock -DPERCEPTION_BUILD_MOCK=ON \
+  -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build-mock -j
+(cd build-mock && ctest --output-on-failure)
+./build-mock/mock_demo
+cmake --install build-mock --prefix "$PWD/install-mock"
 cmake -S examples/consumer -B build-consumer \
-    -DCMAKE_PREFIX_PATH="$PWD/install-mock" -DPERCEPTION_ACCEPT_MOCK=ON
-cmake --build build-consumer
-./build-consumer/mock_consumer
+  -DCMAKE_PREFIX_PATH="$PWD/install-mock" -DPERCEPTION_ACCEPT_MOCK=ON
+cmake --build build-consumer -j
+./build-consumer/consumer
 ```
 
-CMake 导出目标为 `Perception::perception`，包版本为 0.1.1（示例使用 EXACT 匹配），实际库名为 `libperception_mock.so`，不冒充正式 `libperception.so`。构建和安装后的包消费均要求显式接受 Mock，工厂仅接受 `mock://bevfusion` / `mock://grae_3dmot` 测试标识。
+最低 CMake 3.22、C++17。安装 yaml-cpp 开发包后可额外执行 YAML 配置测试；依赖缺失时 CMake 明确报告该测试未构建。Mock 与正式后端必须使用独立构建/安装目录，不能混合启用或静默回退。
 
-- [mock_demo.cpp](examples/mock_demo.cpp)：完整调用流程。
-- [mock_fixture.hpp](examples/mock_fixture.hpp)：模拟强类型配置、类别绑定及传感器数据。
-- [mock_contract.cpp](tests/mock_contract.cpp)：正常/错误输入、点云字段、非对称 OCC 索引与物理坐标、类别映射、结果生命期、错误后继续跟踪和 Reset 测试。
-- Mock 仅支持 Host/HostPinned 输入、RGB8/BGR8 图像及 Host OCC 输出；不实现 GPU、NV12、真实 YAML 配置加载或实际模型计算。完整限制见 [API_SPEC](docs/API_SPEC.md#9-当前-mock-实现与验证)。
+## 真实 CenterPoint 构建候选
 
-可恢复的 Tracking Update 错误保留上次成功状态和输出；只有 InvalidState 才要求 Reset 或重建，真正的定位/时钟不连续仍由调用者主动 Reset。详细行为及真实模型接入门槛见 [API_SPEC](docs/API_SPEC.md)。
+依赖：CUDA、TensorRT 8.5+、yaml-cpp、匹配的 Protobuf/protoc，以及包含 `include/`、`parser/`、`lib/` 的配套 libspconv 分发目录。二进制、头文件与解析器必须来自匹配的分发版本；不自动下载依赖或模型。
 
-## 技术参考
+```sh
+cmake -S . -B build-gpu -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CUDA_ARCHITECTURES=87 \
+  -DSPCONV_ROOT=/absolute/path/to/libspconv
+cmake --build build-gpu -j
+(cd build-gpu && ctest --output-on-failure)
+```
 
-- [BEVFusion](https://github.com/mit-han-lab/bevfusion)
-- [NVIDIA CUDA-BEVFusion](https://github.com/NVIDIA-AI-IOT/Lidar_AI_Solution/tree/master/CUDA-BEVFusion)
-- [GRAE-3DMOT](https://github.com/permanentchange/GRAE-3DMOT)
-- [lidar-inference-tool](https://github.com/permanentchange/lidar-inference-tool)
+`87` 是 Orin 示例，x86 GPU 必须按实际硬件指定。TensorRT 非系统路径可设置 `TENSORRT_ROOT` 或显式 include/library 路径。用户提供的 libspconv 分发规则：CUDA 11.x 选择 `<arch>_cuda11.4`，CUDA 12.x 选择 `<arch>_cuda12.8`；允许 `SPCONV_LIBRARY` 显式覆盖，不要求单独 CUDA 12.6 文件。
 
-上述仓库仅用于技术研究与验证，不代表直接迁移、依赖或授权使用其代码和模型。
+准备经过核验的模型与配置后：
 
-## 许可证
+```sh
+./build-gpu/centerpoint_voxel_demo deployment.yaml points.bin \
+  x,y,z,intensity,has_intensity --verify-inputs
+./build-gpu/centerpoint_voxel_demo deployment.yaml points.bin \
+  x,y,z,intensity,has_intensity --device-input
+```
 
-项目许可证尚未确定。公开仓库不等同于已授予开源许可；第三方代码、模型权重及测试数据的许可需分别确认。
+BIN 必须是显式指定字段的连续 Float32 Ego 点云，不能根据文件长度猜字段。样例配置位于 [models/centerpoint_voxel](models/centerpoint_voxel)，**没有附带模型文件，也不是已验证的训练契约**。样例速度标为 unavailable；确认其为模型参考系的物理速度后才能启用 `physical_model_xy`。
+
+正式产物为 `libperception.so`，Mock 为 `libperception_mock.so`；CMake 消费目标均为 `Perception::perception`，包版本 EXACT 0.2.0。第三方 GPU 库须独立安装并可被动态链接器找到，安装不复制这些二进制。
+
+没有 GPU 依赖时，可用 `-DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF` 构建正式工厂隔离测试。这是 **no-backend 测试构建**，所有真实工厂返回 NotSupported，不能作为可用感知版本发布。
+
+## 文档
+
+| 文档 | 权威范围 |
+|---|---|
+| [REQUIREMENTS](docs/REQUIREMENTS.md) | 需求与职责 |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | 架构与工程边界 |
+| [DATA_SPEC](docs/DATA_SPEC.md) | 数据语义 |
+| [API_SPEC](docs/API_SPEC.md) | 接口、资源和错误行为 |
+| [ROADMAP](docs/ROADMAP.md) | 阶段及未完成条件 |
+| [CENTERPOINT_VOXEL](docs/algorithms/CENTERPOINT_VOXEL.md) | 模型、配置、迁移差异及硬件检查 |
+| [VALIDATION](docs/VALIDATION.md) | 本次实际执行和未执行的验证 |
+
+## 来源与许可证
+
+新项目整体许可证尚未确定。改编源码保留来源与许可，详见 [third_party/README.md](third_party/README.md) 和 `third_party/licenses/`。模型、稀疏卷积二进制及其他依赖的许可独立确认。公开仓库不等于所有材料均可任意再分发。

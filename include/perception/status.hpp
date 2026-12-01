@@ -15,7 +15,9 @@ enum class ErrorCode : std::int32_t {
     CudaError,
     InferenceFailed,
     InvalidState,
-    InternalError
+    InternalError,
+    NotSupported,
+    DeviceLost
 };
 
 struct [[nodiscard]] Status {

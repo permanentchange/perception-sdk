@@ -1,5 +1,7 @@
 #pragma once
 
+#include <perception/export.hpp>
+
 #include <cstdint>
 #include <vector>
 
@@ -9,7 +11,7 @@
 
 namespace perception {
 
-class ITracker {
+class PERCEPTION_API ITracker {
 public:
     virtual ~ITracker() = default;
 

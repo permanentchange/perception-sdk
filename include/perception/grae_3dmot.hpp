@@ -1,5 +1,7 @@
 #pragma once
 
+#include <perception/export.hpp>
+
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -15,9 +17,9 @@ struct GRAETrackerConfig {
     ClassTable object_classes;
 };
 
-[[nodiscard]] Status LoadGRAETrackerConfig(const std::string& yaml_path,
+[[nodiscard]] PERCEPTION_API Status LoadGRAETrackerConfig(const std::string& yaml_path,
                                            GRAETrackerConfig& config);
-[[nodiscard]] Status CreateGRAETracker(const GRAETrackerConfig& config,
+[[nodiscard]] PERCEPTION_API Status CreateGRAETracker(const GRAETrackerConfig& config,
                                        std::unique_ptr<ITracker>& instance);
 
 }  // namespace perception
