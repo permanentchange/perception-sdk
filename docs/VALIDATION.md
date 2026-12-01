@@ -138,6 +138,22 @@ CI安装了yaml-cpp开发包，实际编译config.cpp并执行centerpoint_config
 
 沿用abc32d1编译产物、同一Engine/SCN/libspconv和A/B生成的五维BIN。test3同次真实Head CPU/GPU decode parity passed。旧feat/jetpack6@eaafddc公开API对test1.bin预热20次、测100次，P50 28.892 ms，P90 29.207 ms，最终7个检测。新版上次同源输入最终8个检测，本次新SDK --verify-inputs 在预热前执行一次Host和一次Device，报 unmatched box/class/score/velocity（非count mismatch）；脚本非零停止，未生成成功的新最终JSON或公开API性能结果，test2/test3对照未执行。旧7与先前新8的差异不是本次同次最终输出对照，需重新导出匹配。不能判定具体原因；原子体素采样、浮点求和/稀疏顺序、数据路径及匹配逻辑均需排查。严禁直接放宽容差或将同次Head通过作为最终结果通过。新增示例层诊断模式保留同实例Host/Host、Device/Device及Host/Device重复输出；未改变算法或容差，实机诊断待执行。
 
+## 用户实机：Orin重复推理与跨类别NMS差异（2026-12-01）
+
+用户已更新至ca89bce并成功重编译诊断Demo，核心算法未变。三样本分别预热Host/Device各20次、测20轮交替顺序，共120条JSONL输出。以下为原有严格容差/贪心一对一匹配的失败计数，不是漏检率；实际JSONL尚未提供。
+
+| 样本 | Host/Host（相邻） | Device/Device（相邻） | Host/Device（同轮） |
+|---|---:|---:|---:|
+| test1 | 0/19 | 0/19 | 1/20 |
+| test2 | 0/19 | 0/19 | 0/20 |
+| test3 | 4/19 | 1/19 | 2/20 |
+
+test1失败时两边均8框；test3失败时两边均6框。相同输入类型也存在不匹配，不能将全部失败归因于Host/Device路径；仍须分析具体字段、体素饱和/索引顺序、FP16均值及SCN计算顺序，不能证明任一为唯一根因。未放宽容差。正式输入一致性仍未通过。
+
+test1旧版公开API（feat/jetpack6@eaafddc）7框 vs 新版前次输出8框，六个框类别/位置基本对应，差异集中于旧bi（score .741674，xy 11.5254,-1.90898）与新两个ped（.970632195，xy 10.9224615,-1.6980468；.919353426，xy 11.4886723,-1.89570308）。这些来自不同前向的最终输出。已核对旧来源9e7d2f7及Orin旧基准eaafddc的ApplyPreMaxsize均在候选数<=pre_max时跳过分数排序；旧GPU CopyToHost按task拼接，分组/类别阈值筛选保持输入顺序，旧GPU NMS按输入索引优先保留。新CPU NMS组内始终按分数降序、同分按ordinal，故跨task抑制取舍存在明确语义差异。
+
+将上述三个公开框构成独立小fixture，使用现有SDK Overlap实测IoMin(bi,pedA)=0.884844、IoMin(bi,pedB)=1、IoMin(pedA,pedB)=0（原阈值0.3）。同一组候选若低分bi先保留会抑制两个ped；分数优先保留两个ped并抑制bi，足以解释观察到的7/8差异机制。新Core回归测试固定该fixture并检验三个输入顺序都保留两个高分ped；本地GCC严格Release和Clang ASan/UBSan通过。这是使用不同前向的框做的机制复现，不代表已从同一次真实Head证明全部新旧差异、更不代表哪种检测符合真值。仍需实际候选/训练参考对照。保持分数优先策略，未增加旧排序兼容模式或修改算法/阈值。
+
 ## 尚未执行的验收
 
 | 项目 | 原因/要求 |
@@ -145,7 +161,7 @@ CI安装了yaml-cpp开发包，实际编译config.cpp并执行centerpoint_config
 | CUDA 11.7 / TRT 8.6 严格构建复测 | 修复SYSTEM头文件后未在该组合重新编译 |
 | 真实混合类型/非对齐Device输入与多实例 | 实采帧同次Head和Host/Device五维Float32烟测已通过；更多真实数据布局与并发待测 |
 | 训练参考Golden Data/旧部署回归 | 未提供已核验参考输出 |
-| x86 GPU完整真实模型验收、Jetson Orin | x86构建、GPU合成单测、真实模型非空输出与100帧批量已通过，独立精度/长期稳定性仍未完成；Orin编译/链接及GPU合成单测5/5、真实v8.0模型与3帧原生PCD烟测已通过；同资产三样本稳定A/B Host P50差异+2.27~2.70%；test3同次Head对照通过；test1正式Host/Device失败待定位，新旧最终框对照未完成；跨帧/共同数据集性能、独立精度/持续运行仍待验收 |
+| x86 GPU完整真实模型验收、Jetson Orin | x86构建、GPU合成单测、真实模型非空输出与100帧批量已通过，独立精度/长期稳定性仍未完成；Orin编译/链接及GPU合成单测5/5、真实v8.0模型与3帧原生PCD烟测已通过；同资产三样本稳定A/B Host P50差异+2.27~2.70%；test3同次Head对照通过；test1/test3重复输入严格比较有失败，定位未完成；test1旧新NMS顺序差异机制已复现，实际候选及独立精度对照未完成；跨帧/共同数据集性能、独立精度/持续运行仍待验收 |
 | GPU故障、真实多实例并发、长时资源/性能 | 未实测 |
 | GPU生产包、DEB正式发布 | 尚未验收，不发布 |
 

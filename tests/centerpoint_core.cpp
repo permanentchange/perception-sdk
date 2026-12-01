@@ -126,5 +126,26 @@ int main() {
     CHECK(Postprocess(m,cand,cloud.header,result).ok() && result.objects.size()==1);
     h.values[3][0]=0; h.values[3][6]=0; // invalid orientation is not yaw zero
     CHECK(DecodeReference(m,{h},cand).ok() && cand.empty());
+    // Three-box fixture assembled from separate Orin test1 final-output logs.
+    // It isolates score-priority NMS, not an independent detection golden frame.
+    // Legacy ApplyPreMaxsize skipped sorting below the cap; task order could
+    // retain a lower-scoring two-wheeler and suppress both pedestrians.
+    auto make_candidate=[](const std::array<float,7>& box,float score,int label,std::uint64_t ordinal) {
+        Candidate c;std::memcpy(c.box,box.data(),sizeof(c.box));
+        c.score=score;c.label=label;c.ordinal=ordinal;c.valid=true;return c;
+    };
+    const auto bike=make_candidate({11.5254f,-1.90898f,0.400146f,1.4779f,0.893008f,1.50853f,-0.349856f},0.741674f,0,0);
+    const auto ped_a=make_candidate({10.9224615f,-1.6980468f,0.129394531f,0.251362443f,0.337585151f,0.919445634f,0.139830589f},0.970632195f,1,1);
+    const auto ped_b=make_candidate({11.4886723f,-1.89570308f,0.45703125f,0.40959841f,0.373125732f,1.19830513f,3.0236156f},0.919353426f,1,2);
+    m=model();m.nms=NmsMetric::IntersectionOverMin;m.groups={{{0,1},0.3f,500,50}};
+    m.class_thresholds={0.52f,0.63f};m.final_threshold=0.3f;
+    CHECK(std::abs(Overlap(bike,ped_a,m.nms)-0.884844f)<1e-4f);
+    CHECK(near(Overlap(bike,ped_b,m.nms),1.0f));
+    CHECK(near(Overlap(ped_a,ped_b,m.nms),0.0f));
+    for(const auto& order:std::vector<std::vector<Candidate>>{{bike,ped_a,ped_b},{ped_b,bike,ped_a},{ped_a,ped_b,bike}}) {
+        CHECK(Postprocess(m,order,cloud.header,result).ok() && result.objects.size()==2);
+        CHECK(result.objects[0].class_id==-7 && result.objects[1].class_id==-7);
+        CHECK(near(result.objects[0].score,ped_a.score) && near(result.objects[1].score,ped_b.score));
+    }
     std::cout<<"CenterPoint CPU contract, decode, mapping, NMS and velocity checks passed\n";
 }
