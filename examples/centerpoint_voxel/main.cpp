@@ -1,0 +1,102 @@
+#include <perception/centerpoint_voxel.hpp>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#ifdef PERCEPTION_DEMO_CUDA
+#include <cuda_runtime_api.h>
+#endif
+
+namespace {
+using namespace perception;
+using Clock=std::chrono::steady_clock;
+double milliseconds(Clock::time_point t){return std::chrono::duration<double,std::milli>(Clock::now()-t).count();}
+void require(Status s){if(!s.ok())throw std::runtime_error(std::to_string(static_cast<int>(s.code))+": "+s.message);}
+struct DeviceInput {
+    void* p{nullptr};
+    ~DeviceInput(){
+#ifdef PERCEPTION_DEMO_CUDA
+        if(p)(void)cudaFree(p);
+#endif
+    }
+    void Upload(const std::vector<float>& data,int device) {
+#ifdef PERCEPTION_DEMO_CUDA
+        auto check=[](cudaError_t e){if(e!=cudaSuccess)throw std::runtime_error(cudaGetErrorString(e));};
+        check(cudaSetDevice(device));if(data.empty())return;
+        check(cudaMalloc(&p,data.size()*sizeof(float)));
+        check(cudaMemcpy(p,data.data(),data.size()*sizeof(float),cudaMemcpyHostToDevice));
+#else
+        (void)data;(void)device;throw std::runtime_error("this example has no CUDA support");
+#endif
+    }
+};
+void print_json(const DetectionResult& r,std::ostream& out) {
+    // Frame ID is not emitted; class names are separately available through the API.
+    out<<std::setprecision(9)<<"{\"timestamp_ns\":"<<r.header.timestamp_ns<<",\"objects\":[";
+    bool first=true;
+    for(const auto& d:r.objects) {
+        if(!first)out<<',';
+        first=false;
+        const auto& b=d.box;
+        out<<"{\"class_id\":"<<d.class_id<<",\"score\":"<<d.score<<",\"box\":["<<b.center.x<<','<<b.center.y<<','<<b.center.z<<','<<b.length<<','<<b.width<<','<<b.height<<','<<b.yaw<<"],\"velocity\":";
+        if(d.velocity)out<<'['<<d.velocity->x<<','<<d.velocity->y<<']';else out<<"null";
+        out<<'}';
+    }
+    out<<"]}\n";
+}
+bool close(float a,float b){return std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=1e-3f+1e-3f*std::max(std::abs(a),std::abs(b));}
+bool same(const Detection& a,const Detection& b){
+    constexpr float two_pi=6.283185307179586f;
+    const auto& x=a.box;const auto& y=b.box;
+    return a.class_id==b.class_id&&close(a.score,b.score)&&close(x.center.x,y.center.x)&&close(x.center.y,y.center.y)&&close(x.center.z,y.center.z)&&close(x.length,y.length)&&close(x.width,y.width)&&close(x.height,y.height)&&std::abs(std::remainder(x.yaw-y.yaw,two_pi))<=1e-3f&&a.velocity.has_value()==b.velocity.has_value()&&(!a.velocity||(close(a.velocity->x,b.velocity->x)&&close(a.velocity->y,b.velocity->y)));
+}
+void compare(const DetectionResult& a,const DetectionResult& b) {
+    if(a.objects.size()!=b.objects.size())throw std::runtime_error("Host/Device verification: detection count mismatch");
+    std::vector<bool> used(b.objects.size());
+    for(const auto& d:a.objects){bool found=false;for(std::size_t i=0;i<b.objects.size();++i)if(!used[i]&&same(d,b.objects[i])){used[i]=true;found=true;break;}if(!found)throw std::runtime_error("Host/Device verification: unmatched box/class/score/velocity");}
+}
+int number(const char* text,int minimum,int maximum){std::size_t used=0;const auto n=std::stoll(text,&used);if(used!=std::string(text).size()||n<minimum||n>maximum)throw std::invalid_argument("invalid iteration count");return static_cast<int>(n);}
+}
+int main(int argc,char** argv) {
+    if(argc<4){std::cerr<<"Usage: centerpoint_voxel_demo deployment.yaml points.bin x,y,z,intensity,has_intensity [--warmup N] [--iterations N] [--device-input] [--verify-inputs] [--timestamp-ns N]\nRaw BIN must contain the explicit interleaved float32 fields, already in Ego. No file-layout guessing.\n";return 2;}
+    try {
+        int warmup=3,iterations=10;bool device_input=false,verify=false;std::int64_t timestamp=0;
+        for(int i=4;i<argc;++i){const std::string option=argv[i];
+            if(option=="--device-input")device_input=true;
+            else if(option=="--verify-inputs")verify=true;
+            else if(option=="--warmup"&&i+1<argc)warmup=number(argv[++i],0,10000);
+            else if(option=="--iterations"&&i+1<argc)iterations=number(argv[++i],1,10000);
+            else if(option=="--timestamp-ns"&&i+1<argc){const std::string t=argv[++i];std::size_t used=0;timestamp=std::stoll(t,&used);if(used!=t.size())throw std::invalid_argument("invalid timestamp");}
+            else throw std::invalid_argument("unknown/incomplete option: "+option);
+        }
+        std::vector<PointField> fields;std::istringstream names(argv[3]);std::string name;std::set<std::string> unique;
+        while(std::getline(names,name,',')){if(name.empty()||!unique.insert(name).second)throw std::invalid_argument("empty/duplicate field");fields.push_back({name,ScalarType::Float32,fields.size()*sizeof(float)});}
+        if(fields.size()<3||fields.size()>32)throw std::invalid_argument("expected 3..32 explicit fields");
+        std::ifstream in(argv[2],std::ios::binary|std::ios::ate);if(!in)throw std::runtime_error("cannot open input BIN");
+        const auto bytes=in.tellg();const auto stride=fields.size()*sizeof(float);
+        if(bytes<0||static_cast<std::uint64_t>(bytes)%stride||static_cast<std::uint64_t>(bytes)>std::numeric_limits<std::size_t>::max())throw std::invalid_argument("BIN length is not a whole number of explicit point records");
+        std::vector<float> points(static_cast<std::size_t>(bytes)/sizeof(float));in.seekg(0);
+        if(bytes>0&&!in.read(reinterpret_cast<char*>(points.data()),bytes))throw std::runtime_error("incomplete BIN read");
+        CenterPointVoxelConfig config;require(LoadCenterPointVoxelConfig(argv[1],config));
+        const auto started=Clock::now();std::unique_ptr<ILidarDetector> detector;require(CreateCenterPointVoxel(config,detector));
+        std::cerr<<"initialization_ms="<<milliseconds(started)<<" input_points="<<points.size()/fields.size()<<'\n';
+        PointCloudView host{{points.data(),points.size()*sizeof(float)},points.size()/fields.size(),stride,fields,{timestamp,0,config.ego_frame_id}};
+        DeviceInput device;auto input=host;
+        if(device_input||verify){device.Upload(points,config.device_id);input.buffer={device.p,points.size()*sizeof(float),MemoryType::CudaDevice,config.device_id};}
+        if(verify){DetectionResult a,b;require(detector->Infer(host,a));require(detector->Infer(input,b));compare(a,b);std::cerr<<"Host/Device comparison passed (1e-3 absolute + relative tolerance; investigate saturation if it fails)\n";}
+        if(!device_input)input=host;
+        DetectionResult result;for(int i=0;i<warmup;++i)require(detector->Infer(input,result));
+        std::vector<double> times;times.reserve(iterations);
+        for(int i=0;i<iterations;++i){auto t=Clock::now();require(detector->Infer(input,result));times.push_back(milliseconds(t));}
+        std::sort(times.begin(),times.end());auto percentile=[&](double p){return times[static_cast<std::size_t>(std::ceil(p*times.size()))-1];};
+        std::cerr<<"measured_calls="<<iterations<<" p50_ms="<<percentile(.5)<<" p95_ms="<<percentile(.95)<<" p99_ms="<<percentile(.99)<<'\n';
+        detector.reset();print_json(result,std::cout); // exercise output ownership after destruction
+        return 0;
+    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}

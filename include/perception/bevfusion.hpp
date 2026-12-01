@@ -1,5 +1,7 @@
 #pragma once
 
+#include <perception/export.hpp>
+
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -19,7 +21,7 @@ struct BEVFusionConfig {
     std::vector<CameraCalibration> cameras;
 };
 
-class IBEVFusion {
+class PERCEPTION_API IBEVFusion {
 public:
     virtual ~IBEVFusion() = default;
 
@@ -37,9 +39,9 @@ protected:
     IBEVFusion& operator=(const IBEVFusion&) = delete;
 };
 
-[[nodiscard]] Status LoadBEVFusionConfig(const std::string& yaml_path,
+[[nodiscard]] PERCEPTION_API Status LoadBEVFusionConfig(const std::string& yaml_path,
                                          BEVFusionConfig& config);
-[[nodiscard]] Status CreateBEVFusion(const BEVFusionConfig& config,
+[[nodiscard]] PERCEPTION_API Status CreateBEVFusion(const BEVFusionConfig& config,
                                      std::unique_ptr<IBEVFusion>& instance);
 
 }  // namespace perception

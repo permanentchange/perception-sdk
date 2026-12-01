@@ -1,0 +1,38 @@
+name: CPU contracts
+on:
+  push:
+    branches: [main, 'migration/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        compiler: [g++, clang++]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install YAML development dependency
+        run: sudo apt-get update && sudo apt-get install -y libyaml-cpp-dev clang
+      - name: Build and test Mock plus YAML contracts
+        run: |
+          cmake -S . -B build-mock -DPERCEPTION_BUILD_MOCK=ON -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
+          cmake --build build-mock -j2
+          cd build-mock
+          ctest -N | grep centerpoint_config
+          ctest --output-on-failure
+      - name: No-backend isolation and independent installed consumers
+        run: |
+          cmake -S . -B build-empty -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
+          cmake --build build-empty -j2
+          (cd build-empty && ctest --output-on-failure)
+          cmake --install build-mock --prefix "$PWD/install-mock"
+          cmake -S examples/consumer -B build-consumer-mock -DCMAKE_PREFIX_PATH="$PWD/install-mock" -DPERCEPTION_ACCEPT_MOCK=ON
+          cmake --build build-consumer-mock -j2
+          ./build-consumer-mock/consumer
+          cmake --install build-empty --prefix "$PWD/install-empty"
+          cmake -S examples/consumer -B build-consumer-empty -DCMAKE_PREFIX_PATH="$PWD/install-empty"
+          cmake --build build-consumer-empty -j2
+          ./build-consumer-empty/consumer

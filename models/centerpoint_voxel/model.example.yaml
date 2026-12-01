@@ -1,0 +1,66 @@
+# Candidate manifest derived from lidar-inference-tool 9e7d2f7 demo.
+# NOT a validated model package. Supply matching assets and verify training semantics.
+schema_version: 1
+kind: centerpoint_voxel
+model:
+  sparse_onnx: assets/centerpoint.scn.onnx
+  head_engine: assets/rpn_centerhead.engine
+  head_input: input
+  # head_input_shape is only needed for a dynamic TensorRT input; do not guess it.
+  features:
+    - {name: x}
+    - {name: y}
+    - {name: z}
+    - {name: intensity}
+    - {name: has_intensity}
+  range: [-8, -8, -2, 16, 8, 4]
+  post_range: [-10, -10, -2, 18, 10, 4]
+  voxel_size: [0.05, 0.05, 0.2]
+  sparse_shape: [41, 320, 480] # BZYX coordinates; sparse grid Z,Y,X
+  model_to_ego: [0, 0, 0, 0] # x,y,z,yaw; VERIFY model origin and axes before use
+  stride: 8
+  log_dimensions: true
+  has_velocity: true
+  velocity_semantics: unavailable # change only after verifying physical_model_xy
+  model_labels:
+    - vehicle.electric_two_wheeler.unridden
+    - human.pedestrian
+    - vehicle.electric_two_wheeler.ridden
+    - vehicle.bicycle.unridden
+    - vehicle.general
+    - vehicle.sightseeing
+    - vehicle.bicycle.ridden
+    - vehicle.tricycle.unridden
+    - vehicle.tricycle.ridden
+  public_classes:
+    - {id: 0, name: bi}
+    - {id: 1, name: ped}
+    - {id: 2, name: tri}
+    - {id: 3, name: car}
+    - {id: 4, name: sight}
+  label_mapping: [0, 1, 0, 0, 3, 4, 0, 2, 2]
+  # Tensor order: reg, height, dim, rot(sin,cos), vel(vx,vy), heatmap logits.
+  # Names below follow the source's explicit MMDetection3D export slot mapping.
+  tasks:
+    - {labels: [0, 2], tensors: [out4, out2, out0, out1, out5, out3]}
+    - {labels: [1], tensors: [out10, out8, out6, out7, out11, out9]}
+    - {labels: [3, 6], tensors: [out16, out14, out12, out13, out17, out15]}
+    - {labels: [4], tensors: [out22, out20, out18, out19, out23, out21]}
+    - {labels: [5], tensors: [out28, out26, out24, out25, out29, out27]}
+    - {labels: [7, 8], tensors: [out34, out32, out30, out31, out35, out33]}
+runtime:
+  max_points: 300000
+  max_voxels: 80000
+  max_points_per_voxel: 20
+  topk: 500
+  # Matches the OLD normal GPU path, not automatically the training reference.
+  topk_policy: filter_then_topk
+  decode_threshold: 0.1
+postprocess:
+  nms: iou_min_bev
+  groups:
+    - {labels: [0, 1, 2, 3, 4, 5, 6, 7, 8], threshold: 0.3, pre_max: 500, post_max: 50}
+  class_thresholds: [0.52, 0.63, 0.55, 0.60, 0.50, 0.10, 0.43, 0.40, 0.60]
+  final_threshold: 0.3
+  self_box: [0.7, 0, 0, 1.8, 1.4, 0.2, 0]
+  self_threshold: 0.01
