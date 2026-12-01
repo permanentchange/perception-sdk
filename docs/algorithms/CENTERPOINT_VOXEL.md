@@ -1,6 +1,6 @@
 # CenterPoint-Voxel：迁移、模型契约与验收
 
-状态：0.2.0 **源码候选**。CPU测试已通过，用户x86 RTX 4090（CUDA 12.8 / TRT 10.3）完整GPU构建及合成算子测试已通过；v8.0真实模型烟测及非空公共API输出已通过；独立精度和双平台验收尚未完成。源代码接通不等于真实链路验收完成。
+状态：0.2.0 **源码候选**。CPU测试已通过，用户x86 RTX 4090（CUDA 12.8 / TRT 10.3）完整GPU构建及合成算子测试已通过；v8.0真实模型烟测、实采帧Host/Device和同次Head对照及100帧原生PCD复验已通过；独立精度、长时稳定性和双平台验收尚未完成。源代码接通不等于真实链路验收完成。
 
 ## 1. 来源与实际改编范围
 
@@ -94,7 +94,7 @@ GPU层（用户x86 RTX 4090环境已通过，Orin待运行）：
 ```
 合成体素均值/索引、容量拒绝、GPU字段重排、CPU/GPU解码比较。不含实际模型。没有可用GPU返回77，不得记为GPU通过。
 
-同次真实网络Head对照（用户首个真实样本通过）：
+同次真实网络Head对照（用户两个真实样本均通过）：
 ```sh
 ./build-gpu/centerpoint_reference model.yaml model_ordered_ego.bin dumps
 ```
@@ -116,7 +116,7 @@ demo输出JSON和初始化/延迟分布，销毁实例后读取结果以检查�
 ./build-gpu/centerpoint_pcd_batch deployment.yaml pcd_directory --assume-ego --timestamp-from-stem --warmup 3 > results.jsonl 2> metrics.log
 ```
 
-工具仅支持 scalar XYZ Float32、可选 intensity/has_intensity Float32或UInt8、ASCII及little-endian非压缩Binary，按字段名转换为XYZIH Float32；XYZ补0/0、XYZI补flag=1，不归一化强度。拒绝其他字段、compressed、重复/错误字段或数据长度。工具有200万点分配上限，模型容量另行检查。目录非递归只读小写.pcd；默认文件名字典序，显式timestamp-from-stem时将纯数字文件名解释为ns并按数值排序，拒绝重复/溢出；不默认推断时钟。--assume-ego是调用方声明，工具不做外参/去畸变。仅初始化一次，每帧一次测量，首帧预热；JSONL包含文件名、时间戳、点数、结果、读盘/Infer耗时，stderr汇总P50/P95/P99。遇失败写error记录（若已开始某帧）并非零退出，不继续不可靠实例。原BIN工具保持兼容。新增PCD单元测试覆盖输入格式与错误拒绝；实际100帧运行、旧结果对照尚待验证。
+工具仅支持 scalar XYZ Float32、可选 intensity/has_intensity Float32或UInt8、ASCII及little-endian非压缩Binary，按字段名转换为XYZIH Float32；XYZ补0/0、XYZI补flag=1，不归一化强度。拒绝其他字段、compressed、重复/错误字段或数据长度。工具有200万点分配上限，模型容量另行检查。目录非递归只读小写.pcd；默认文件名字典序，显式timestamp-from-stem时将纯数字文件名解释为ns并按数值排序，拒绝重复/溢出；不默认推断时钟。--assume-ego是调用方声明，工具不做外参/去畸变。仅初始化一次，每帧一次测量，首帧预热；JSONL包含文件名、时间戳、点数、结果、读盘/Infer耗时，stderr汇总P50/P95/P99。遇失败写error记录（若已开始某帧）并非零退出，不继续不可靠实例。原BIN工具保持兼容。新增PCD单元测试覆盖输入格式与错误拒绝；用户实际100帧运行100/100成功，53帧非空，累计146个检测；旧结果对照尚待验证，详见VALIDATION。
 
 ## 6. 资产基线与未验证项
 
@@ -133,4 +133,4 @@ demo输出JSON和初始化/延迟分布，销毁实例后读取结果以检查�
 
 ILidarDetector只依赖既有点云与Detection类型，无需泛化FrameBundle。无旧ABI桥接，无通用Backend/Graph/插件。实际复用的是候选属性、模型契约和实例资源语义；GPU执行独立成CenterPoint私有实现。后续BEVFusion接入时才决定进一步提取哪些组件。
 
-现阶段接口已在CPU Mock/消费者和x86真实v8.0模型烟测中使用；不能确认整个GPU架构或双平台精度已验收。若真实模型证据表明接口不足，再最小修改，不提前加入三维目标四元数或通用配置系统。
+现阶段接口已在CPU Mock/消费者、x86真实v8.0单帧Host/Device及100帧原生PCD烟测中使用；不能确认整个GPU架构或双平台精度已验收。若真实模型证据表明接口不足，再最小修改，不提前加入三维目标四元数或通用配置系统。
