@@ -1,0 +1,10 @@
+@PACKAGE_INIT@
+set(Perception_IS_MOCK TRUE)
+if(NOT PERCEPTION_ACCEPT_MOCK)
+    set(Perception_FOUND FALSE)
+    set(Perception_NOT_FOUND_MESSAGE "TEST-ONLY package: set PERCEPTION_ACCEPT_MOCK=ON explicitly")
+    return()
+endif()
+message(WARNING "Using TEST-ONLY Perception mock package")
+include("${CMAKE_CURRENT_LIST_DIR}/PerceptionTargets.cmake")
+check_required_components(Perception)

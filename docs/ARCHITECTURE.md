@@ -87,6 +87,6 @@ flowchart LR
 
 ## 9. 接口冻结边界
 
-[DATA_SPEC.md](DATA_SPEC.md) 与 [API_SPEC.md](API_SPEC.md) 已形成数据及行为契约初稿；[公共头文件](../include/perception) 已建立，并与规范共同评审。先冻结对外契约，内部 Tensor、算子、具体模型版本与优化方案保持灵活。现阶段仅完成本地 C++17 头文件语法检查，未链接真实 SDK，未进行推理或性能验证。
+[DATA_SPEC.md](DATA_SPEC.md) 与 [API_SPEC.md](API_SPEC.md) 已形成数据及行为契约初稿；[公共头文件](../include/perception) 已建立，并与规范共同评审。先冻结对外契约，内部 Tensor、算子、具体模型版本与优化方案保持灵活。现阶段已建立 CPU-only、显式启用的测试 Mock 库 libperception_mock.so，本地 C++17 构建、契约测试及安装后独立消费验证通过。Mock 不属于正式 SDK，也不改变单个正式动态库 libperception.so 的交付目标；真实推理、GPU 和目标平台验证尚未进行。
 
 需求见 [REQUIREMENTS.md](REQUIREMENTS.md)，里程碑见 [ROADMAP.md](ROADMAP.md)。

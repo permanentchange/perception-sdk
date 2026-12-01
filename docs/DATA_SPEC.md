@@ -281,4 +281,4 @@ GRAE-3DMOT 消费 DetectionResult 和对应 FrameContext，输出同一参考时
 | 算法 | BEVFusion 与 GRAE 模型输入约束、速度语义、坐标转换、ID 生命周期 |
 | 工程 | C++ 类型、Buffer 生命周期、Status、线程约定、编译及双平台契约测试 |
 
-API_SPEC.md 与公共头文件已形成评审初稿。评审后基于上述契约准备正常帧、空检测、错误输入、位姿重置和 OCC 索引边界等测试。先形成最小 Mock SDK 支持并行开发，不预先建设通用框架。
+API_SPEC.md 与公共头文件已形成评审初稿，M3 CPU Mock 已验证正常帧、空检测、若干错误输入、Reset、OCC 索引及 Buffer 生命期等基础契约。人工测试数据不代表真实模型支持范围；未验证 GPU、实际坐标转换、真实语义类别及双平台运行。Mock 限制见 [API_SPEC.md](API_SPEC.md)，不预先建设通用框架。

@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.16)
+project(PerceptionMockConsumer LANGUAGES CXX)
+find_package(Perception 0.1.0 EXACT CONFIG REQUIRED)
+add_executable(mock_consumer ../mock_demo.cpp)
+target_link_libraries(mock_consumer PRIVATE Perception::perception)

@@ -1,6 +1,6 @@
 # 公共 C++ API（API_SPEC）
 
-状态：v0.1 评审初稿（M2）。公共头文件已建立，并通过本地 C++17 语法检查；真实库、Mock、配置加载实现及双平台运行验证尚未完成。本文描述接口行为，不宣称已实现算法。
+状态：v0.1 评审初稿（M3）。公共头文件保持不变，已建立仅供测试的 CPU Mock 实现并通过本地构建、测试和独立消费者验证。本文除第 9 节外定义目标接口契约，不宣称真实算法、YAML 加载、GPU 或双平台验证已实现。
 
 相关：[DATA_SPEC.md](DATA_SPEC.md) 定义数据语义；[ARCHITECTURE.md](ARCHITECTURE.md) 定义总体架构；[ROADMAP.md](ROADMAP.md) 定义交付流程。
 
@@ -141,7 +141,7 @@ Status.code 用于程序判断；message 用于诊断，不作为机器可解析
 
 ## 8. 最小调用示例
 
-下例说明目标调用方式。配置、标定和 FrameBundle 由外部准备；当前只提供头文件，尚不能链接真实工厂函数。
+下例说明目标调用方式。配置、标定和 FrameBundle 由外部准备；可链接仅测试的 Mock 工厂，真实算法工厂尚未实现。完整示例见 [mock_demo.cpp](../examples/mock_demo.cpp)。
 
 ```cpp
 #include <perception/bevfusion.hpp>
@@ -161,7 +161,7 @@ Status RunOneFrame(IBEVFusion& fusion, ITracker& tracker,
 
 初始化时先 LoadBEVFusionConfig 或直接构造 BEVFusionConfig，再 CreateBEVFusion；随后将 fusion->object_classes() 拷贝到 GRAETrackerConfig.object_classes，再 CreateGRAETracker。正常运行时重复调用，不逐帧创建实例。若 Update 返回失败，调用者按 §3.2 Reset 或重建。跟踪失败不影响之前已经成功产生的 Detection/OCC 数据。
 
-## 9. 当前验证及后续工作
+## 9. 当前 Mock 实现与验证
 
 已在本地 x86_64 环境使用 GCC 与 Clang 执行 C++17 语法检查：每个公共头文件可独立包含，且 [tests/api_headers_compile.cpp](../tests/api_headers_compile.cpp) 可编译通过（不链接）。复现：
 
@@ -170,4 +170,25 @@ g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iinclude \
     -fsyntax-only tests/api_headers_compile.cpp
 ```
 
-尚未创建 CMake 工程或工厂实现，不声称已编译出 libperception.so，不声称通过 Jetson 或真实模型验证。下一阶段 M3 建立最小 CMake 工程、明确仅测试的 Mock SDK、示例与契约测试，覆盖正确输入、空检测、OCC 字节布局、失败不覆盖输出、Reset、类别表、结果生命期等。真实模型兼容性与性能留待 M4–M6。
+M3 已实现 [CMake 构建与安装](../CMakeLists.txt)、[Mock 工厂](../src/mock/mock.cpp)、[调用示例](../examples/mock_demo.cpp) 和 [契约测试](../tests/mock_contract.cpp)，不改变现有公共头文件。
+
+**Mock 不是感知算法，不得用于生产环境。** 以下限制仅属于测试实现，不是正式 BEVFusion 或 GRAE-3DMOT 的算法策略，也不修改第 1–8 节目标契约：
+
+| 项目 | 当前 Mock |
+| --- | --- |
+| 启用 | CMake 显式 PERCEPTION_BUILD_MOCK=ON；库名 libperception_mock.so；独立安装包消费显式 PERCEPTION_ACCEPT_MOCK=ON |
+| 工厂 | 仅接受 model_config_path = mock://bevfusion 或 mock://grae_3dmot；不访问模型文件；device_id 仅作非负检查，不初始化 GPU |
+| 配置 | 调用方直接构造强类型配置；两个 Load*Config 函数明确返回 UnsupportedFormat 且保留原配置，尚不解析 YAML |
+| 内存 | Host / HostPinned 输入（只校验描述，不检查实际页锁定属性），Host OCC 输出；拒绝 CudaDevice |
+| 图像 | RGB8、BGR8；拒绝 NV12；图像尺寸与标定一致，按相机 ID 匹配 |
+| 时间对齐 | 图像时刻等于参考时刻，或有对应 camera_alignment；仅校验描述，不实际转换几何 |
+| Detection | 非空点云返回一个固定人工 car 框；空点云返回空列表，不读取点坐标或图像像素推断目标 |
+| OCC | 固定 2×2×2 栅格，人工 Free、Unknown、car 标签；不是场景估计，不能视作真实可通行性信息 |
+| Tracking | 要求有效的 EgoPose、匹配 header、递增时刻及稳定 reference_frame_id；仅在连续帧中按相同类别和完全相同中心匹配模拟 ID；不执行实际跟踪、运动预测或位姿转换 |
+| 类别 | 仅模拟 car / pedestrian，不代表正式模型或项目类别表 |
+
+Mock 只验证数据交换、状态和基本错误路径。测试覆盖创建失败保留实例、类别与相机查询、联合输出、OCC 字节与索引、错误输入、空检测、重复时间戳、缺失位姿、Reset 后继续执行、ID 不复用、Buffer 跨调用及实例销毁的生命期。未覆盖所有可能的输入错误或实际并发/GPU 行为。
+
+本次在 Debian 13 x86_64 容器使用 GCC 14.2、Clang 17、CMake 3.31 完成严格警告构建，两项 CTest（mock_contract、mock_demo）均通过；GCC 安装后独立 CMake 消费者构建和执行通过，默认构建及未显式接受 Mock 包均正确拒绝。复现命令见 [README](../README.md#mock-sdk-快速开始仅供测试)。
+
+尚未生成正式 libperception.so、DEB 包，不声称通过 Ubuntu 22.04、Jetson、CUDA 或真实模型验证。M4 进入上下游与真实算法并行开发；优先核对各算法实际模型输入输出、类别映射与部署可行性，按真实需求实现配置和运行组件，不提前扩展通用框架。
