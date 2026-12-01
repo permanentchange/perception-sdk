@@ -9,6 +9,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 #ifdef PERCEPTION_DEMO_CUDA
 #include <cuda_runtime_api.h>
 #endif
@@ -61,20 +62,62 @@ void compare(const DetectionResult& a,const DetectionResult& b) {
     std::vector<bool> used(b.objects.size());
     for(const auto& d:a.objects){bool found=false;for(std::size_t i=0;i<b.objects.size();++i)if(!used[i]&&same(d,b.objects[i])){used[i]=true;found=true;break;}if(!found)throw std::runtime_error("Host/Device verification: unmatched box/class/score/velocity");}
 }
+void diagnostic_json(const DetectionResult& result,const char* mode,int trial) {
+    std::ostringstream out;
+    print_json(result,out);
+    auto json=out.str();
+    json.pop_back(); // print_json terminates with a newline.
+    std::cout<<"{\"trial\":"<<trial<<",\"input\":\""<<mode<<"\",\"result\":"<<json<<"}\n";
+}
+int diagnose_inputs(ILidarDetector& detector,const PointCloudView& host,const PointCloudView& device,int warmup,int trials) {
+    DetectionResult previous_host,previous_device;
+    for(int i=0;i<warmup;++i) {
+        require(detector.Infer(host,previous_host));
+        require(detector.Infer(device,previous_device));
+    }
+    int host_fail=0,device_fail=0,cross_fail=0;
+    auto check=[](const DetectionResult& a,const DetectionResult& b,const char* pair,int trial,int& failures) {
+        try {compare(a,b);}
+        catch(const std::runtime_error& e) {
+            ++failures;
+            std::cerr<<"diagnostic trial="<<trial<<" pair="<<pair<<" failure="<<e.what()
+                     <<" counts="<<a.objects.size()<<','<<b.objects.size()<<'\n';
+        }
+    };
+    for(int i=0;i<trials;++i) {
+        DetectionResult h,d;
+        // Alternate order to reduce systematic warm-state/order bias.
+        if(i%2==0) {require(detector.Infer(host,h));require(detector.Infer(device,d));}
+        else {require(detector.Infer(device,d));require(detector.Infer(host,h));}
+        diagnostic_json(h,"host",i);diagnostic_json(d,"device",i);
+        if(i>0) {
+            check(previous_host,h,"host/host",i,host_fail);
+            check(previous_device,d,"device/device",i,device_fail);
+        }
+        check(h,d,"host/device",i,cross_fail);
+        previous_host=std::move(h);previous_device=std::move(d);
+    }
+    std::cerr<<"diagnostic_summary trials="<<trials<<" host_host_fail="<<host_fail<<'/'<<trials-1
+             <<" device_device_fail="<<device_fail<<'/'<<trials-1<<" host_device_fail="<<cross_fail<<'/'<<trials<<'\n';
+    if(!std::cout)throw std::runtime_error("diagnostic output failed");
+    return (host_fail||device_fail||cross_fail)?1:0;
+}
 int number(const char* text,int minimum,int maximum){std::size_t used=0;const auto n=std::stoll(text,&used);if(used!=std::string(text).size()||n<minimum||n>maximum)throw std::invalid_argument("invalid iteration count");return static_cast<int>(n);}
 }
 int main(int argc,char** argv) {
-    if(argc<4){std::cerr<<"Usage: centerpoint_voxel_demo deployment.yaml points.bin x,y,z,intensity,has_intensity [--warmup N] [--iterations N] [--device-input] [--verify-inputs] [--timestamp-ns N]\nRaw BIN must contain the explicit interleaved float32 fields, already in Ego. No file-layout guessing.\n";return 2;}
+    if(argc<4){std::cerr<<"Usage: centerpoint_voxel_demo deployment.yaml points.bin x,y,z,intensity,has_intensity [--warmup N] [--iterations N] [--device-input] [--verify-inputs | --diagnose-inputs N] [--timestamp-ns N]\nRaw BIN must contain the explicit interleaved float32 fields, already in Ego. No file-layout guessing.\n";return 2;}
     try {
-        int warmup=3,iterations=10;bool device_input=false,verify=false;std::int64_t timestamp=0;
+        int warmup=3,iterations=10,diagnose=0;bool device_input=false,verify=false;std::int64_t timestamp=0;
         for(int i=4;i<argc;++i){const std::string option=argv[i];
             if(option=="--device-input")device_input=true;
             else if(option=="--verify-inputs")verify=true;
+            else if(option=="--diagnose-inputs"&&i+1<argc)diagnose=number(argv[++i],2,1000);
             else if(option=="--warmup"&&i+1<argc)warmup=number(argv[++i],0,10000);
             else if(option=="--iterations"&&i+1<argc)iterations=number(argv[++i],1,10000);
             else if(option=="--timestamp-ns"&&i+1<argc){const std::string t=argv[++i];std::size_t used=0;timestamp=std::stoll(t,&used);if(used!=t.size())throw std::invalid_argument("invalid timestamp");}
             else throw std::invalid_argument("unknown/incomplete option: "+option);
         }
+        if(diagnose&&(verify||device_input))throw std::invalid_argument("--diagnose-inputs is a separate diagnostic mode; use --warmup, not --verify-inputs or --device-input");
         std::vector<PointField> fields;std::istringstream names(argv[3]);std::string name;std::set<std::string> unique;
         while(std::getline(names,name,',')){if(name.empty()||!unique.insert(name).second)throw std::invalid_argument("empty/duplicate field");fields.push_back({name,ScalarType::Float32,fields.size()*sizeof(float)});}
         if(fields.size()<3||fields.size()>32)throw std::invalid_argument("expected 3..32 explicit fields");
@@ -88,8 +131,14 @@ int main(int argc,char** argv) {
         std::cerr<<"initialization_ms="<<milliseconds(started)<<" input_points="<<points.size()/fields.size()<<'\n';
         PointCloudView host{{points.data(),points.size()*sizeof(float)},points.size()/fields.size(),stride,fields,{timestamp,0,config.ego_frame_id}};
         DeviceInput device;auto input=host;
-        if(device_input||verify){device.Upload(points,config.device_id);input.buffer={device.p,points.size()*sizeof(float),MemoryType::CudaDevice,config.device_id};}
-        if(verify){DetectionResult a,b;require(detector->Infer(host,a));require(detector->Infer(input,b));compare(a,b);std::cerr<<"Host/Device comparison passed (1e-3 absolute + relative tolerance; investigate saturation if it fails)\n";}
+        if(device_input||verify||diagnose){device.Upload(points,config.device_id);input.buffer={device.p,points.size()*sizeof(float),MemoryType::CudaDevice,config.device_id};}
+        if(diagnose)return diagnose_inputs(*detector,host,input,warmup,diagnose);
+        if(verify){DetectionResult a,b;require(detector->Infer(host,a));require(detector->Infer(input,b));
+            try{compare(a,b);}catch(const std::runtime_error&){
+                std::cerr<<"verification_host ";print_json(a,std::cerr);
+                std::cerr<<"verification_device ";print_json(b,std::cerr);
+                throw;
+            }std::cerr<<"Host/Device comparison passed (1e-3 absolute + relative tolerance; investigate saturation if it fails)\n";}
         if(!device_input)input=host;
         DetectionResult result;for(int i=0;i<warmup;++i)require(detector->Infer(input,result));
         std::vector<double> times;times.reserve(iterations);
