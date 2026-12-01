@@ -1,6 +1,6 @@
 # CenterPoint-Voxel：迁移、模型契约与验收
 
-状态：0.2.0 **源码候选**。CPU测试已通过，用户x86 RTX 4090（CUDA 12.8 / TRT 10.3）完整GPU构建及合成算子测试已通过；v8.0真实模型烟测、实采帧Host/Device和同次Head对照及100帧原生PCD复验已通过；Orin NX Super（CUDA 12.6 / TRT 10.3）ARM64完整构建、动态依赖及合成GPU单测5/5、本机Engine和v8.0真实模型3帧原生PCD烟测通过，同次Head及Host/Device真实对照仍待测；独立精度、长时稳定性和双平台验收尚未完成。源代码接通不等于真实链路验收完成。
+状态：0.2.0 **源码候选**。CPU测试已通过，用户x86 RTX 4090（CUDA 12.8 / TRT 10.3）完整GPU构建及合成算子测试已通过；v8.0真实模型烟测、实采帧Host/Device和同次Head对照及100帧原生PCD复验已通过；Orin NX Super（CUDA 12.6 / TRT 10.3）ARM64完整构建、动态依赖及合成GPU单测5/5、本机Engine和v8.0真实模型3帧原生PCD烟测通过，三样本稳态A/B Host P50较旧feat/jetpack6增加2.27~2.70%，尚未建立独立分段计时证据；同次Head及Host/Device真实对照仍待测；独立精度、长时稳定性和双平台验收尚未完成。源代码接通不等于真实链路验收完成。
 
 ## 1. 来源与实际改编范围
 
