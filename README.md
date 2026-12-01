@@ -14,7 +14,7 @@
 
 长期支持 Detection、Tracking、Prediction、Segmentation、Occupancy、Free Space 和在线地图感知。首版优先 CenterPoint-Voxel、BEVFusion 联合感知及 GRAE。上游负责采集、同步、点云拼接、去畸变、运动补偿与定位；SDK 不实现 ROS、Python API、规划或控制。
 
-**统一数据表达，不统一算法决策。** 架构保持独立设计；CenterPoint 选择性改编 `lidar-inference-tool` 的计算实现，不链接旧 `libinference.so`。不引入通用计算图、插件注册或全局调度器。
+**统一数据表达，不统一算法决策。** SDK 独立构建、运行和部署，无需任何其他感知 SDK 仓库。不引入通用计算图、插件注册或全局调度器。源码历史与许可见第三方声明。
 
 ## CPU Mock：上下游并行开发
 
@@ -51,6 +51,18 @@ cmake --build build-gpu -j
 
 完整双平台构建、Protobuf 隔离、v8.0 模型准备及安装验证见 [BUILD_AND_RUN](docs/BUILD_AND_RUN.md)。
 
+### 一次性导入 v8.0 模型包
+
+已有 `lidar_perception_config` 目录时，在目标设备直接执行（需要 Python 3 / PyYAML 和本机 TensorRT trtexec，仅用于离线转换）：
+
+```bash
+python3 tools/convert_centerpoint_model.py \
+  "$HOME/lidar_perception_config" "$HOME/perception_models/centerpoint_v8" \
+  --assume-ego
+```
+
+`--assume-ego` 表示确认模型坐标已经是 Ego；否则传入显式 `--model-to-ego X Y Z YAW`。工具读取原模型参数，复制两个 ONNX，在本机重建 Head Engine，生成独立的 model.yaml、deployment.yaml 和 SHA256SUMS。不复制原 Engine/end2end 文件，不覆盖源目录，不引用源模型或其他 SDK 仓库。生成成功不等于实际推理验收。SDK 构建时从独立 libspconv 分发目录提供头文件/parser/二进制，运行时只需模型包及系统/GPU 依赖，不依赖 Python 或原模型目录。
+
 准备经过核验的模型与配置后：
 
 ```sh
@@ -68,7 +80,7 @@ BIN 必须是显式指定字段的连续 Float32 Ego 点云，不能根据文件
 
 没有 GPU 依赖时，可用 `-DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF` 构建正式工厂隔离测试。这是 **no-backend 测试构建**，所有真实工厂返回 NotSupported，不能作为可用感知版本发布。
 
-离线新旧回归：`python3 tools/compare_detections.py legacy/sequence_detections.jsonl results.jsonl --expected-frames 100 > comparison.json`。按同类旋转 BEV IoU 和中心距离一对一关联，输出未匹配目标及几何/分数差异；这不是精度验收或速度语义对照。
+离线版本回归：`python3 tools/compare_detections.py baseline.jsonl results.jsonl --expected-frames 100 > comparison.json`。仅比较已保存的检测文件，无需其他 SDK。按同类旋转 BEV IoU 和中心距离一对一关联，输出未匹配目标及几何/分数差异；这不是精度验收或速度语义对照。
 
 ## 文档
 
