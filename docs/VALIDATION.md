@@ -134,6 +134,10 @@ CI安装了yaml-cpp开发包，实际编译config.cpp并执行centerpoint_config
 
 新版Host/Device最终输出各帧均为8/11/6个检测；仅数量相同且可观察到框近似，不等于执行Host/Device正式容差比较，旧perf工具的decoded_candidates不是最终输出。下一步用旧infer_debug_tool与新公共API直接输入同一五维BIN导出最终检测及公开API计时；进行逐类一对一框/分数对照，并执行Orin同次Head及--verify-inputs验证。独立训练参考及两平台共同100帧、安装、多实例/长时及功耗温度仍未验收。
 
+## 用户实机：Orin真实解码通过，Host/Device最终框对照失败（2026-12-01）
+
+沿用abc32d1编译产物、同一Engine/SCN/libspconv和A/B生成的五维BIN。test3同次真实Head CPU/GPU decode parity passed。旧feat/jetpack6@eaafddc公开API对test1.bin预热20次、测100次，P50 28.892 ms，P90 29.207 ms，最终7个检测。新版上次同源输入最终8个检测，本次新SDK --verify-inputs 在预热前执行一次Host和一次Device，报 unmatched box/class/score/velocity（非count mismatch）；脚本非零停止，未生成成功的新最终JSON或公开API性能结果，test2/test3对照未执行。旧7与先前新8的差异不是本次同次最终输出对照，需重新导出匹配。不能判定具体原因；原子体素采样、浮点求和/稀疏顺序、数据路径及匹配逻辑均需排查。严禁直接放宽容差或将同次Head通过作为最终结果通过。新增示例层诊断模式保留同实例Host/Host、Device/Device及Host/Device重复输出；未改变算法或容差，实机诊断待执行。
+
 ## 尚未执行的验收
 
 | 项目 | 原因/要求 |
@@ -141,7 +145,7 @@ CI安装了yaml-cpp开发包，实际编译config.cpp并执行centerpoint_config
 | CUDA 11.7 / TRT 8.6 严格构建复测 | 修复SYSTEM头文件后未在该组合重新编译 |
 | 真实混合类型/非对齐Device输入与多实例 | 实采帧同次Head和Host/Device五维Float32烟测已通过；更多真实数据布局与并发待测 |
 | 训练参考Golden Data/旧部署回归 | 未提供已核验参考输出 |
-| x86 GPU完整真实模型验收、Jetson Orin | x86构建、GPU合成单测、真实模型非空输出与100帧批量已通过，独立精度/长期稳定性仍未完成；Orin编译/链接及GPU合成单测5/5、真实v8.0模型与3帧原生PCD烟测已通过；同资产三样本稳定A/B Host P50差异+2.27~2.70%；正式Host/Device与解码对照、跨帧/共同数据集性能、独立精度/持续运行仍待验收 |
+| x86 GPU完整真实模型验收、Jetson Orin | x86构建、GPU合成单测、真实模型非空输出与100帧批量已通过，独立精度/长期稳定性仍未完成；Orin编译/链接及GPU合成单测5/5、真实v8.0模型与3帧原生PCD烟测已通过；同资产三样本稳定A/B Host P50差异+2.27~2.70%；test3同次Head对照通过；test1正式Host/Device失败待定位，新旧最终框对照未完成；跨帧/共同数据集性能、独立精度/持续运行仍待验收 |
 | GPU故障、真实多实例并发、长时资源/性能 | 未实测 |
 | GPU生产包、DEB正式发布 | 尚未验收，不发布 |
 

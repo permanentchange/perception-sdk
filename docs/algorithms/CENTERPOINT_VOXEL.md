@@ -1,6 +1,6 @@
 # CenterPoint-Voxel：迁移、模型契约与验收
 
-状态：0.2.0 **源码候选**。CPU测试已通过，用户x86 RTX 4090（CUDA 12.8 / TRT 10.3）完整GPU构建及合成算子测试已通过；v8.0真实模型烟测、实采帧Host/Device和同次Head对照及100帧原生PCD复验已通过；Orin NX Super（CUDA 12.6 / TRT 10.3）ARM64完整构建、动态依赖及合成GPU单测5/5、本机Engine和v8.0真实模型3帧原生PCD烟测通过，三样本稳态A/B Host P50较旧feat/jetpack6增加2.27~2.70%，尚未建立独立分段计时证据；同次Head及Host/Device真实对照仍待测；独立精度、长时稳定性和双平台验收尚未完成。源代码接通不等于真实链路验收完成。
+状态：0.2.0 **源码候选**。CPU测试已通过，用户x86 RTX 4090（CUDA 12.8 / TRT 10.3）完整GPU构建及合成算子测试已通过；v8.0真实模型烟测、实采帧Host/Device和同次Head对照及100帧原生PCD复验已通过；Orin NX Super（CUDA 12.6 / TRT 10.3）ARM64完整构建、动态依赖及合成GPU单测5/5、本机Engine和v8.0真实模型3帧原生PCD烟测通过，三样本稳态A/B Host P50较旧feat/jetpack6增加2.27~2.70%，尚未建立独立分段计时证据；test3真实同次Head对照通过，test1 Host/Device最终框对照失败待定位；独立精度、长时稳定性和双平台验收尚未完成。源代码接通不等于真实链路验收完成。
 
 ## 1. 来源与实际改编范围
 
@@ -107,7 +107,14 @@ GPU层（用户x86 RTX 4090与Orin NX Super均已通过）：
 bash tools/run_hardware_checks.sh build-gpu deployment.yaml points.bin \
   x,y,z,intensity,has_intensity hardware-report
 ```
-demo输出JSON和初始化/延迟分布，销毁实例后读取结果以检查所有权。Host/Device比较默认1e-3绝对+相对误差只用于技术烟测，不是项目最终精度标准；饱和采样、边界阈值和数值差异可能导致失败，需要调查，不能直接放宽掩盖问题。硬件脚本遇到skip/错误会停止，不将skip当验收成功。
+demo输出JSON和初始化/延迟分布，销毁实例后读取结果以检查所有权。Host/Device比较默认1e-3绝对+相对误差只用于技术烟测，不是项目最终精度标准；饱和采样、边界阈值和数值差异可能导致失败，需要调查，不能直接放宽掩盖问题。硬件脚本遇到skip/错误会停止，不将skip当验收成功。Yaw按2pi周期计算绝对差，仍为1e-3 rad。--verify-inputs 失败时输出实际参与比较的Host/Device JSON至stderr并非零退出。
+
+独立诊断模式（非性能测量）：
+```sh
+./build-gpu/centerpoint_voxel_demo deployment.yaml points.bin \
+  x,y,z,intensity,has_intensity --warmup 20 --diagnose-inputs 10 > repeats.jsonl 2> repeats.log
+```
+同一实例分别预热两种输入，然后交替调用顺序记录每组Host/Device最终检测；stdout逐行带trial/input/result的JSON，stderr报告相邻同类型及同轮跨类型严格比较失败次数。任一不匹配返回1，仍保留全部成功推理输出；SDK推理报错则立即停止。诊断使用原有匹配规则和容差，不保证确定性，也不是性能计时。若同类型重复也失败，不足以断言输入路径故障；仍需定位体素/SCN/Head/NMS差异。
 
 原始PCD读取不在核心SDK。保留原BIN demo，另提供 `centerpoint_pcd_batch`（正式后端/无后端构建均可编译，无后端不能推理）：
 
