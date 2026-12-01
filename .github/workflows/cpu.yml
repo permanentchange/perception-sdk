@@ -50,3 +50,37 @@ jobs:
         run: python3 tests/compare_detections_test.py
       - name: Standalone model package conversion tests
         run: python3 tests/convert_centerpoint_model_test.py
+      - name: Minimal CenterPoint public API example
+        run: |
+          # Link only to the installed no-backend package for CPU CLI checks.
+          # This does not exercise real inference or relax the example's CMake requirement.
+          library="$(find "$PWD/install-empty" -name libperception.so -print -quit)"
+          test -n "$library"
+          ${{ matrix.compiler }} -std=c++17 -Wall -Wextra -Wpedantic -Werror \
+            -I "$PWD/install-empty/include" examples/minimal_centerpoint/main.cpp \
+            "$library" "-Wl,-rpath,$(dirname "$library")" -o build-empty/minimal-cli-test
+          rc=0
+          ./build-empty/minimal-cli-test > build-empty/minimal-usage.log 2>&1 || rc=$?
+          test "$rc" -eq 2
+          grep 'Usage: minimal_centerpoint' build-empty/minimal-usage.log
+          printf x > build-empty/invalid-xyzih.bin
+          rc=0
+          ./build-empty/minimal-cli-test absent.yaml build-empty/invalid-xyzih.bin \
+            > build-empty/minimal-invalid.log 2>&1 || rc=$?
+          test "$rc" -eq 1
+          grep '20 bytes' build-empty/minimal-invalid.log
+          python3 -c 'import struct; open("build-empty/valid-xyzih.bin", "wb").write(struct.pack("<5f", 1, 2, 3, 0, 0))'
+          rc=0
+          ./build-empty/minimal-cli-test absent.yaml build-empty/valid-xyzih.bin \
+            > build-empty/minimal-no-backend.log 2>&1 || rc=$?
+          test "$rc" -eq 1
+          grep 'CenterPoint backend was not built' build-empty/minimal-no-backend.log
+          for kind in mock empty; do
+            if cmake -S examples/minimal_centerpoint -B "build-minimal-reject-$kind" \
+              -DCMAKE_PREFIX_PATH="$PWD/install-$kind" -DPERCEPTION_ACCEPT_MOCK=ON \
+              > "minimal-reject-$kind.log" 2>&1; then
+              cat "minimal-reject-$kind.log"
+              exit 1
+            fi
+            grep 'does not contain the real CenterPoint-Voxel backend' "minimal-reject-$kind.log"
+          done

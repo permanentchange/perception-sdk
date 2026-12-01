@@ -4,6 +4,10 @@
 
 **当前版本：0.2.0 源码集成候选，CenterPoint-Voxel 已在 x86_64 RTX 4090（CUDA 12.8 / TRT 10.3）与 Jetson Orin NX Super（CUDA 12.6 / TRT 10.3）真实运行。** x86 100 帧及 Orin 3 帧原生 PCD 烟测通过；Orin 同资产稳态 Host P50 较旧部署增加约 2.53%（三个样本 P50 均值）。已解释 test1 的 NMS 排序差异，严格重复推理仍有微小 Yaw 超限。此状态可用于源码集成和进一步验证，不是完成独立精度、长期稳定性及生产发布验收的版本。完整证据见 [VALIDATION.md](docs/VALIDATION.md)。
 
+## 第一次使用 CenterPoint-Voxel
+
+直接从 [CenterPoint-Voxel 使用指南](docs/usage/CENTERPOINT_VOXEL.md) 开始：准备模型、运行一帧、接入 C++、解释输出与处理错误。完整可编译程序见 [最小 C++ 示例](examples/minimal_centerpoint/README.md)，只使用已安装的 SDK 公共接口。尚未编译 SDK 时先读 [构建与安装指南](docs/BUILD_AND_RUN.md)。
+
 ## 能力与边界
 
 | 算法 | 输入与输出 | 当前实现 |
@@ -67,7 +71,7 @@ python3 tools/convert_centerpoint_model.py \
 
 ```sh
 ./build-gpu/centerpoint_voxel_demo deployment.yaml points.bin \
-  x,y,z,intensity,has_intensity --verify-inputs
+  x,y,z,intensity,has_intensity --warmup 3 --iterations 1
 ./build-gpu/centerpoint_voxel_demo deployment.yaml points.bin \
   x,y,z,intensity,has_intensity --device-input
 ./build-gpu/centerpoint_pcd_batch deployment.yaml pcd_directory \
@@ -86,6 +90,8 @@ BIN 必须是显式指定字段的连续 Float32 Ego 点云，不能根据文件
 
 | 文档 | 权威范围 |
 |---|---|
+| [CenterPoint 使用指南](docs/usage/CENTERPOINT_VOXEL.md) | 首次运行、C++ 接入、输入输出与常见错误 |
+| [最小 C++ 示例](examples/minimal_centerpoint/README.md) | 独立 CMake 工程与完整调用代码 |
 | [REQUIREMENTS](docs/REQUIREMENTS.md) | 需求与职责 |
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | 架构与工程边界 |
 | [DATA_SPEC](docs/DATA_SPEC.md) | 数据语义 |
