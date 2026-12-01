@@ -71,9 +71,9 @@ message供诊断，程序不解析文本。具体执行中发生致命设备错�
 
 ## 6. 构建隔离与当前可用性
 
-Mock与真实后端互斥，安装目录分离。Mock需显式PERCEPTION_BUILD_MOCK和消费者PERCEPTION_ACCEPT_MOCK；生产工厂没有自动Mockfallback。
+Mock与真实后端互斥，安装目录分离。Mock需显式PERCEPTION_BUILD_MOCK和消费者PERCEPTION_ACCEPT_MOCK；生产工厂没有自动Mockfallback。真实CenterPoint消费者使用 `find_package(Perception 0.2.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)`；即使显式允许Mock，该组件请求仍拒绝Mock及no-backend包。该组件是构建能力声明，不替代动态依赖及模型加载检查。
 
-真实CenterPoint源码包括CUDA字段重排、体素化、libspconv、TensorRT、GPU解码和CPU NMS，**尚未完成GPU编译/模型运行验收**。正式BEVFusion和GRAE工厂当前NotSupported。PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF为no-backend工厂隔离测试，不表示有CPU检测算法。
+真实CenterPoint包括CUDA字段重排、体素化、libspconv、TensorRT、GPU解码和CPU NMS，已在x86 RTX4090与Orin NX Super通过实机编译、合成GPU测试及真实v8.0模型烟测；独立精度、严格重复数值一致性、长时/并发与正式安装发布仍待验收。正式BEVFusion和GRAE工厂当前NotSupported。PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF为no-backend工厂隔离测试，不表示有CPU检测算法。
 
 MockCenterPoint接受mock://centerpoint_voxel，非空XYZ点云返回固定car；MockFusion固定输出人工Detection+2×3×4 OCC；MockTracker仅按同类同中心生成测试ID。测试类别不是正式模型类别，不验证模型精度或实际自车坐标转换。
 

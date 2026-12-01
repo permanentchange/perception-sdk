@@ -27,7 +27,7 @@
 
 加载函数读取部署YAML，字段为model_config_path、device_id、ego_frame_id、可选最终score_threshold。manifest固定 `schema_version:1`、`kind:centerpoint_voxel`，包含model/runtime/postprocess。未知/重复键、错误数组长度、类别或容量冲突明确报错。
 
-完整候选样例在 `models/centerpoint_voxel/model.example.yaml`。它仅从旧示例整理出候选值，**必须核对训练与导出信息，不能直接视作模型真值**。
+旧导出候选样例在 `models/centerpoint_voxel/model.example.yaml`；实际 v8.0 烟测参数固化为 `models/centerpoint_voxel/model.v8.example.yaml`，其中使用显式 reg_N/height_N/dim_N/rot_N/vel_N/hm_N。两个配置不能混用。**必须核对训练与导出信息、Ego 与速度语义，不能直接视作模型真值**。模型包准备及真实安装消费见 [BUILD_AND_RUN](../BUILD_AND_RUN.md)。
 
 ### model
 
@@ -96,7 +96,7 @@ GPU层（用户x86 RTX 4090与Orin NX Super均已通过）：
 ```
 合成体素均值/索引、容量拒绝、GPU字段重排、CPU/GPU解码比较。不含实际模型。没有可用GPU返回77，不得记为GPU通过。
 
-同次真实网络Head对照（用户两个真实样本均通过）：
+同次真实网络Head对照（用户 x86 实采样本及 Orin test1/test3 均已通过）：
 ```sh
 ./build-gpu/centerpoint_reference model.yaml model_ordered_ego.bin dumps
 ```
@@ -125,7 +125,9 @@ demo输出JSON和初始化/延迟分布，销毁实例后读取结果以检查�
 ./build-gpu/centerpoint_pcd_batch deployment.yaml pcd_directory --assume-ego --timestamp-from-stem --warmup 3 > results.jsonl 2> metrics.log
 ```
 
-工具仅支持 scalar XYZ Float32、可选 intensity/has_intensity Float32或UInt8、ASCII及little-endian非压缩Binary，按字段名转换为XYZIH Float32；XYZ补0/0、XYZI补flag=1，不归一化强度。拒绝其他字段、compressed、重复/错误字段或数据长度。工具有200万点分配上限，模型容量另行检查。目录非递归只读小写.pcd；默认文件名字典序，显式timestamp-from-stem时将纯数字文件名解释为ns并按数值排序，拒绝重复/溢出；不默认推断时钟。--assume-ego是调用方声明，工具不做外参/去畸变。仅初始化一次，每帧一次测量，首帧预热；JSONL包含文件名、时间戳、点数、结果、读盘/Infer耗时，stderr汇总P50/P95/P99。遇失败写error记录（若已开始某帧）并非零退出，不继续不可靠实例。原BIN工具保持兼容。新增PCD单元测试覆盖输入格式与错误拒绝；用户x86实际100帧运行100/100成功，53帧非空，累计146个检测；Orin三帧原生PCD均成功非空、累计25个检测；旧结果对照尚待验证，详见VALIDATION。
+工具仅支持 scalar XYZ Float32、可选 intensity/has_intensity Float32或UInt8、ASCII及little-endian非压缩Binary，按字段名转换为XYZIH Float32；XYZ补0/0、XYZI补flag=1，不归一化强度。拒绝其他字段、compressed、重复/错误字段或数据长度。工具有200万点分配上限，模型容量另行检查。目录非递归只读小写.pcd；默认文件名字典序，显式timestamp-from-stem时将纯数字文件名解释为ns并按数值排序，拒绝重复/溢出；不默认推断时钟。--assume-ego是调用方声明，工具不做外参/去畸变。仅初始化一次，每帧一次测量，首帧预热；JSONL包含文件名、时间戳、点数、结果、读盘/Infer耗时，stderr汇总P50/P95/P99。遇失败写error记录（若已开始某帧）并非零退出，不继续不可靠实例。原BIN工具保持兼容。新增PCD单元测试覆盖输入格式与错误拒绝；用户x86实际100帧运行100/100成功，53帧非空，累计146个检测；Orin三帧原生PCD均成功非空、累计25个检测；test1 真实同次候选的 NMS 排序差异已解释；更大共同数据集仍待对照，详见VALIDATION。
+
+离线对照工具 `tools/compare_detections.py` 使用 Python 3 标准库，兼容旧infer_debug_tool的sequence_detections.jsonl与新centerpoint_pcd_batch结果；按相同文件名及可选整数ns时间戳校验帧集合，拒绝重复/失败/非法框；按同一公共类别、旋转BEV IoU和3D中心距离门槛最大基数一对一匹配。输出每帧匹配/未匹配索引、几何/分数最大误差，不比较速度，不自动认定精度通过；不引入Python运行时依赖到SDK。用法见BUILD_AND_RUN。
 
 ## 6. 资产基线与未验证项
 
@@ -134,9 +136,9 @@ demo输出JSON和初始化/延迟分布，销毁实例后读取结果以检查�
 - rpn_centerhead.onnx：0835af30ee53d01c6028421daf5bb65aedd4e3c9
 - model.yaml：8de8fc060fefc424e207bca32a13fd1edc0407e4
 
-没有把这些模型/二进制上传到SDK，也未运行其推理。实际验收应保存独立SHA256、训练/导出版本、GPU/驱动/CUDA/TRT/JetPack、libspconv分发、功耗/温度、输入及参考输出。
+没有把这些源仓库的模型/二进制上传到SDK；上述旧blob不是实测v8资产的SHA256，实测v8结果及已取得的校验值见VALIDATION。实际验收应保存独立SHA256、训练/导出版本、GPU/驱动/CUDA/TRT/JetPack、libspconv分发、功耗/温度、输入及参考输出。
 
-尚需：真实模型字段与坐标、has_intensity含义、速度物理语义、尺寸编码、正确Top-K、类别映射与GRAE语义、饱和采样影响、CPU NMS精度/性能、cuda故障/并发及长时间资源行为、x86与Orin各自编译和运行。正式生产冻结/发布/DEB必须等这些验收，不由CPU测试代替。
+尚需：真实模型字段与坐标、has_intensity含义、速度物理语义、尺寸编码、正确Top-K、类别映射与GRAE语义、饱和采样影响、CPU NMS精度/性能、cuda故障/并发及长时间资源行为、双平台共同数据集和实际安装消费。正式生产冻结/发布/DEB必须等这些验收，不由CPU测试代替。
 
 ## 7. 架构试点结论（阶段性）
 
