@@ -138,6 +138,8 @@ env -u LD_LIBRARY_PATH -u LD_PRELOAD \
 转换列/行主序，生成 cam2img、cam2lidar、lidar2img；严格检查五路 JPEG 尺寸、
 LiDAR 字段和跨帧标定是否一致；PCD 仅支持 ASCII / 非压缩 Binary。
 Float32 点云为 x,y,z,intensity,has_intensity，强度不自动归一化。
+Xtreme1 的无效扫描占位点可能含 NaN XYZ；准备工具只删除 XYZ 非有限的记录并打印数量，
+保持有效点原始顺序及属性；有效 XYZ 对应的强度非有限或无效 has_intensity 仍拒绝。
 相机标定不从旧 Golden Samples 复用。测试配置采用单位 T_ego_from_lidar，
 仅是本次模型坐标系作为输出坐标系的测试假设，不代表已验证真实安装坐标变换。
 输出目录必须尚未存在，原始 tests/data 不被修改。

@@ -92,8 +92,20 @@ def read_pcd(path):
     if "intensity" in names:
         out[:, 3] = get("intensity")
         out[:, 4] = get("has_intensity") if "has_intensity" in names else 1.0
-    if not np.isfinite(out).all() or not np.logical_or(out[:, 4] == 0, out[:, 4] == 1).all():
-        raise ValueError(f"PCD has invalid/nonfinite points or intensity flags: {path}")
+    # Xtreme1 organized clouds may contain NaN XYZ placeholders for missing returns.
+    # The SDK requires finite input points. Remove only these invalid records, keeping
+    # every remaining point's original order, coordinates, intensity and flag.
+    finite_xyz = np.isfinite(out[:, :3]).all(axis=1)
+    dropped = int(np.count_nonzero(~finite_xyz))
+    if dropped:
+        print(f"PCD {path.name}: skipped {dropped}/{count} non-finite XYZ points")
+        out = out[finite_xyz].copy()
+    if not len(out):
+        raise ValueError(f"PCD has no finite XYZ points: {path}")
+    if not np.isfinite(out[:, 3]).all():
+        raise ValueError(f"PCD has non-finite intensity at valid XYZ points: {path}")
+    if not np.logical_or(out[:, 4] == 0, out[:, 4] == 1).all():
+        raise ValueError(f"PCD has non-binary has_intensity at valid XYZ points: {path}")
     return out
 
 
