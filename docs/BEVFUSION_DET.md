@@ -114,6 +114,39 @@ GPU 内存与设备作用域复用现有私有 RAII 工具，没有复用 Center
 BF1111 固定形状 Engine 包装器支持本模型的多输入、多输出和 Int64。
 没有实现通用计算图调度器。
 
+
+## Xtreme1 样本的端到端冒烟测试
+
+仓库 tests/data/bevfusion/ 保留原始 Xtreme1 PCD、五路 JPEG 和相机标定。
+BEVFusionDet 的 C++ demo 不能直接读取 PCD 或 Xtreme1 JSON，需先转换输入格式。
+使用含 numpy、PyYAML、Pillow 的 Python 环境执行：
+
+~~~bash
+cd /path/to/perception-sdk
+MODEL="$HOME/perception_models/bf1111/epoch50/trt10.3-sm89-fp32/model.yaml"
+OUT="$HOME/perception_tests/bf1111/xtreme1-score005-v1"
+python3 -B tools/prepare_bf1111_xtreme1.py \
+  --data-dir tests/data/bevfusion \
+  --model-config "$MODEL" \
+  --output-dir "$OUT" --score-threshold 0.05
+env -u LD_LIBRARY_PATH -u LD_PRELOAD \
+  build/release/bevfusion_det_demo --batch \
+  "$OUT/runtime.yaml" "$OUT/jobs.yaml" "$OUT/detections.jsonl"
+~~~
+
+准备工具使用 Xtreme1 的 camera_external（LiDAR 到 Camera），按 rowMajor 标记
+转换列/行主序，生成 cam2img、cam2lidar、lidar2img；严格检查五路 JPEG 尺寸、
+LiDAR 字段和跨帧标定是否一致；PCD 仅支持 ASCII / 非压缩 Binary。
+Float32 点云为 x,y,z,intensity,has_intensity，强度不自动归一化。
+相机标定不从旧 Golden Samples 复用。测试配置采用单位 T_ego_from_lidar，
+仅是本次模型坐标系作为输出坐标系的测试假设，不代表已验证真实安装坐标变换。
+输出目录必须尚未存在，原始 tests/data 不被修改。
+
+两个 Xtreme1 样本没有附带真值标注，此测试只覆盖真实文件读取、多相机几何、
+GPU 完整推理、0.05 置信度过滤与输出。不能据此声称已完成 mAP 或模型精度验收。
+若因冻结 Engine SHA256 身份不符而加载失败，需要重新审核部署资产，
+不能篡改模型 SHA 或禁用验证绕过。
+
 ## 真实原始输入示例和验证
 
 使用包含 numpy、PyYAML、Pillow、scipy、onnxruntime 的既有 Python 环境。
