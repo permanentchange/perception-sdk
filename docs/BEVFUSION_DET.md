@@ -126,8 +126,8 @@ BEVFusionDet 的 C++ demo 不能直接读取 PCD 或 Xtreme1 JSON，需先转换
 ~~~bash
 cd /path/to/perception-sdk
 MODEL="$HOME/perception_models/bf1111/epoch50/trt10.3-sm89-fp32/model.yaml"
-OUT="$HOME/perception_tests/bf1111/xtreme1-score005-v1"
-python3 -B tools/prepare_bf1111_xtreme1.py \
+OUT="./test_outputs/bevfusion_det/prepared"
+python3 -B tools/prepare_bevfusion_det_xtreme1.py \
   --data-dir tests/data/bevfusion \
   --model-config "$MODEL" \
   --output-dir "$OUT" --score-threshold 0.05
@@ -153,18 +153,20 @@ GPU 完整推理、0.05 置信度过滤与输出。不能据此声称已完成 m
 
 ### 一键修改阈值、重新推理与 BEV 可视化
 
-已通过 `prepare_bf1111_xtreme1.py` 准备的目录可重复使用，无需再次转换 PCD。
+已通过 `prepare_bevfusion_det_xtreme1.py` 准备的目录可重复使用，无需再次转换 PCD。
 运行工具调用真实 `bevfusion_det_demo --batch`，仅在新运行配置中覆盖分数阈值。
 默认清理 `LD_LIBRARY_PATH`/`LD_PRELOAD`，如需保留自定义动态库路径可加 `--keep-library-env`。
 
 ```bash
-python3 -B tools/run_bf1111_xtreme1.py \
-  --prepared-dir "$OUT" --score-threshold 0.8
+python3 -B tools/run_bevfusion_det_xtreme1.py --score-threshold 0.8
 ```
 
-默认在准备目录的 `runs/score-<threshold>-<unique>/` 下保存 `runtime.yaml`、
+默认在当前工作目录的 `test_outputs/bevfusion_det/runs/score-<threshold>-<unique>/` 下保存 `runtime.yaml`、
 `detections.jsonl`、`detections.jsonl.summary.yaml` 和每帧 `<timestamp>.bev.png`。
 终端输出每帧耗时、检测数量和类别统计。每次运行生成独立目录，不覆盖旧结果。
+准备工具默认读取仓库 `tests/data/bevfusion`，生成当前工作目录下的 `test_outputs/bevfusion_det/prepared/`。
+运行工具默认读取该准备目录，也可以通过 `--prepared-dir` 复用旧的准备目录；输出仍默认位于当前工作目录。
+仓库 `.gitignore` 忽略 `test_outputs/`，不提交转换数据、检测结果或可视化图片。
 可用 `--output-dir` 指定尚不存在的目录，`--demo` 指定其他构建目录的 demo，
 `--range-m 30` 将 BEV 显示范围调整为 ego 坐标系前后左右各 30 米（默认 60 米）。
 可视化使用灰色点云、橙色车辆框、绿色行人框、青色其他类别框和红色 LiDAR 原点。
