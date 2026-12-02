@@ -29,6 +29,18 @@ Mock 与真实 BEVFusionDet 不能一起启用；Mock/no-backend 的新工厂返
 公共头文件只依赖标准 C++ 和 SDK 类型。私有依赖包括 CUDA、TensorRT、libspconv、
 yaml-cpp、Eigen3、OpenSSL；JPEG 只用于示例，不是算法库依赖。
 
+## 最终检测分数阈值
+
+运行配置（不是冻结的 `model.yaml`）支持可选 `score_threshold: 0.05`。
+要求为有限数，范围 `[0,1]`，使用 `score >= score_threshold` 保留检测。
+省略或设为 `0.0` 时**禁用过滤**，默认仍输出原始 BF1111 全部解码检测，供数值回归使用。
+直接构造 `BEVFusionDetConfig` 时也可以设置 `config.score_threshold = 0.05f`。
+
+过滤仅发生在已完成空间有效性检查、分数和框解码之后；
+不会改变 200 个 Query 的候选筛选、类别选择、Query 顺序、网络结果或引入 NMS。
+`bevfusion_det_demo` 使用加载的运行配置，输出的 YAML/JSONL 直接包含过滤后的结果；
+如需原始结果，使用另一个未设置阈值的运行配置。
+
 ## 公共 API 和输入
 
 ```cpp
@@ -95,7 +107,7 @@ TensorRT Engine 的实际名称、方向、Shape、类型、LINEAR/DEVICE 格式
 7. BEV Features Engine 保留 camera-first；CPU 对 21600 个有限 FP32 local scores
    稳定降序排序，精确并列时原始 flat ID 升序，选取前 200，Int64 上传。
 8. Query Decoder 多输入、多输出；分数组合已经在图中完成，不额外 sigmoid。
-   CPU exp/atan2、底面 Z 范围过滤，无最终 NMS/score threshold，保留 Query 顺序。
+   CPU exp/atan2、底面 Z 范围过滤，无最终 NMS；可选运行时分数阈值只过滤最终检测，保留 Query 顺序。
    然后转换几何中心和 ego 坐标；velocity 始终 nullopt。
 
 GPU 内存与设备作用域复用现有私有 RAII 工具，没有复用 CenterPoint 固定 Head 假设。

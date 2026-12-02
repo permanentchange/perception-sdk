@@ -194,7 +194,9 @@ DetectionResult Decode(const std::map<std::string,std::vector<float>>& p,const B
         float yaw=std::atan2(get("rot",0,q),get("rot",1,q))+yaw_offset;
         d.box.yaw=std::remainder(yaw,2.f*float(M_PI));if(d.box.yaw>=float(M_PI))d.box.yaw-=2.f*float(M_PI);
         Require(std::isfinite(d.score)&&std::isfinite(d.box.yaw),"Nonfinite prediction",ErrorCode::InferenceFailed);
-        out.objects.push_back(d); // velocity deliberately absent
+        // Keep query order; the optional threshold only filters final decoded detections.
+        if(cfg.score_threshold==0.0f || d.score>=cfg.score_threshold)
+            out.objects.push_back(d); // velocity deliberately absent
     }return out;
 }
 void SaveNpy(const std::filesystem::path& path,const void* data,const std::vector<std::int64_t>& shape,const std::string& dtype) {
