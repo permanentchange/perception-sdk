@@ -6,7 +6,7 @@
 #include <filesystem>
 #include <stdexcept>
 
-namespace perception::bf1111 {
+namespace perception::bevfusion_det {
 using Mat4 = Eigen::Matrix4f;
 struct Failure : std::runtime_error {
     ErrorCode code;
@@ -34,4 +34,4 @@ PoolPlan MakePoolPlan(const std::vector<float>&,const std::vector<float>& mask);
 std::vector<std::int64_t> Queries(const std::vector<float>&);
 DetectionResult Decode(const std::map<std::string,std::vector<float>>&,const BEVFusionDetConfig&,const FrameHeader&);
 void SaveNpy(const std::filesystem::path&,const void*,const std::vector<std::int64_t>&,const std::string&);
-} // namespace perception::bf1111
+} // namespace perception::bevfusion_det

@@ -8,7 +8,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace perception::bf1111 {
+namespace perception::bevfusion_det {
 Mat4 Transform(const RigidTransform& t) {
     const auto& r=t.rotation;
     Eigen::Quaterniond q(r.w,r.x,r.y,r.z);
@@ -18,7 +18,7 @@ Mat4 Transform(const RigidTransform& t) {
     Require(out.allFinite(),"Nonfinite transform");return out;
 }
 Voxels Voxelize(const PointCloudView& cloud) {
-    Require(cloud.buffer.memory_type!=MemoryType::CudaDevice && cloud.buffer.device_id==-1,"BF1111 requires host points");
+    Require(cloud.buffer.memory_type!=MemoryType::CudaDevice && cloud.buffer.device_id==-1,"BEVFusionDet requires host points");
     Require(cloud.point_count>0 && cloud.point_count<=10000000,"Point count must be in [1,10000000]");
     Require(cloud.point_stride>=20 && cloud.point_stride<=4096,"Invalid point stride");
     Require(cloud.buffer.data && cloud.buffer.size_bytes>=cloud.point_count*cloud.point_stride,"Point buffer is too short");
@@ -209,4 +209,4 @@ void SaveNpy(const std::filesystem::path& path,const void* data,const std::vecto
     const auto bytes=n*std::stoul(dtype.substr(2));f.write(static_cast<const char*>(data),bytes);
     Require(bool(f),"Diagnostic write failed",ErrorCode::InferenceFailed);
 }
-} // namespace perception::bf1111
+} // namespace perception::bevfusion_det

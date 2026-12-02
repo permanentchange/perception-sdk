@@ -18,7 +18,7 @@ struct BEVFusionDetCameraCalibration {
     std::array<float,16> cam2lidar{};
     std::array<float,16> lidar2img{};
 };
-// BF1111 detection only. Host RGB8 images and host Float32 point fields.
+// BEVFusionDet detection only. Host RGB8 images and host Float32 point fields.
 // Input points are already in model_frame_id. No synchronization/deskew is performed.
 struct BEVFusionDetConfig {
     std::string model_config_path;

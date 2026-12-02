@@ -1,5 +1,5 @@
 # Template only. Supply real calibration before creating an instance.
-# tools/prepare_bf1111_cases.py generates runnable configs for the frozen samples.
+# tools/prepare_bevfusion_det_cases.py generates runnable configs for the frozen samples.
 model_config: deployment_release/model.yaml
 device_id: 0
 score_threshold: 0.05 # final detections only; omit or use 0.0 for unfiltered results

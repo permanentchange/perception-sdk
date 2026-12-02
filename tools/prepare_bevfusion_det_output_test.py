@@ -23,14 +23,14 @@ def main():
         p.error('--frames must be in [20,50]')
     output, root = a.output_dir.resolve(), a.dataset_root.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    subprocess.run([sys.executable, '-B', str(pathlib.Path(__file__).with_name('prepare_bf1111_cases.py')),
+    subprocess.run([sys.executable, '-B', str(pathlib.Path(__file__).with_name('prepare_bevfusion_det_cases.py')),
                     '--package', str(a.package.resolve()), '--output-dir', str(output/'inputs'),
                     '--device', str(a.device)], check=True)
     normal, disabled = '20260419_pici1_0', '20260612_pici2_0'
     cfg = yaml.safe_load((output/'inputs'/(normal+'.config.yaml')).read_text())
     cfg.pop('diagnostic_directory', None)
     annotation = root/'zhzl_bevfusion_infos_test.pkl'
-    # Trusted local BF1111 dataset annotation, not a checkpoint.
+    # Trusted local BEVFusionDet dataset annotation, not a checkpoint.
     data = pickle.load(annotation.open('rb'))['data_list']
     eligible, excluded = [], []
     for index, item in enumerate(data):

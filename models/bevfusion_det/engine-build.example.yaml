@@ -1,4 +1,4 @@
-# TensorRT 10.3 mixed-precision policy, verified on BF1111 primary references.
+# TensorRT 10.3 mixed-precision policy, verified on BEVFusionDet primary references.
 # LayerNorm arithmetic stays FP32; other camera layers may use FP16 tactics.
 # No ONNX graph, Query identity, IO dtype or trained weight is changed.
 precision_constraints:

@@ -1,7 +1,6 @@
-"""Consume the immutable BF1111 export execution plan; retain all external ops."""
+"""Build BEVFusionDet TensorRT modules using the export execution plan."""
 
 import copy
-import importlib.util
 import json
 from pathlib import Path
 import shutil
@@ -11,27 +10,17 @@ import sys
 import yaml
 
 from . import VERSION
-from .common import check_inventory, publication, read_yaml, sha256, write_json
+from .common import publication, read_yaml, sha256, write_json
 from .engine import build
 from .validation import validate_engine
 
 
 def source_check(source):
-    check_inventory(source)
-    # The explicitly supplied first-stage bundle is trusted input. Reuse its
-    # portable, hashed format-specific checker without modifying any file.
-    name='_perception_bf1111_source_semantics'
-    spec=importlib.util.spec_from_file_location(name,source/'semantics/__init__.py',
-                                              submodule_search_locations=[str(source/'semantics')])
-    module=importlib.util.module_from_spec(spec)
-    sys.modules[name]=module
-    spec.loader.exec_module(module)
-    from importlib import import_module
-    checker=import_module(name+'.verify')
-    structure=checker.check_bundle(source)
+    # Export metadata describes graph IO and execution order. The SDK does
+    # not require a sealed export bundle or an external Python checker.
     contract=read_yaml(source/'export.yaml')
-    if contract['architecture']!='bf1111_det' or contract['format_version']!=1:
-        raise ValueError('Only first-stage BF1111 detection format 1 is supported')
+    if contract['format_version']!=1:
+        raise ValueError('Only BEVFusionDet export format 1 is supported')
     ordered=[]
     for stage in contract['execution_plan']:
         if stage['backend']=='onnx':
@@ -45,6 +34,9 @@ def source_check(source):
     sparse=[name for name,g in contract['graphs'].items() if g['format']=='libspconv']
     if len(sparse)!=1:
         raise ValueError('Expected exactly one libspconv asset')
+    if set(ordered)!={'camera','bev_features','query_decoder'} or sparse!=['lidar_sparse']:
+        raise ValueError('Unsupported BEVFusionDet graph layout')
+    structure={sparse[0]:dict(format='libspconv',file=contract['graphs'][sparse[0]]['file'])}
     return contract,ordered,sparse[0],structure
 
 
@@ -87,10 +79,9 @@ def build_bundle(args,gpu,environment):
     if source==destination or source in destination.parents:
         raise ValueError('Deployment output must be outside immutable export input')
     contract,order,sparse,structure=source_check(source)
-    initial_inventory=sha256(source/'SHA256SUMS')
     root=Path(__file__).resolve().parents[2]
     policy=read_yaml(args.build_policy) if args.build_policy else {}
-    with publication(args.output_dir) as stage:
+    with publication(args.output_dir, seal_inventory=False) as stage:
         (stage/'assets').mkdir()
         # Preserve original ONNX, semantics, references, repeatability and
         # provenance together; all execution paths remain relative after copy.
@@ -98,6 +89,7 @@ def build_bundle(args,gpu,environment):
         deployment=copy.deepcopy(contract)
         deployment['deployment_format_version']=1
         deployment['kind']='bevfusion_det'
+        deployment['architecture']='bevfusion_det'
         deployment['build_tool_version']=VERSION
         deployment['source_contract']='source/export.yaml'
         deployment['target_environment']=environment
@@ -109,7 +101,7 @@ def build_bundle(args,gpu,environment):
             build_reports[name],validation_reports[name]={},{}
             for precision in ('fp32','fp16'):
                 folder=stage/'reports/modules'/name/precision
-                print('BF1111:',name,precision,flush=True)
+                print('BEVFusionDet:',name,precision,flush=True)
                 report=build(source_onnx,folder,gpu,environment,precision,
                              constraints=policy.get('precision_constraints',{}).get(name,{}).get(precision,[]),
                              workspace_mib=args.workspace_mib,optimization_level=args.optimization_level)
@@ -179,7 +171,7 @@ def build_bundle(args,gpu,environment):
                         'original duplicate-write variability','velocity units','end-to-end mAP'])
         deployment['build_policy']=policy
         (stage/'README.md').write_text(
-            '# BF1111 TensorRT deployment assets\n\n'
+            '# BEVFusionDet TensorRT deployment assets\n\n'
             'Selected engines and complete external-operation semantics: model.yaml.\n'
             'Selected engines are numerically validated on fixed original primary module inputs.\n'
             'FP32/FP16 variant status is explicit in model.yaml and reports/validation-report.json.\n'
@@ -190,18 +182,13 @@ def build_bundle(args,gpu,environment):
         (stage/'model.yaml').write_text(yaml.safe_dump(deployment,sort_keys=False,allow_unicode=True))
         write_json(stage/'reports/build-report.json',build_reports)
         write_json(stage/'reports/validation-report.json',validation_reports)
-        # Every referenced source asset was checked before copy and the source
-        # is checked again to detect changes concurrent with this build.
-        check_inventory(source)
-        if sha256(source/'SHA256SUMS')!=initial_inventory:
-            raise ValueError('Export source changed during build')
         git=lambda *options:subprocess.check_output(['git','-C',str(root),*options],text=True).strip()
         write_json(stage/'provenance.json',dict(tool_version=VERSION,
             sdk_commit=git('rev-parse','HEAD'),sdk_worktree=git('status','--short'),
-            source_export_sha256=sha256(source/'export.yaml'),source_inventory_sha256=initial_inventory,
+            source_export_sha256=sha256(source/'export.yaml'),
             source_provenance='source/provenance.json',environment=environment,command=sys.argv,
             tool_sources={str(p.relative_to(root)):sha256(p) for p in list((root/'tools/trt_toolkit').glob('*.py'))+
-                [root/'tools/tensorrt_model.py',root/'tools/build_bf1111_model.py',root/'tools/validate_bf1111_model.py']},
+                [root/'tools/tensorrt_model.py',root/'tools/build_bevfusion_det_model.py',root/'tools/validate_bevfusion_det_model.py']},
             build_policy=policy,
             build_policy_sha256=sha256(args.build_policy) if args.build_policy else None,
             compatibility='Built for the recorded GPU/platform and TensorRT/CUDA libraries; no portability guarantee'))

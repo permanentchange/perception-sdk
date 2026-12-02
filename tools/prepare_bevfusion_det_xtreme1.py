@@ -154,7 +154,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path(__file__).resolve().parents[1] / "tests/data/bevfusion",
                         help="Xtreme1 source data (default: repository tests/data/bevfusion)")
-    parser.add_argument("--model-config", type=Path, required=True, help="Deployed BF1111 model.yaml")
+    parser.add_argument("--model-config", type=Path, default=Path("test_outputs/bevfusion_det/model.yaml"),
+                        help="Model config (default: ./test_outputs/bevfusion_det/model.yaml)")
     parser.add_argument("--output-dir", type=Path, default=Path("test_outputs/bevfusion_det/prepared"),
                         help="New directory (default: ./test_outputs/bevfusion_det/prepared)")
     parser.add_argument("--score-threshold", type=float, default=0.05)

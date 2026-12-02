@@ -1,4 +1,4 @@
-# BF1111 BEVFusionDet 原生后端
+# BEVFusionDet 原生后端
 
 新增独立 Detection-only API，保留原 `IBEVFusion` Detection + OCC 接口。
 当前两帧真实原始输入可以经完整 C++ 流水线输出检测；固定输入的独立模块数值检查通过。
@@ -7,11 +7,11 @@
 
 ## 构建
 
-当前冻结 Engine 要求 x86_64 SM89、TensorRT 10.3.0.26、CUDA Runtime 12.8。
+当前已验证运行环境为 x86_64 SM89、TensorRT 10.3.0.26、CUDA Runtime 12.8。
 不自动下载依赖、构建 Engine 或回退 Mock。
 
 ```bash
-cmake -S . -B build-bf1111-stage3 \
+cmake -S . -B build-bevfusion-det \
   -DCMAKE_BUILD_TYPE=Release \
   -DPERCEPTION_ENABLE_BEVFUSION_DET=ON \
   -DCMAKE_CUDA_ARCHITECTURES=89 \
@@ -19,21 +19,21 @@ cmake -S . -B build-bf1111-stage3 \
   -DCUDAToolkit_ROOT=/usr/local/cuda-12.8 \
   -DTENSORRT_ROOT=/home/zhouxiufeng/TensorRT-10.3.0.26 \
   -DPERCEPTION_STRICT_WARNINGS=ON
-cmake --build build-bf1111-stage3 -j6
-ctest --test-dir build-bf1111-stage3 --output-on-failure
+cmake --build build-bevfusion-det -j6
+ctest --test-dir build-bevfusion-det --output-on-failure
 ```
 
 CenterPoint 默认同时构建；可以显式设置 `PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF`
 单独构建 BEVFusionDet。`PERCEPTION_ENABLE_BEVFUSION_DET` 默认 OFF。
 Mock 与真实 BEVFusionDet 不能一起启用；Mock/no-backend 的新工厂返回 NotSupported。
 公共头文件只依赖标准 C++ 和 SDK 类型。私有依赖包括 CUDA、TensorRT、libspconv、
-yaml-cpp、Eigen3、OpenSSL；JPEG 只用于示例，不是算法库依赖。
+yaml-cpp、Eigen3；JPEG 只用于示例，不是算法库依赖。
 
 ## 最终检测分数阈值
 
-运行配置（不是冻结的 `model.yaml`）支持可选 `score_threshold: 0.05`。
+运行配置（不是模型配置 `model.yaml`）支持可选 `score_threshold: 0.05`。
 要求为有限数，范围 `[0,1]`，使用 `score >= score_threshold` 保留检测。
-省略或设为 `0.0` 时**禁用过滤**，默认仍输出原始 BF1111 全部解码检测，供数值回归使用。
+省略或设为 `0.0` 时**禁用过滤**，默认仍输出原始 BEVFusionDet 全部解码检测，供数值回归使用。
 直接构造 `BEVFusionDetConfig` 时也可以设置 `config.score_threshold = 0.05f`。
 
 过滤仅发生在已完成空间有效性检查、分数和框解码之后；
@@ -53,16 +53,26 @@ perception::DetectionResult result;
 if (status.ok()) status = detector->Infer(frame, result);
 ```
 
-配置模板在 `models/bf1111/runtime.example.yaml`，必须填入真实标定。
-本版只支持冻结 BF1111 v1 执行契约。加载器核对 kind、架构、源契约 SHA256、
-所有语义段、execution_plan 顺序及连接、四个图的端口和资产哈希。
-四个资产的实际 SHA256 必须与 `model.yaml` 声明一致；SDK 不再硬编码某一次 Engine 构建的哈希。
-重新构建兼容的 FP32 Engine 后，随资产生成对应 Manifest 即可，无需修改 SDK 源码。
-TensorRT Engine 的实际名称、方向、Shape、类型、LINEAR/DEVICE 格式必须匹配。
-Manifest 必须声明 FP32、禁用 TF32 且 `numerically_validated: true`；
-这些声明及加载检查不替代实际数值验收，不应将 FP16 候选标记为 FP32。
-稀疏网络由 libspconv 单独加载。
-相对路径从 Manifest 所在目录解析；拒绝路径越界。
+配置模板在 `models/bevfusion_det/runtime.example.yaml`，必须填入真实标定。
+本版实现固定形状的 BEVFusionDet v1 推理流水线，并非任意 BEVFusion 模型的通用执行器。
+SDK 只需要模型配置及三个 TensorRT Engine、一个 libspconv ONNX。
+不检查文件 SHA256、不需要 SHA256SUMS、源导出契约、训练仓库、参考样本或验收报告。
+模型配置的 `kind: bevfusion_det` 和 `deployment_format_version: 1` 指明接口版本。
+保留必要的资产路径、类别表、五路相机槽、图的 Tensor I/O 和 Query 连接检查。
+Engine 实际名称、方向、Shape、类型、LINEAR/DEVICE 格式及固定缓冲区大小必须匹配。
+资产可以使用绝对路径或相对于模型配置的路径；精度和验证报告是可选的离线信息，
+不会作为 SDK 加载门槛。已验证的模型仍采用原有三个 FP32 Engine 和 FP16 稀疏网络。
+模型预处理、体素大小、类别数、图外操作等必须符合当前实现。
+
+已有部署资产无需重新导出 ONNX 或构建 Engine。可将旧的完整模型配置转换为轻量推理配置：
+
+```bash
+python3 -B tools/convert_bevfusion_det_model.py --model-config /path/to/existing/model.yaml
+```
+
+默认生成当前目录下 `test_outputs/bevfusion_det/model.yaml`，仅保留运行字段和
+现有资产的路径，不复制或改写 Engine/ONNX。也可用 `--output` 指定新文件。
+旧版完整模型配置仍可直接读取（执行计划中的 Query 连接会自动解析）。
 
 * 点云：Host/HostPinned、Float32 命名字段 `x,y,z,intensity,has_intensity`；
   可以有其他字段和 stride，保留原点顺序；本实现单帧上限 10000000 点。必须已经位于 `model_frame_id`。
@@ -113,7 +123,7 @@ Manifest 必须声明 FP32、禁用 TF32 且 `numerically_validated: true`；
    然后转换几何中心和 ego 坐标；velocity 始终 nullopt。
 
 GPU 内存与设备作用域复用现有私有 RAII 工具，没有复用 CenterPoint 固定 Head 假设。
-BF1111 固定形状 Engine 包装器支持本模型的多输入、多输出和 Int64。
+BEVFusionDet 固定形状 Engine 包装器支持本模型的多输入、多输出和 Int64。
 没有实现通用计算图调度器。
 
 
@@ -125,7 +135,7 @@ BEVFusionDet 的 C++ demo 不能直接读取 PCD 或 Xtreme1 JSON，需先转换
 
 ~~~bash
 cd /path/to/perception-sdk
-MODEL="$HOME/perception_models/bf1111/epoch50/trt10.3-sm89-fp32/model.yaml"
+MODEL="./test_outputs/bevfusion_det/model.yaml"
 OUT="./test_outputs/bevfusion_det/prepared"
 python3 -B tools/prepare_bevfusion_det_xtreme1.py \
   --data-dir tests/data/bevfusion \
@@ -148,8 +158,7 @@ Xtreme1 的无效扫描占位点可能含 NaN XYZ；准备工具只删除 XYZ �
 
 两个 Xtreme1 样本没有附带真值标注，此测试只覆盖真实文件读取、多相机几何、
 GPU 完整推理、0.05 置信度过滤与输出。不能据此声称已完成 mAP 或模型精度验收。
-若资产 SHA256 与 Manifest 不符，检查文件与部署包是否匹配；
-本测试不要求 Engine 与历史构建的二进制哈希相同。
+模型加载失败时检查资产路径、TensorRT/libspconv 兼容性和张量接口。
 
 ### 一键修改阈值、重新推理与 BEV 可视化
 
@@ -164,8 +173,10 @@ python3 -B tools/run_bevfusion_det_xtreme1.py --score-threshold 0.8
 默认在当前工作目录的 `test_outputs/bevfusion_det/runs/score-<threshold>-<unique>/` 下保存 `runtime.yaml`、
 `detections.jsonl`、`detections.jsonl.summary.yaml` 和每帧 `<timestamp>.bev.png`。
 终端输出每帧耗时、检测数量和类别统计。每次运行生成独立目录，不覆盖旧结果。
-准备工具默认读取仓库 `tests/data/bevfusion`，生成当前工作目录下的 `test_outputs/bevfusion_det/prepared/`。
+准备工具默认读取仓库 `tests/data/bevfusion` 和 `test_outputs/bevfusion_det/model.yaml`，
+生成当前工作目录下的 `test_outputs/bevfusion_det/prepared/`。
 运行工具默认读取该准备目录，也可以通过 `--prepared-dir` 复用旧的准备目录；输出仍默认位于当前工作目录。
+如需替换模型配置而不重新准备数据，可加 `--model-config test_outputs/bevfusion_det/model.yaml`。
 仓库 `.gitignore` 忽略 `test_outputs/`，不提交转换数据、检测结果或可视化图片。
 可用 `--output-dir` 指定尚不存在的目录，`--demo` 指定其他构建目录的 demo，
 `--range-m 30` 将 BEV 显示范围调整为 ego 坐标系前后左右各 30 米（默认 60 米）。
@@ -174,7 +185,7 @@ python3 -B tools/run_bevfusion_det_xtreme1.py --score-threshold 0.8
 阈值 `0.0` 禁用最终分数过滤；每次均实际重新推理，不从上次已过滤结果中二次筛选。
 新数据仍先执行准备工具；本工具用于冒烟测试和可视化，不替代真值精度验收。
 
-## 真实原始输入示例和验证
+## 可选：原始参考输入和数值回归
 
 使用包含 numpy、PyYAML、Pillow、scipy、onnxruntime 的既有 Python 环境。
 准备工具只从 NPZ 读取标定，把冻结原始文件路径交给公共 C++ 示例；
@@ -182,15 +193,15 @@ python3 -B tools/run_bevfusion_det_xtreme1.py --score-threshold 0.8
 
 ```bash
 PY=/home/zhouxiufeng/miniconda3/envs/openmmlab_py38/bin/python
-PACKAGE=build-bf1111-stage2/deployment_release
-$PY -B tools/prepare_bf1111_cases.py --package "$PACKAGE" --output-dir build-bf1111-stage3/new-cases
-build-bf1111-stage3/bevfusion_det_demo \
-  build-bf1111-stage3/new-cases/20260419_pici1_0.config.yaml \
-  build-bf1111-stage3/new-cases/20260419_pici1_0.frame.yaml \
-  build-bf1111-stage3/new-cases/result.yaml
+PACKAGE=build-bevfusion-det-model/deployment_release
+$PY -B tools/prepare_bevfusion_det_cases.py --package "$PACKAGE" --output-dir build-bevfusion-det/new-cases
+build-bevfusion-det/bevfusion_det_demo \
+  build-bevfusion-det/new-cases/20260419_pici1_0.config.yaml \
+  build-bevfusion-det/new-cases/20260419_pici1_0.frame.yaml \
+  build-bevfusion-det/new-cases/result.yaml
 
-$PY -B tools/validate_bf1111_runtime.py --package "$PACKAGE" \
-  --build-dir build-bf1111-stage3 --output-dir build-bf1111-stage3/new-validation
+$PY -B tools/validate_bevfusion_det_runtime.py --package "$PACKAGE" \
+  --build-dir build-bevfusion-det --output-dir build-bevfusion-det/new-validation
 ```
 
 输出目录必须新建；验证报告位于 `validation-report.json`。
@@ -203,7 +214,8 @@ $PY -B tools/validate_bf1111_runtime.py --package "$PACKAGE" \
 
 ## 已有数值证据及当前阻塞
 
-真实报告：`build-bf1111-stage3/validation_delivery/validation-report.json`。
+以下为原有模型参考验证的历史结果，报告文件为 `validation-report.json`；
+这些离线数值证据不作为推理 SDK 的加载条件。
 固定模块输入：三个 FP32 Engine 通过 atol=rtol=1e-4；两帧独立 Pooling 零误差。
 libspconv 最大绝对误差约 0.020709 / 0.018759，相对 L2 0.003119 / 0.003731。
 稀疏模块检查采用 relative L2 <=1%、max_abs <= reference peak×0.5%，
@@ -231,12 +243,12 @@ FP16 sparse 量化扰动；需要明确模型级数值预算/低分框验收方�
 ## 安装后的独立 Consumer
 
 ```bash
-cmake --install build-bf1111-stage3 --prefix "$PWD/build-bf1111-stage3/install"
+cmake --install build-bevfusion-det --prefix "$PWD/build-bevfusion-det/install"
 # 供应商动态库必须可被动态加载器找到，独立安装不复制它们。
 export LD_LIBRARY_PATH=/home/zhouxiufeng/TensorRT-10.3.0.26/lib:/usr/local/cuda-12.8/lib64:$PWD/third_party/libspconv/lib/x86_64_cuda12.8
-cmake -S examples/bevfusion_det -B build-bf1111-stage3/consumer \
-  -DCMAKE_PREFIX_PATH="$PWD/build-bf1111-stage3/install"
-cmake --build build-bf1111-stage3/consumer -j4
+cmake -S examples/bevfusion_det -B build-bevfusion-det/consumer \
+  -DCMAKE_PREFIX_PATH="$PWD/build-bevfusion-det/install"
+cmake --build build-bevfusion-det/consumer -j4
 # 与 demo 相同的配置、原始输入参数；使用新的诊断/结果目录。
 ```
 

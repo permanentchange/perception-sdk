@@ -75,7 +75,7 @@ def check_inventory(root):
 
 
 @contextlib.contextmanager
-def publication(output):
+def publication(output, *, seal_inventory=True):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise FileExistsError('Output must not exist: ' + str(output))
@@ -85,8 +85,9 @@ def publication(output):
     print('Staging:', stage, flush=True)
     try:
         yield stage
-        seal(stage)
-        check_inventory(stage)
+        if seal_inventory:
+            seal(stage)
+            check_inventory(stage)
         if output.exists() or output.is_symlink():
             raise FileExistsError('Output appeared during build: ' + str(output))
         os.rename(stage, output)

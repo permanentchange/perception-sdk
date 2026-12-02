@@ -62,6 +62,11 @@ Path(sys.argv[4] + ".summary.yaml").write_text("failure_count: 0\\n")
             other.mkdir()
             subprocess.run(cmd + ["--score-threshold", "0.5"], cwd=other, check=True, capture_output=True, text=True)
             self.assertEqual(len(list((other / "test_outputs/bevfusion_det/runs").iterdir())), 1)
+            override = root / "override.yaml"
+            target = root / "override-run"
+            subprocess.run(cmd + ["--score-threshold", "0.5", "--model-config", str(override),
+                                  "--output-dir", str(target)], check=True, capture_output=True, text=True)
+            self.assertEqual(yaml.safe_load((target / "runtime.yaml").read_text())["model_config"], str(override))
             self.assertFalse((prepared / "runs").exists())
             fail = subprocess.run(cmd + ["--score-threshold", "1.1"], capture_output=True, text=True)
             self.assertNotEqual(fail.returncode, 0)

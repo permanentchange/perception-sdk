@@ -1,12 +1,8 @@
 #include "model.hpp"
-#include <openssl/evp.h>
 #include <algorithm>
 #include <cmath>
-#include <fstream>
-#include <iomanip>
 #include <set>
-#include <sstream>
-namespace perception::bf1111 {
+namespace perception::bevfusion_det {
 namespace fs=std::filesystem;
 namespace {
 void Unique(const YAML::Node& n) {
@@ -14,58 +10,62 @@ void Unique(const YAML::Node& n) {
     else if(n.IsSequence()) for(auto v:n)Unique(v);
 }
 YAML::Node Read(const std::string& path) {auto n=YAML::LoadFile(path);Unique(n);return n;}
-std::string Hash(const fs::path& p) {
-    std::ifstream f(p,std::ios::binary);Require(bool(f),"Missing asset: "+p.string(),ErrorCode::ModelLoadFailed);
-    std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),EVP_MD_CTX_free);
-    Require(bool(ctx)&&EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)==1,"SHA256 initialization failed",ErrorCode::InternalError);
-    char buffer[65536];while(f){f.read(buffer,sizeof(buffer));Require(EVP_DigestUpdate(ctx.get(),buffer,f.gcount())==1,"SHA256 update failed",ErrorCode::InternalError);}
-    Require(f.eof(),"Asset read failed",ErrorCode::ModelLoadFailed);
-    unsigned char bytes[32];unsigned int count=0;EVP_DigestFinal_ex(ctx.get(),bytes,&count);
-    std::ostringstream h;for(unsigned char c:bytes)h<<std::hex<<std::setw(2)<<std::setfill('0')<<int(c);return h.str();
-}
-fs::path Inside(const fs::path& root,const std::string& name) {
-    fs::path rel(name);Require(!rel.is_absolute()&&!rel.empty(),"Asset path must be relative",ErrorCode::InvalidConfig);
-    for(auto x:rel)Require(x!="..","Asset path traversal",ErrorCode::InvalidConfig);
-    auto p=fs::canonical(root/rel);auto mismatch=std::mismatch(root.begin(),root.end(),p.begin(),p.end());
-    Require(mismatch.first==root.end(),"Asset escapes model directory",ErrorCode::InvalidConfig);return p;
-}
 RigidTransform Pose(const YAML::Node& n) {
     auto a=n.as<std::vector<double>>();Require(a.size()==7,"Transform needs tx ty tz qw qx qy qz",ErrorCode::InvalidConfig);
     RigidTransform t;t.translation={a[0],a[1],a[2]};t.rotation={a[3],a[4],a[5],a[6]};(void)Transform(t);return t;
 }
 }
 Model LoadModel(const std::string& path) {
-    Model m;m.root=fs::canonical(fs::absolute(fs::path(path)).parent_path());m.manifest=Read(path);const auto& n=m.manifest;
-    Require(n["kind"].as<std::string>()=="bevfusion_det" && n["architecture"].as<std::string>()=="bf1111_det" && n["deployment_format_version"].as<int>()==1,"Unsupported model architecture",ErrorCode::InvalidConfig);
-    // Pin the audited v1 contract, not a machine path. A new contract requires explicit runtime review.
-    auto contract=Inside(m.root,n["source_contract"].as<std::string>());
-    Require(Hash(contract)=="edda98867bf6cdf15fc22a17199075acb70b0e0850308a53a023e9caf1eb2ca8","Unsupported BF1111 source contract revision",ErrorCode::InvalidConfig);
-    auto source=Read(contract.string());
-    for(const std::string section:{"points","voxelization","cameras","calibration","sparse_depth","geometry","pooling","fusion","queries","detection","classes"})
-        Require(YAML::Dump(n[section])==YAML::Dump(source[section]),"Modified model semantic section: "+section,ErrorCode::InvalidConfig);
-    auto plan=n["execution_plan"],expected=source["execution_plan"];
-    Require(plan.size()==expected.size(),"Invalid execution plan",ErrorCode::InvalidConfig);
-    std::set<std::string> graphs;
-    for(std::size_t i=0;i<plan.size();++i) {
-        auto stage=YAML::Clone(plan[i]);std::string backend=stage["backend"].as<std::string>();
-        if(backend=="tensorrt")stage["backend"]="onnx";
-        Require(YAML::Dump(stage)==YAML::Dump(expected[i]),"Unsupported execution connection at stage "+std::to_string(i),ErrorCode::InvalidConfig);
-        if(plan[i]["graph"]) graphs.insert(plan[i]["graph"].as<std::string>());
+    Model m;m.root=fs::absolute(fs::path(path)).parent_path();m.manifest=Read(path);const auto& n=m.manifest;
+    // The runtime consumes a model configuration, not a sealed release package.
+    // Optional export provenance, checksums and validation reports are not used.
+    Require(n["kind"].as<std::string>()=="bevfusion_det" && n["deployment_format_version"].as<int>()==1,
+            "Unsupported BEVFusionDet model format",ErrorCode::InvalidConfig);
+    for(const std::string id:{"camera","bev_features","query_decoder","lidar_sparse"}) {
+        auto g=n["graphs"][id];const bool sparse=id=="lidar_sparse";
+        Require(g.IsMap() && g["format"].as<std::string>()==(sparse?"libspconv":"tensorrt"),
+                "Missing or unsupported graph: "+id,ErrorCode::InvalidConfig);
+        auto file=fs::path(g["file"].as<std::string>());
+        Require(!file.empty(),"Empty model asset path: "+id,ErrorCode::InvalidConfig);
+        if(file.is_relative())file=m.root/file;
+        Require(fs::is_regular_file(file),"Missing model asset: "+file.string(),ErrorCode::ModelLoadFailed);
+        m.files[id]=file.lexically_normal().string();
+        if(!sparse)Require(g["inputs"].IsMap()&&g["outputs"].IsMap(),
+                          "Missing tensor ports: "+id,ErrorCode::InvalidConfig);
     }
-    Require(graphs.size()==4 && n["graphs"].size()==4,"Expected four network stages",ErrorCode::InvalidConfig);
-    for(const auto& id:graphs) {
-        auto g=n["graphs"][id],s=source["graphs"][id];
-        Require(YAML::Dump(g["inputs"])==YAML::Dump(s["inputs"]) && YAML::Dump(g["outputs"])==YAML::Dump(s["outputs"]),"Modified graph ports",ErrorCode::InvalidConfig);
-        auto file=Inside(m.root,g["file"].as<std::string>());m.files[id]=file.string();
-        const bool sparse=id=="lidar_sparse";
-        if(sparse)Require(YAML::Dump(g["implicit_inputs"])==YAML::Dump(s["implicit_inputs"]),"Modified sparse implicit contract",ErrorCode::InvalidConfig);
-        Require(g["format"].as<std::string>()==(sparse?"libspconv":"tensorrt"),"Wrong backend",ErrorCode::InvalidConfig);
-        const auto digest=Hash(file);
-        Require(digest==g[sparse?"sha256":"engine_sha256"].as<std::string>(),"Asset SHA256 mismatch: "+id,ErrorCode::ModelLoadFailed);
-        if(!sparse) Require(g["precision"].as<std::string>()=="fp32" && !g["tf32"].as<bool>() && g["status"]["numerically_validated"].as<bool>(),"Only selected validated FP32 engines supported",ErrorCode::InvalidConfig);
+    // New runtime configs specify only the BEV outputs feeding the query decoder.
+    // Existing full export manifests can supply the same mapping via execution_plan.
+    if(n["query_inputs"]) {
+        m.query_inputs=n["query_inputs"].as<std::map<std::string,std::string>>();
+    } else {
+        for(auto stage:n["execution_plan"])if(stage["id"].as<std::string>()=="query_decoder") {
+            for(auto port:stage["inputs"]) {
+                auto target=port.first.as<std::string>(),source=port.second.as<std::string>();
+                if(target=="query_ids")continue;
+                Require(source.rfind("bev_features.",0)==0,"Unsupported query connection: "+target,ErrorCode::InvalidConfig);
+                Require(m.query_inputs.emplace(target,source.substr(13)).second,"Duplicate query input: "+target,ErrorCode::InvalidConfig);
+            }
+        }
     }
-    for(auto c:n["classes"])m.classes.push_back({c["id"].as<int>(),c["name"].as<std::string>()});
-    m.slots=n["cameras"]["slots"].as<std::vector<std::string>>();return m;
+    auto query=n["graphs"]["query_decoder"]["inputs"];
+    auto bev=n["graphs"]["bev_features"]["outputs"];
+    Require(bool(query["query_ids"])&&m.query_inputs.size()+1==query.size(),
+            "Incomplete query decoder inputs",ErrorCode::InvalidConfig);
+    for(auto& connection:m.query_inputs)
+        Require(connection.first!="query_ids"&&bool(query[connection.first])&&bool(bev[connection.second]),
+                "Unknown query connection: "+connection.first,ErrorCode::InvalidConfig);
+    std::set<int> class_ids;
+    for(auto c:n["classes"]) {
+        int id=c["id"].as<int>();auto name=c["name"].as<std::string>();
+        Require(id>=0&&id<9&&!name.empty()&&class_ids.insert(id).second,"Invalid class table",ErrorCode::InvalidConfig);
+        m.classes.push_back({id,name});
+    }
+    Require(m.classes.size()==9,"Expected nine detection classes",ErrorCode::InvalidConfig);
+    m.slots=n["cameras"]["slots"].as<std::vector<std::string>>();
+    Require(m.slots.size()==5&&std::set<std::string>(m.slots.begin(),m.slots.end()).size()==5&&
+            std::none_of(m.slots.begin(),m.slots.end(),[](const auto& id){return id.empty();}),
+            "Expected five unique camera slots",ErrorCode::InvalidConfig);
+    return m;
 }
 BEVFusionDetConfig ReadConfig(const std::string& path) {
     auto n=Read(path);BEVFusionDetConfig c;
@@ -113,7 +113,7 @@ void ValidateConfig(const BEVFusionDetConfig& c,const Model& m) {
         using RowMat=Eigen::Matrix<float,4,4,Eigen::RowMajor>;
         Mat4 k=Eigen::Map<const RowMat>(a.cam2img.data()),cl=Eigen::Map<const RowMat>(a.cam2lidar.data()),li=Eigen::Map<const RowMat>(a.lidar2img.data());
         Require(a.image_width>0&&a.image_height>0&&k.allFinite()&&cl.allFinite()&&li.allFinite()&&k(0,0)>0&&k(1,1)>0,"Invalid model calibration",ErrorCode::InvalidConfig);
-        Require(k(0,1)==0&&k(1,0)==0&&k(2,0)==0&&k(2,1)==0&&k(2,2)==1&&k(0,3)==0&&k(1,3)==0&&k(2,3)==0,"Only BF1111 zero-skew pinhole intrinsics supported",ErrorCode::InvalidConfig);
+        Require(k(0,1)==0&&k(1,0)==0&&k(2,0)==0&&k(2,1)==0&&k(2,2)==1&&k(0,3)==0&&k(1,3)==0&&k(2,3)==0,"Only zero-skew pinhole intrinsics supported",ErrorCode::InvalidConfig);
         Require((k.row(3)-Eigen::RowVector4f(0,0,0,1)).norm()<1e-6 && (cl.row(3)-Eigen::RowVector4f(0,0,0,1)).norm()<1e-6 && (li.row(3)-Eigen::RowVector4f(0,0,0,1)).norm()<1e-6,"Calibration must be homogeneous",ErrorCode::InvalidConfig);
         Require(std::abs(cl.block<3,3>(0,0).determinant()-1)<1e-4 && (cl.block<3,3>(0,0).transpose()*cl.block<3,3>(0,0)-Eigen::Matrix3f::Identity()).norm()<1e-4,"Model extrinsic must be rigid",ErrorCode::InvalidConfig);
         Require((k*cl.inverse()-li).cwiseAbs().maxCoeff()<.002,"Inconsistent projection matrices",ErrorCode::InvalidConfig);

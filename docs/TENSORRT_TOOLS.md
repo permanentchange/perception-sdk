@@ -1,4 +1,4 @@
-# TensorRT 离线构建与 BF1111 模型包
+# TensorRT 离线构建与 BEVFusionDet 模型
 
 本工具只处理离线资产，不改变 CenterPoint、IBEVFusion/BEVFusionResult 或公共
 数据/错误约定，不提供 BEVFusionDet Infer。标准 ONNX 构建器不包含任何
@@ -63,7 +63,7 @@ inputs: {x: float16}
 outputs: {y: float32}
 ```
 
-这是一项显式接口适配，必须另行验证，runner 不做隐式 dtype 转换。BF1111
+这是一项显式接口适配，必须另行验证，runner 不做隐式 dtype 转换。BEVFusionDet
 构建不启用该适配，Query IDs 保持 Int64。`--constraints` 支持：
 
 ```yaml
@@ -117,20 +117,21 @@ output_thresholds:
 只统计 execute，排除主机传输；默认预热 2 次、执行 10 次，不是生产性能验收。
 数值失败返回非零并保留报告；报告应写在封包目录外。
 
-## BF1111 deployment bundle
+## BEVFusionDet deployment bundle
 
 ```bash
-"$TRT_PYTHON" -B tools/build_bf1111_model.py \
+"$TRT_PYTHON" -B tools/build_bevfusion_det_model.py \
   --tensorrt-root "$TRT_ROOT" --cuda-root "$CUDA_ROOT" --device 0 \
-  --source /path/bf1111_epoch50_export_v1_release \
+  --source /path/to/onnx_export \
   --output-dir /path/deployment_bundle_NEW \
   --deploy-precision fp32 \
-  --build-policy models/bf1111/engine-build.example.yaml \
-  --spconv-probe build-bf1111-stage2/spconv-probe/spconv_model_probe
+  --build-policy models/bevfusion_det/engine-build.example.yaml \
+  --spconv-probe build-bevfusion-det-model/spconv-probe/spconv_model_probe
 ```
 
-先验证完整输入 SHA256、上游普通/稀疏图格式和结构化 execution_plan，按计划
-识别三个普通网络，不从文件名推断执行顺序。保留原始 sparse ONNX，绝不送入
+此节是可选的开发侧 Engine 构建和数值对照工具，不是 SDK 的运行依赖。
+直接读取 export.yaml 的图定义和 execution_plan，不要求输入封包、SHA256SUMS 或外部语义检查器。
+按计划识别三个普通网络，不从文件名推断执行顺序。保留原始 sparse ONNX，绝不送入
 普通 ONNX Parser。每个网络实际构建 FP32 和 FP16，检查 Engine 契约，并用
 两帧固定主参考同时比较 CPU ONNX Runtime 和原 PyTorch 输出。默认 FP32
 atol=rtol=1e-4；FP16 默认 relative L2≤2%、max error/peak≤5%，概率与 score
@@ -148,10 +149,9 @@ deployment_bundle/
 │   ├── validation-report.json
 │   ├── libspconv.json
 │   └── modules/<module>/<fp32|fp16>/  # 每个 Engine、日志、inspector、输出和报告
-├── source/                           # 完整只读交接包副本、语义和参考
+├── source/                           # 可选离线数值对照所需的原始导出和参考
 ├── provenance.json
-├── README.md
-└── SHA256SUMS
+└── README.md
 ```
 
 `model.yaml` 保留全部原契约和数据连线，将三个 ONNX stage 显式替换为 TensorRT。
@@ -167,17 +167,17 @@ Query 稳定排序、Score/Box Decode、零阈值/无最终 NMS、底部到几�
 Local Scores 在禁用相机帧仍可能不通过，默认部署选 FP32，不能靠放宽阈值通过。
 `--tolerances` 如需显式改动，内容会出现在逐 Tensor 验证记录中。
 
-输出先写 staging，失败保留 FAILURE.json、已构建资产与日志，不发布最终目录。
-成功封包覆盖除顶层 SHA256SUMS 自身外的全部文件。输入包在构建前后分别校验，
-绝不写回。Engine 来源、哈希、构建参数和已加载库均有记录。
+输出先写 staging，失败保留 FAILURE.json、已构建资产与日志，不覆盖已有目录。
+构建报告仍可记录 Engine 来源、构建参数和哈希以便开发排查，但不强制文件清单校验。
+SDK 运行时无需 source/、reports/、provenance.json 或 SHA256SUMS；
+已有 Engine 可直接通过 `tools/convert_bevfusion_det_model.py` 生成轻量推理配置。
 
 独立复验部署包，不依赖训练仓库或原数据集：
 
 ```bash
-"$TRT_PYTHON" -B tools/tensorrt_model.py check-package /path/deployment_bundle
-"$TRT_PYTHON" -B tools/validate_bf1111_model.py \
+"$TRT_PYTHON" -B tools/validate_bevfusion_det_model.py \
   --tensorrt-root "$TRT_ROOT" --cuda-root "$CUDA_ROOT" \
-  --package /path/deployment_bundle --report /tmp/bf1111_reload_NEW.json
+  --package /path/deployment_bundle --report /tmp/bevfusion_det_reload_NEW.json
 ```
 
 默认验证选中的三个部署 Engine。加 `--all-variants` 会要求所有 FP32/FP16
@@ -190,14 +190,14 @@ Local Scores 在禁用相机帧仍可能不通过，默认部署选 FP32，不�
 这是离线 Parser/加载工具，不是 C++ Infer。编译使用 SDK 现有 Parser 源码：
 
 ```bash
-cmake -S tools/spconv_probe -B build-bf1111-stage2/spconv-probe \
+cmake -S tools/spconv_probe -B build-bevfusion-det-model/spconv-probe \
   -DCUDAToolkit_ROOT=/usr/local/cuda-12.8 \
   -DSPCONV_LIBRARY=/path/perception-sdk/third_party/libspconv/lib/x86_64_cuda12.8/libspconv.so \
   -DCMAKE_BUILD_TYPE=Release
-cmake --build build-bf1111-stage2/spconv-probe -j4
+cmake --build build-bevfusion-det-model/spconv-probe -j4
 ```
 
-需 SDK 既有 Protobuf/protoc 开发依赖。BF 构建时可传 `--spconv-probe`，记录
+需 SDK 既有 Protobuf/protoc 开发依赖。BEVFusionDet 构建时可传 `--spconv-probe`，记录
 Parser 源码哈希、libspconv commit、实际库路径/哈希、加载状态和 IO 数量。
 探针不执行 forward，不宣称稀疏数值通过；完整 libspconv 数值对照属于后续阶段。
 
@@ -208,7 +208,7 @@ Parser 源码哈希、libspconv commit、实际库路径/哈希、加载状态�
 
 "$TRT_PYTHON" -B tests/tensorrt_gpu_test.py \
   --tensorrt-root "$TRT_ROOT" --cuda-root "$CUDA_ROOT" --device 2 \
-  --output-dir build-bf1111-stage2/generic_gpu_tests_NEW
+  --output-dir build-bevfusion-det-model/generic_gpu_tests_NEW
 
 ctest --test-dir build-x86_64.iSjLqN --output-on-failure
 ```
@@ -219,10 +219,9 @@ CPU 测试覆盖 profile/类型误差策略、错误环境、完整性、目录�
 及实际 IO 类型约束；实际拒绝非法 ONNX、非法 profile、TensorRT 不支持的
 LpPool p=3。模拟构建器测试不计入真实 GPU 结果。
 
-## 第三阶段边界
+## 运行时边界
 
-模型包是 BF1111 的离线资产交接，不是现有 CenterPoint loader 可直接加载的
-配置。后续新增 BEVFusionDet 后端，保留原 IBEVFusion Detection+OCC API。
+BEVFusionDet 使用独立 Detection-only API，保留原 IBEVFusion Detection+OCC API。
 首先对固定参考复现图外步骤及模块连接，再验证 Query、底部框过滤、坐标映射、
 相机禁用和异常帧。原 Sparse Depth 重复写、Pooling 累加顺序、速度单位、
 实际标定同步、FP16 对 Query 选择的影响及端到端 mAP 仍需独立验收。
