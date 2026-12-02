@@ -1,6 +1,6 @@
 # 公共数据标准
 
-状态：0.2.0 源码候选；具体声明见 `include/perception/`。本文定义表达，不规定算法决策，不承诺实际模型均兼容。
+版本：0.2.0。声明见 `include/perception/types/`。本文定义数据表达；BEVFusion 与 GRAE 的模型语义仍需实测。
 
 ## 1. 时间、参考系与基础几何
 
@@ -50,7 +50,7 @@ Object Classes 用int32_t ID，Detection与绑定该类别表的Tracker保持语
 
 OCC：0=Free，255=Unknown，1..254=占用语义类别。Unknown不是Free；栅格外无数据不代表Free；语义占用也不直接等于不可通行。模型不具有可见性/未知估计能力时不得伪造此能力。
 
-CenterPoint 内部分清 Task-local→模型global→公共ID。NMS分组、逐类阈值按模型ID定义，之后才映射到公共ID；映射null表示不对外输出。被过滤的模型类仍可能按配置参与前面的NMS，不能擅自移动处理顺序。与GRAE的语义匹配另行核验。
+CenterPoint 内部分清 Task-local→模型global→公共ID。NMS分组、逐类阈值按模型ID定义，之后才映射到公共ID；映射null表示不对外输出。被过滤的模型类仍可能按配置参与前面的NMS，不能擅自移动处理顺序。Tracker 必须绑定兼容的类别表。
 
 ## 6. Detection、Occupancy、Tracking
 
@@ -61,7 +61,7 @@ OccupancyResult 为header、origin、voxel_size、size_x/y/z、拥有式Buffer l
 index = (ix * size_y + iy) * size_z + iz
 center = origin + (index_xyz + 0.5) * voxel_size
 ```
-各轴范围为 `[origin, origin+size*voxel_size)`，尺寸与分辨率为正且有限。范围由模型确定，不写死FlashOCC参数。首版不输出logits、置信度、flow或实例ID。
+各轴范围为 `[origin, origin+size*voxel_size)`，尺寸与分辨率为正且有限。范围由模型确定。首版不输出logits、置信度、flow或实例ID。
 
 TrackedObject 为track_id、Box3D、class_id、score、可选velocity。ID作用域为单实例一次创建/Reset之后的连续运行段，同段内不复用给不同轨迹、不在同帧重复；不保证跨Reset/设备唯一。score由算法定义且有限，不统一解释为概率。输出哪些轨迹、保留/删除/关联完全由算法决定。暂不暴露observed、内部age、滤波状态或历史轨迹。
 
@@ -71,4 +71,4 @@ BEVFusionResult 包含 DetectionResult 和 OccupancyResult。两项header与Fram
 
 CenterPoint 输出header等于点云header；GRAE输入Detection与Context的header须一致。Tracking不依赖OCC；不自动在CenterPoint与BEVFusion之间切换。更换类别绑定或真正改变参考系时按API重建/Reset。
 
-当前所有真实模型、倾斜坐标近似、GPU数据访问和正式输出质量均需独立实测，见算法契约和VALIDATION。
+具体模型约束见 [CenterPoint 模型契约](algorithms/CENTERPOINT_VOXEL.md)，实测范围见 [验证记录](VALIDATION.md)。

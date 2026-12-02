@@ -1,41 +1,38 @@
 # 总体架构
 
-状态：0.2.0 源码集成候选。CenterPoint 已在 x86 与 Orin 真实运行，作为后续 BEVFusion/GRAE 接入基础；独立精度、长期运行、完整生产验收及跨算法 API 最终冻结仍未完成。
+统一数据表达，不统一算法决策。具体算法通过独立 C++ 接口提供，不强制共享万能输入、输出或基类。
 
-## 原则与分层
+~~~text
+外部应用
+    │ 公共 C++ API / 数据类型
+    ├── ILidarDetector  → CenterPoint-Voxel → Detection
+    ├── IBEVFusion      → BEVFusion         → Detection + OCC
+    └── ITracker        → GRAE-3DMOT        → Tracking
+                 算法私有 CPU / CUDA / TensorRT 等组件
+~~~
 
-**统一数据表达，不统一算法决策；优先解决真实问题，不建设假设中的通用框架。**
+当前仅 CenterPoint-Voxel 提供真实实现；BEVFusion/GRAE 的正式工厂返回 NotSupported，Mock 仅用于接口开发。
 
-外部应用 → 公共 C++ API/数据 → 具体算法 → 必要的 CPU/CUDA/TensorRT/稀疏卷积组件。
+## 实例和数据
 
-公开三个执行边界：`ILidarDetector` 接受点云并输出 Detection；`IBEVFusion` 接受 FrameBundle 并固定输出 Detection+OCC；`ITracker` 接受 Detection+FrameContext。不要求共享万能基类，不暴露模型中间特征或底层算子接口。
+每个算法对象持有模型、Stream、ExecutionContext、工作区等资源，RAII 管理。调用者串行访问同一实例；跨实例并发仍需验证。无全局调度器、会话管理器或全局 GPU 重置。
 
-CenterPoint 源码选择性改编旧部署实现：重组字段适配、voxelization、稀疏编码、TensorRT Head、解码和 NMS；不链接旧 `libinference.so`，不保留旧 C API 中转链。几何、候选属性和框架错误行为按新契约修正。仅在第二个实际使用者出现时继续提取通用组件。
+输入为只读借用 View，生产端先同步；输出拥有存储。成功或可恢复返回后不再借用输入，失败不覆盖上次结果。设备级致命错误由宿主恢复，不能保证 GPU 正常清理。完整约定见 [API](API_SPEC.md) 与 [数据](DATA_SPEC.md)。
 
-## 实例、内存与错误
+## 模型与配置
 
-一个对象对应一个运行实例。模型、Stream、ExecutionContext、工作区由实例持有；无全局调度器或会话管理器。创建成功后可调用，RAII 销毁。同实例全部操作由调用方串行，跨实例并发需验证依赖库约束。
+部署 YAML 加载为强类型配置，模型 manifest 明确字段、张量、类别、预处理和后处理。配置未知字段或不支持格式报错。模型固有属性与部署参数分开，离线转换工具生成独立模型包；运行时不加载旧配置或其他 SDK。
 
-输入为非拥有式只读 View，外部保证正确地址及同步；正常或可恢复返回后不再借用输入。输出独立持有，不因下一帧或实例销毁失效。GPU 资源在对应设备释放，不主动执行全局 cudaDeviceReset。设备级致命错误可能需要外部进程恢复，不能承诺该环境下继续正常使用 GPU 或完成所有清理。
-
-公共 Status 区分输入问题、实例失效、设备级致命错误；具体行为以 API_SPEC 为准。不能用空结果掩盖执行失败。外部决定业务降级，SDK 不主动 abort、exit 或重启进程。外部二进制库内部错误行为仍需核验。
-
-## 配置与模型
-
-YAML 加载为具体算法的强类型配置。公共配置只公开必要的部署字段；模型 manifest 明确 Tensor 名称、数据布局、字段语义、类别映射及算法参数。未知字段和冲突配置报错，不隐式猜测。
-
-模型固有属性与部署覆盖分开；训练和 Engine 构建在 SDK 外部。Engine 和依赖分别适配平台。旧模型文件优先复用，旧 YAML 则明确转换，不长期维护两套配置解释。
+CenterPoint 链路为字段整理 → CUDA 体素化 → libspconv 稀疏编码 → TensorRT Head → GPU 解码 → CPU NMS。详见 [模型契约](algorithms/CENTERPOINT_VOXEL.md)。
 
 ## 构建与交付
 
-单仓库、正式单 SDK 共享库 `libperception.so`，内部模块化。Mock 与正式构建互斥、安装前缀分离；Mock 名称 `libperception_mock.so` 且外部消费显式 opt-in。正式未实现的工厂返回 NotSupported，不链接 Mock。
+正式共享库 `libperception.so`；公共头文件仅依赖标准库，私有符号隐藏。CMake 目标 `Perception::perception`。真实、Mock、no-backend 构建隔离；Mock 共享库名为 `libperception_mock.so`，消费需显式允许。
 
-CMake 3.22、C++17。启用 CenterPoint 才查找 CUDA/TensorRT/yaml-cpp/Protobuf/libspconv。公共头文件无第三方类型；私有代码符号隐藏，仅公开 API 导出。第三方动态依赖仍存在，并不属于“一个库即可在任何机器独立运行”的承诺。
+启用 CenterPoint 时链接 CUDA、TensorRT、yaml-cpp、Protobuf 和仓库内 libspconv。parser/protobuf 生成代码在构建目录编译；不重复实现第三方库。普通安装依赖选定的 libspconv 路径，DEB 包含对应平台 libspconv 并使用相对 RUNPATH。CUDA、TensorRT、驱动与模型仍由部署环境提供。
 
-libspconv 使用用户配套分发目录；CUDA 11→11.4、12→12.8 的选择规则仅针对这组分发包。显式库路径优先，其他主版本不猜测。头文件、parser 和二进制需匹配，生成的 protobuf 文件不入库。SDK 不下载或重新实现 libspconv。
+SDK 版本、构建来源与所选依赖信息可通过 CLI 或 C++ 版本 API 查询。见 [构建与安装](BUILD_AND_RUN.md) 和 [DEB 打包与版本](PACKAGING.md)。
 
-## 质量与冻结
+## 验证层次
 
-CPU 单元/契约测试、GPU 合成测试、同次网络原始输出 CPU/GPU 解码对比、训练参考回归、安装消费、性能及长期运行共同构成验证；任一层不能替代另一层。
-
-通过真实 CenterPoint 验证后可独立冻结其边界及共享数据，无需等待全部算法。BEVFusion/GRAE 未验证的模型要求继续标记待确认。来源、实现差异和限制见 CENTERPOINT_VOXEL.md，实际执行记录见 VALIDATION.md。
+CPU 契约、GPU 合成算子、真实 Head 解码对照、真实模型烟测、独立安装消费、训练参考/标注精度、性能与长期运行分别验证。覆盖范围及结果见 [验证记录](VALIDATION.md)。

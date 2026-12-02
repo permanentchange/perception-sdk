@@ -1,6 +1,6 @@
 # 公共 C++ API 与行为
 
-状态：0.2.0 源码候选，未最终冻结。声明以 `include/perception` 为准，数据含义见 DATA_SPEC。
+版本：0.2.0。声明以 `include/perception/` 为准；数据含义见 [数据标准](DATA_SPEC.md)。BEVFusion 和 GRAE 的真实模型适配尚未完成。
 
 ## 1. 三个执行边界
 
@@ -42,8 +42,6 @@ Tracker成功才提交时刻、历史和ID；可恢复输入错误不消耗时�
 
 ## 4. 错误码
 
-原有ErrorCode数值保持；0.2.0追加NotSupported和DeviceLost。
-
 | Code | 含义/恢复 |
 |---|---|
 | Ok | 本次成功 |
@@ -73,7 +71,7 @@ message供诊断，程序不解析文本。具体执行中发生致命设备错�
 
 Mock与真实后端互斥，安装目录分离。Mock需显式PERCEPTION_BUILD_MOCK和消费者PERCEPTION_ACCEPT_MOCK；生产工厂没有自动Mockfallback。真实CenterPoint消费者使用 `find_package(Perception 0.2.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)`；即使显式允许Mock，该组件请求仍拒绝Mock及no-backend包。该组件是构建能力声明，不替代动态依赖及模型加载检查。
 
-真实CenterPoint包括CUDA字段重排、体素化、libspconv、TensorRT、GPU解码和CPU NMS，已在x86 RTX4090与Orin NX Super通过实机编译、合成GPU测试及真实v8.0模型烟测；独立精度、严格重复数值一致性、长时/并发与正式安装发布仍待验收。正式BEVFusion和GRAE工厂当前NotSupported。PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF为no-backend工厂隔离测试，不表示有CPU检测算法。
+CenterPoint 为真实后端。双平台源码安装、DEB 安装和基础接口测试已通过；真实模型与生产质量验收范围见 [验证记录](VALIDATION.md)。正式 BEVFusion/GRAE 工厂当前返回 NotSupported。`PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF` 为 no-backend 工厂隔离测试，不提供 CPU 检测算法。
 
 MockCenterPoint接受mock://centerpoint_voxel，非空XYZ点云返回固定car；MockFusion固定输出人工Detection+2×3×4 OCC；MockTracker仅按同类同中心生成测试ID。测试类别不是正式模型类别，不验证模型精度或实际自车坐标转换。
 
@@ -87,21 +85,20 @@ if (!status.ok()) return status;
 perception::DetectionResult detections;
 status = detector->Infer(cloud, detections);
 if (!status.ok()) return status;
-// 真实Tracker在未来单独创建并绑定同一类别语义。
+
 ```
 
-数据输入由上游准备，不需要暴露CUDA/TensorRT头文件给调用者。真实工具和明确BIN字段示例见README。
+数据输入由上游准备，不需要暴露CUDA/TensorRT头文件给调用者。完整调用见 [CenterPoint 使用指南](usage/CENTERPOINT_VOXEL.md) 与 [最小 C++ 示例](../examples/minimal_centerpoint/README.md)。
 
-## 8. 真实模型接入门槛
+## 8. 版本查询
 
-CenterPoint源代码/行为差异、严格manifest、Top-K策略、速度语义、模型样例和验证工具见 `algorithms/CENTERPOINT_VOXEL.md`。
+~~~cpp
+#include <perception/version.hpp>
 
-BEVFusion仍需最终联合模型：实际相机槽位/预处理、编码融合与双Head执行、Tensor布局、检测速度、OCC轴/网格/类别、是否有时序状态及双平台可行性。不能认为任意公开BEVFusion模型已经包含所需OCC Head。
+const char* version = perception::GetVersion();
+const char* build = perception::GetBuildInfo();
+~~~
 
-GRAE参考源码基线为 permanentchange/GRAE-3DMOT `63def8bde5e199a4e77fdf4fab76a4b3511fe132`。几何18维、空间19维、时序12维，网络直接使用四元数分量及七类one-hot，速度参与运动估计；公共ID不能直接当one-hot下标，q/-q符号与数据转换需核验。参考转换脚本同时保留原始nuScenes字段和首帧LiDAR转换特征，实际验证集读取原始translation/rotation/velocity，不能凭文件名假定输入坐标。固定0.5s初始化、按帧age、空帧和再次建轨ID等行为需与最终权重/运行频率对照，而非框架强制规定。
-参考：
-- https://github.com/permanentchange/GRAE-3DMOT/blob/63def8bde5e199a4e77fdf4fab76a4b3511fe132/trainer/predictor.py
-- https://github.com/permanentchange/GRAE-3DMOT/blob/63def8bde5e199a4e77fdf4fab76a4b3511fe132/tools/convert_dataset.py
-- https://github.com/permanentchange/GRAE-3DMOT/blob/63def8bde5e199a4e77fdf4fab76a4b3511fe132/dataset/nuscenes_dataset.py
+两个接口均为 noexcept，返回实际加载共享库中的只读字符串，有效至该库卸载。GetVersion 返回 SDK 版本（如 0.2.0），GetBuildInfo 返回构建时元数据。字段与命令行查询见 [DEB 打包与版本](PACKAGING.md)。
 
-CPU Mock通过不意味着上述真实契约已验证。根据真实证据最小修改接口，不提前增加通用Capabilities、Graph、属性系统或完整三维目标姿态。
+真实算法接入门槛见 [路线图](ROADMAP.md)，CenterPoint 模型行为见 [模型契约](algorithms/CENTERPOINT_VOXEL.md)。
