@@ -42,7 +42,7 @@ bash install_orin.sh
 | TRT_ROOT | $HOME/TensorRT-10.3.0.26 | /usr |
 | TRT_INCLUDE | $TRT_ROOT/include | $TRT_ROOT/include/aarch64-linux-gnu |
 | TRT_LIB | $TRT_ROOT/targets/x86_64-linux-gnu/lib | $TRT_ROOT/lib/aarch64-linux-gnu |
-| SPCONV_ROOT | $HOME/deps/libspconv | 同左 |
+| SPCONV_ROOT | $PWD/third_party/libspconv | 同左 |
 | SPCONV_LIBRARY | $SPCONV_ROOT/lib/x86_64_cuda12.8/libspconv.so | $SPCONV_ROOT/lib/aarch64_cuda12.8/libspconv.so |
 | GPU_ARCH | 89 (RTX 4090) | 87 (Orin) |
 | JOBS | 8 | 4 |
@@ -56,7 +56,7 @@ bash install_orin.sh
 
 ```bash
 CUDA_ROOT=/usr/local/cuda-12.6 \
-SPCONV_ROOT="$HOME/deps/libspconv" JOBS=4 \
+SPCONV_ROOT="$PWD/third_party/libspconv" JOBS=4 \
 INSTALL_PREFIX="$HOME/perception-install" \
 bash install_orin.sh --check-only
 ```
@@ -67,13 +67,13 @@ bash install_orin.sh --check-only
 
 ### 手动配置真实构建
 
-在 SDK 仓库根目录执行。先将匹配的 libspconv 分发包独立部署到 `$HOME/deps/libspconv`（包含 `include/`、`parser/`、`lib/aarch64_cuda12.8/libspconv.so` 及原许可；不使用指向其他仓库的符号链接）。现有构建若引用其他位置的 libspconv，应先改用独立路径重新构建并通过 `ldd -r`，再移除原位置。下例为 Orin 系统路径：
+在 SDK 仓库根目录执行。先将匹配的 libspconv 分发包独立部署到 `$PWD/third_party/libspconv`（包含 `include/`、`parser/`、`lib/aarch64_cuda12.8/libspconv.so` 及原许可；不使用指向其他仓库的符号链接）。现有构建若引用其他位置的 libspconv，应先改用独立路径重新构建并通过 `ldd -r`，再移除原位置。下例为 Orin 系统路径：
 
 ```bash
 CUDA_ROOT=/usr/local/cuda-12.6
 TRT_INCLUDE=/usr/include/aarch64-linux-gnu
 TRT_LIB=/usr/lib/aarch64-linux-gnu
-SPCONV_ROOT="$HOME/deps/libspconv"
+SPCONV_ROOT="$PWD/third_party/libspconv"
 SPCONV_LIB="$SPCONV_ROOT/lib/aarch64_cuda12.8"
 GPU_ARCH=87
 PB_LIB=/usr/lib/aarch64-linux-gnu/libprotobuf.so

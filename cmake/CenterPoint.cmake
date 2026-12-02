@@ -16,7 +16,7 @@ find_library(TENSORRT_PLUGIN_LIBRARY nvinfer_plugin HINTS ${TENSORRT_ROOT}/lib $
 if(NOT TENSORRT_INCLUDE_DIR OR NOT TENSORRT_LIBRARY OR NOT TENSORRT_PLUGIN_LIBRARY)
     message(FATAL_ERROR "TensorRT headers/nvinfer/nvinfer_plugin required; set TENSORRT_ROOT or explicit CMake paths")
 endif()
-set(SPCONV_ROOT "" CACHE PATH "Matching libspconv distribution: include/, parser/, lib/")
+set(SPCONV_ROOT "${PROJECT_SOURCE_DIR}/third_party/libspconv" CACHE PATH "Matching libspconv distribution: include/, parser/, lib/")
 set(SPCONV_LIBRARY "" CACHE FILEPATH "Explicit libspconv binary override")
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64)$")
     set(spconv_arch x86_64)

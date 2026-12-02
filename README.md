@@ -60,7 +60,7 @@ bash install_orin.sh
 ```sh
 cmake -S . -B build-gpu -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CUDA_ARCHITECTURES=87 \
-  -DSPCONV_ROOT=/absolute/path/to/libspconv
+  -DSPCONV_ROOT="$PWD/third_party/libspconv"
 cmake --build build-gpu -j
 (cd build-gpu && ctest --output-on-failure)
 ```
