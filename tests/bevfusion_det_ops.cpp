@@ -3,7 +3,7 @@
 #include <limits>
 #define CHECK(x) do {if(!(x))throw std::runtime_error(#x);}while(false)
 int main(){try{
-    using namespace perception;using namespace perception::bf1111;
+    using namespace perception;using namespace perception::bevfusion_det;
     std::vector<float> scores(21600,0);auto q=Queries(scores);CHECK(q.front()==0&&q.back()==199);scores[21599]=1;CHECK(Queries(scores)[0]==21599);
     float points[]={0,0,0,1,1, 0,0,0,3,1, -8,0,0,1,1};PointCloudView p;p.buffer={points,sizeof(points),MemoryType::Host,-1};p.point_count=3;p.point_stride=20;
     const char* names[]={"x","y","z","intensity","has_intensity"};for(int i=0;i<5;++i)p.fields.push_back({names[i],ScalarType::Float32,std::size_t(i)*4});
@@ -32,5 +32,5 @@ int main(){try{
     pred["height"][0]=4; // Restore original spatial-range test.
     c.T_ego_from_lidar.translation={100,0,0};auto translated=Decode(pred,c,h);CHECK(translated.objects.size()==199&&translated.objects[0].box.center.x==92);
     std::array<Camera,5> cams;auto geometry=Geometry(cams);CHECK(MakePoolPlan(geometry,std::vector<float>(5,0)).order.empty());
-    std::cout<<"BF1111 voxel, query ties, score threshold, bottom-Z filter and velocity policy passed\n";return 0;
+    std::cout<<"BEVFusionDet voxel, query ties, score threshold, bottom-Z filter and velocity policy passed\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

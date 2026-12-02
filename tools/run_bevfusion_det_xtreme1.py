@@ -66,6 +66,7 @@ def main(argv=None):
     parser.add_argument("--prepared-dir", type=Path, default=Path("test_outputs/bevfusion_det/prepared"),
                         help="Prepared input directory (default: ./test_outputs/bevfusion_det/prepared)")
     parser.add_argument("--score-threshold", required=True, type=float)
+    parser.add_argument("--model-config", type=Path, help="Optional model config override; otherwise use the prepared config")
     parser.add_argument("--output-dir", type=Path, help="New directory; default: unique directory under ./test_outputs/bevfusion_det/runs")
     parser.add_argument("--demo", type=Path, default=REPO / "build/release/bevfusion_det_demo")
     parser.add_argument("--range-m", type=float, default=60.0, help="BEV half-range in metres (default: 60)")
@@ -99,7 +100,8 @@ def main(argv=None):
         runs = Path("test_outputs/bevfusion_det/runs").resolve()
         runs.mkdir(parents=True, exist_ok=True)
         output = Path(tempfile.mkdtemp(prefix=f"score-{args.score_threshold:g}-", dir=runs))
-    config["model_config"] = str((prepared / config["model_config"]).resolve())
+    config["model_config"] = str(args.model_config.resolve() if args.model_config else
+                                 (prepared / config["model_config"]).resolve())
     config["score_threshold"] = args.score_threshold
     if config.get("diagnostic_directory"):
         config["diagnostic_directory"] = str(output / "diagnostics")

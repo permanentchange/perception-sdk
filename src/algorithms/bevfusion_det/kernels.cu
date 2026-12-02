@@ -1,6 +1,6 @@
 #include "kernels.hpp"
 #include <cuda_fp16.h>
-namespace perception::bf1111 {
+namespace perception::bevfusion_det {
 __global__ void Cast(const __half* in,float* out,std::size_t n) {
     std::size_t i=blockIdx.x*blockDim.x+threadIdx.x;if(i<n)out[i]=__half2float(in[i]);
 }

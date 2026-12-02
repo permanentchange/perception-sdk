@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run raw-input C++ inference and isolated C++ module probes against BF1111.
+"""Run raw-input C++ inference and isolated C++ module probes against BEVFusionDet.
 
 Always writes an honest report. Exit 1 means strict end-to-end acceptance is
 not established, even if all modules execute and isolated numerical gates pass.
@@ -79,7 +79,7 @@ def main():
     package, build, output = args.package.resolve(), args.build_dir.resolve(), args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=False)
     tools = pathlib.Path(__file__).resolve().parent
-    run([sys.executable, '-B', tools/'prepare_bf1111_cases.py', '--package', package,
+    run([sys.executable, '-B', tools/'prepare_bevfusion_det_cases.py', '--package', package,
          '--output-dir', output/'cases', '--device', args.device], output/'prepare.log')
     cases = json.loads((package/'source/validation/cases.json').read_text())
     report = dict(format_version=1, package=str(package), device=args.device, cases={},
@@ -100,7 +100,7 @@ def main():
         casedir = output/'cases'
         run([build/'bevfusion_det_demo', casedir/(identity+'.config.yaml'),
              casedir/(identity+'.frame.yaml'), casedir/(identity+'.result.yaml')], output/(identity+'.e2e.log'))
-        run([build/'bf1111_api_test', casedir/(identity+'.config.yaml')], output/(identity+'.api.log'))
+        run([build/'bevfusion_det_api_test', casedir/(identity+'.config.yaml')], output/(identity+'.api.log'))
         diag = casedir/identity/'infer_1'
         source = package/'source'/case['tensors']
         with np.load(source, allow_pickle=False) as ref:
@@ -111,7 +111,7 @@ def main():
             for key in keys:
                 ref[key].tofile(inp/(key+'.bin'))
             mod = output/'module-outputs'/identity
-            run([build/'bf1111_module_probe', package/'model.yaml', inp, mod, args.device], output/(identity+'.module.log'))
+            run([build/'bevfusion_det_module_probe', package/'model.yaml', inp, mod, args.device], output/(identity+'.module.log'))
             result = dict(preprocessing={}, modules={}, propagation={})
             preprocess_ok = True
             for key in ['points','coors','num_points','voxel_features','images','camera_mask']:

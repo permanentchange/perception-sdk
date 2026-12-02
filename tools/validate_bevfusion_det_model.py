@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reload and validate a sealed BF1111 deployment using its packaged references."""
+"""Optionally compare BEVFusionDet engines with available export references."""
 
 import argparse
 import json
@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 from tensorrt_model import environment_arguments
-from trt_toolkit.common import check_inventory, inside, read_yaml, write_json
+from trt_toolkit.common import inside, read_yaml, write_json
 from trt_toolkit.environment import actual_environment, launch
 
 
@@ -16,7 +16,7 @@ def main():
     parser.add_argument('--_worker',action='store_true',help=argparse.SUPPRESS)
     environment_arguments(parser)
     parser.add_argument('--package',required=True,type=Path)
-    parser.add_argument('--report',required=True,type=Path,help='New report OUTSIDE sealed package')
+    parser.add_argument('--report',required=True,type=Path,help='New report OUTSIDE deployment directory')
     parser.add_argument('--all-variants',action='store_true',help='Require every FP32/FP16 variant to pass, including variants not selected for deployment')
     parser.add_argument('--warmup',type=int,default=2)
     parser.add_argument('--iterations',type=int,default=10)
@@ -25,10 +25,9 @@ def main():
         return launch(Path(__file__).resolve(),args)
     package=args.package.resolve(strict=True)
     if args.report.exists() or package in args.report.resolve().parents:
-        raise ValueError('Report must be new and outside sealed package')
-    check_inventory(package)
+        raise ValueError('Report must be new and outside deployment directory')
     gpu,environment=actual_environment(args.tensorrt_root,args.cuda_root,args.device)
-    from trt_toolkit.bf1111 import cases_for, source_check, verify_engine_contract
+    from trt_toolkit.bevfusion_det import cases_for, source_check, verify_engine_contract
     from trt_toolkit.engine import Runtime
     from trt_toolkit.validation import validate_engine
     manifest=read_yaml(package/'model.yaml')

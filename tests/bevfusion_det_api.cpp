@@ -7,7 +7,7 @@
 int main(int argc,char** argv){
     using namespace perception;
     BEVFusionDetConfig c;c.model_config_path="keep";
-    CHECK(!LoadBEVFusionDetConfig("/missing/bf1111/config",c).ok()&&c.model_config_path=="keep");
+    CHECK(!LoadBEVFusionDetConfig("/missing/bevfusion_det/config",c).ok()&&c.model_config_path=="keep");
     std::unique_ptr<IBEVFusionDet> detector;
     if(argc==1){CHECK(CreateBEVFusionDet(c,detector).code==ErrorCode::NotSupported);return 0;}
     CHECK(LoadBEVFusionDetConfig(argv[1],c).ok());CHECK(CreateBEVFusionDet(c,detector).ok());

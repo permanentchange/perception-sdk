@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build validated TensorRT modules from an immutable BF1111 export bundle."""
+"""Build BEVFusionDet TensorRT modules from an ONNX export with reference inputs."""
 
 import argparse
 from pathlib import Path
@@ -28,7 +28,7 @@ def main():
     if not args._worker:
         return launch(Path(__file__).resolve(),args)
     gpu,environment=actual_environment(args.tensorrt_root,args.cuda_root,args.device)
-    from trt_toolkit.bf1111 import build_bundle
+    from trt_toolkit.bevfusion_det import build_bundle
     build_bundle(args,gpu,environment)
     return 0
 
