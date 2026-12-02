@@ -1,6 +1,7 @@
 #include "model.hpp"
 #include <openssl/evp.h>
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <set>
@@ -79,6 +80,9 @@ BEVFusionDetConfig ReadConfig(const std::string& path) {
     c.T_ego_from_lidar=Pose(n["T_ego_from_lidar"]);
     if(n["disabled_camera_ids"])c.disabled_camera_ids=n["disabled_camera_ids"].as<std::vector<std::string>>();
     if(n["max_time_delta_ns"])c.max_time_delta_ns=n["max_time_delta_ns"].as<std::int64_t>();
+    if(n["score_threshold"])c.score_threshold=n["score_threshold"].as<float>();
+    Require(std::isfinite(c.score_threshold)&&c.score_threshold>=0.0f&&c.score_threshold<=1.0f,
+            "score_threshold must be finite and in [0,1]",ErrorCode::InvalidConfig);
     if(n["diagnostic_directory"] && !n["diagnostic_directory"].as<std::string>().empty()) {auto d=fs::path(n["diagnostic_directory"].as<std::string>());c.diagnostic_directory=(d.is_absolute()?d:base/d).string();}
     for(auto item:n["cameras"]) {
         CameraCalibration a;a.camera_id=item["id"].as<std::string>();
@@ -100,6 +104,8 @@ BEVFusionDetConfig ReadConfig(const std::string& path) {
 }
 void ValidateConfig(const BEVFusionDetConfig& c,const Model& m) {
     Require(c.device_id>=0 && !c.model_frame_id.empty()&&!c.ego_frame_id.empty()&&c.max_time_delta_ns>=0,"Invalid device/frame/time config",ErrorCode::InvalidConfig);
+    Require(std::isfinite(c.score_threshold)&&c.score_threshold>=0.0f&&c.score_threshold<=1.0f,
+            "score_threshold must be finite and in [0,1]",ErrorCode::InvalidConfig);
     Mat4 t=Transform(c.T_ego_from_lidar);
     Require(std::abs(t(2,0))<1e-5 && std::abs(t(2,1))<1e-5 && std::abs(t(0,2))<1e-5 && std::abs(t(1,2))<1e-5 && t(2,2)>.99999,"LiDAR to ego must preserve upright boxes",ErrorCode::InvalidConfig);
     std::set<std::string> disabled,cal;

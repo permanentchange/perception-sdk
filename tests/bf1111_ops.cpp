@@ -19,7 +19,18 @@ int main(){try{
     std::map<std::string,std::vector<float>> pred;for(auto name:{"center","rot","vel"})pred[name].resize(400);pred["dim"].resize(600);pred["height"].resize(200);pred["score"].resize(1800);
     BEVFusionDetConfig c;FrameHeader h;auto d=Decode(pred,c,h);CHECK(d.objects.size()==200&&d.objects[0].class_id==0&&!d.objects[0].velocity&&d.objects[0].box.center.z==0);
     pred["height"][0]=4;CHECK(Decode(pred,c,h).objects.size()==199);
+    pred["height"][0]=0;
+    pred["score"][0]=0.049f;pred["score"][1]=0.05f;pred["score"][2]=0.06f;
+    pred["score"][200+2]=0.08f; // Class 1 wins for query 2.
+    CHECK(Decode(pred,c,h).objects.size()==200); // Default zero preserves every query.
+    c.score_threshold=0.05f;auto filtered=Decode(pred,c,h);
+    CHECK(filtered.objects.size()==2); // Query 0 and all zero-score queries are removed.
+    CHECK(filtered.objects[0].class_id==0&&filtered.objects[0].score==0.05f); // Inclusive boundary.
+    CHECK(filtered.objects[1].class_id==1&&filtered.objects[1].score==0.08f); // Original query order.
+    c.score_threshold=1.0f;CHECK(Decode(pred,c,h).objects.empty());
+    c.score_threshold=0.0f;CHECK(Decode(pred,c,h).objects.size()==200);
+    pred["height"][0]=4; // Restore original spatial-range test.
     c.T_ego_from_lidar.translation={100,0,0};auto translated=Decode(pred,c,h);CHECK(translated.objects.size()==199&&translated.objects[0].box.center.x==92);
     std::array<Camera,5> cams;auto geometry=Geometry(cams);CHECK(MakePoolPlan(geometry,std::vector<float>(5,0)).order.empty());
-    std::cout<<"BF1111 voxel, query ties, bottom-Z filter and velocity policy passed\n";return 0;
+    std::cout<<"BF1111 voxel, query ties, score threshold, bottom-Z filter and velocity policy passed\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

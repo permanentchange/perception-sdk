@@ -16,6 +16,12 @@ int main(int argc,char** argv){
     if(argc>2){CenterPointVoxelConfig cp;cp.model_config_path=argv[2];cp.device_id=c.device_id;CHECK(CreateCenterPointVoxel(cp,centerpoint).ok());}
     auto* previous=detector.get();auto bad=c;bad.model_config_path="/missing/model.yaml";CHECK(!CreateBEVFusionDet(bad,detector).ok()&&detector.get()==previous);
     bad=c;bad.disabled_camera_ids={"unknown"};CHECK(CreateBEVFusionDet(bad,detector).code==ErrorCode::InvalidConfig&&detector.get()==previous);
+    bad=c;bad.score_threshold=-0.01f;CHECK(CreateBEVFusionDet(bad,detector).code==ErrorCode::InvalidConfig&&detector.get()==previous);
+    bad=c;bad.score_threshold=1.01f;CHECK(CreateBEVFusionDet(bad,detector).code==ErrorCode::InvalidConfig&&detector.get()==previous);
+    bad=c;bad.score_threshold=std::numeric_limits<float>::quiet_NaN();
+    CHECK(CreateBEVFusionDet(bad,detector).code==ErrorCode::InvalidConfig&&detector.get()==previous);
+    bad=c;bad.score_threshold=std::numeric_limits<float>::infinity();
+    CHECK(CreateBEVFusionDet(bad,detector).code==ErrorCode::InvalidConfig&&detector.get()==previous);
     bad=c;bad.T_ego_from_lidar.rotation={.7071067811865476,.7071067811865476,0,0};CHECK(CreateBEVFusionDet(bad,detector).code==ErrorCode::InvalidConfig);
     if(!c.disabled_camera_ids.empty()) {
         bad=c;BEVFusionDetCameraCalibration disabled;disabled.camera_id=c.disabled_camera_ids.front();
