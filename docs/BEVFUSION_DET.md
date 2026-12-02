@@ -151,6 +151,27 @@ GPU 完整推理、0.05 置信度过滤与输出。不能据此声称已完成 m
 若资产 SHA256 与 Manifest 不符，检查文件与部署包是否匹配；
 本测试不要求 Engine 与历史构建的二进制哈希相同。
 
+### 一键修改阈值、重新推理与 BEV 可视化
+
+已通过 `prepare_bf1111_xtreme1.py` 准备的目录可重复使用，无需再次转换 PCD。
+运行工具调用真实 `bevfusion_det_demo --batch`，仅在新运行配置中覆盖分数阈值。
+默认清理 `LD_LIBRARY_PATH`/`LD_PRELOAD`，如需保留自定义动态库路径可加 `--keep-library-env`。
+
+```bash
+python3 -B tools/run_bf1111_xtreme1.py \
+  --prepared-dir "$OUT" --score-threshold 0.8
+```
+
+默认在准备目录的 `runs/score-<threshold>-<unique>/` 下保存 `runtime.yaml`、
+`detections.jsonl`、`detections.jsonl.summary.yaml` 和每帧 `<timestamp>.bev.png`。
+终端输出每帧耗时、检测数量和类别统计。每次运行生成独立目录，不覆盖旧结果。
+可用 `--output-dir` 指定尚不存在的目录，`--demo` 指定其他构建目录的 demo，
+`--range-m 30` 将 BEV 显示范围调整为 ego 坐标系前后左右各 30 米（默认 60 米）。
+可视化使用灰色点云、橙色车辆框、绿色行人框、青色其他类别框和红色 LiDAR 原点。
+框与点云均在 ego 坐标系下显示，图上标记类别、分数及框朝向。
+阈值 `0.0` 禁用最终分数过滤；每次均实际重新推理，不从上次已过滤结果中二次筛选。
+新数据仍先执行准备工具；本工具用于冒烟测试和可视化，不替代真值精度验收。
+
 ## 真实原始输入示例和验证
 
 使用包含 numpy、PyYAML、Pillow、scipy、onnxruntime 的既有 Python 环境。
