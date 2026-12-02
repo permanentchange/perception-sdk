@@ -6,7 +6,7 @@
 #define CHECK(x) do{if(!(x)){std::cerr<<__LINE__<<": "<<#x<<'\n';return 1;}}while(false)
 int main(int argc,char** argv){
     using namespace perception;
-    BEVFusionDetConfig c;c.model_config_path="keep";
+    BEVFusionDetConfig c;CHECK(c.score_threshold==0.3f);c.model_config_path="keep";
     CHECK(!LoadBEVFusionDetConfig("/missing/bevfusion_det/config",c).ok()&&c.model_config_path=="keep");
     std::unique_ptr<IBEVFusionDet> detector;
     if(argc==1){CHECK(CreateBEVFusionDet(c,detector).code==ErrorCode::NotSupported);return 0;}

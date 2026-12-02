@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import pathlib
 import pickle
 import subprocess
@@ -18,14 +19,17 @@ def main():
     p.add_argument('--output-dir', required=True, type=pathlib.Path)
     p.add_argument('--frames', type=int, default=30)
     p.add_argument('--device', type=int, default=0)
+    p.add_argument('--score-threshold', type=float, default=0.3)
     a = p.parse_args()
+    if not math.isfinite(a.score_threshold) or not 0 <= a.score_threshold <= 1:
+        p.error('--score-threshold must be finite and in [0,1]')
     if not 20 <= a.frames <= 50:
         p.error('--frames must be in [20,50]')
     output, root = a.output_dir.resolve(), a.dataset_root.resolve()
     output.mkdir(parents=True, exist_ok=False)
     subprocess.run([sys.executable, '-B', str(pathlib.Path(__file__).with_name('prepare_bevfusion_det_cases.py')),
                     '--package', str(a.package.resolve()), '--output-dir', str(output/'inputs'),
-                    '--device', str(a.device)], check=True)
+                    '--device', str(a.device), '--score-threshold', str(a.score_threshold)], check=True)
     normal, disabled = '20260419_pici1_0', '20260612_pici2_0'
     cfg = yaml.safe_load((output/'inputs'/(normal+'.config.yaml')).read_text())
     cfg.pop('diagnostic_directory', None)

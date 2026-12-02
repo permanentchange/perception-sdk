@@ -80,7 +80,8 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     tools = pathlib.Path(__file__).resolve().parent
     run([sys.executable, '-B', tools/'prepare_bevfusion_det_cases.py', '--package', package,
-         '--output-dir', output/'cases', '--device', args.device], output/'prepare.log')
+         '--output-dir', output/'cases', '--device', args.device,
+         '--score-threshold', 0.0], output/'prepare.log')
     cases = json.loads((package/'source/validation/cases.json').read_text())
     report = dict(format_version=1, package=str(package), device=args.device, cases={},
         criteria=dict(dense='FP32 allclose atol=rtol=1e-4',

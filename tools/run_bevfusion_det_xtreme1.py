@@ -65,7 +65,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepared-dir", type=Path, default=Path("test_outputs/bevfusion_det/prepared"),
                         help="Prepared input directory (default: ./test_outputs/bevfusion_det/prepared)")
-    parser.add_argument("--score-threshold", required=True, type=float)
+    parser.add_argument("--score-threshold", type=float, default=0.3, help="Final detection threshold (default: 0.3)")
     parser.add_argument("--model-config", type=Path, help="Optional model config override; otherwise use the prepared config")
     parser.add_argument("--output-dir", type=Path, help="New directory; default: unique directory under ./test_outputs/bevfusion_det/runs")
     parser.add_argument("--demo", type=Path, default=REPO / "build/release/bevfusion_det_demo")
