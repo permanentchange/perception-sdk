@@ -20,9 +20,9 @@ bash install_orin.sh --package
 | 平台 | 默认后端 | 默认输出 |
 |---|---|---|
 | x86_64 | CenterPointVoxel + BEVFusionDet | dist/perception-sdk_0.2.0-1_amd64.deb |
-| aarch64 / Orin | CenterPointVoxel | dist/perception-sdk_0.2.0-1_arm64.deb |
+| aarch64 / Orin | CenterPointVoxel + BEVFusionDet（后者待实测） | dist/perception-sdk_0.2.0-1_arm64.deb |
 
-`PERCEPTION_ENABLE_BEVFUSION_DET=OFF bash install_x86_64.sh --package` 可生成仅含 CenterPoint 的 x86 包。BEVFusionDet 当前要求 SM89 / CUDA12.8 / TRT10.3.0.26，Orin 不启用该后端。
+两个平台均可设置 `PERCEPTION_ENABLE_BEVFUSION_DET=OFF` 生成仅含 CenterPoint 的包。BEVFusionDet 要求 TensorRT 10.3 或更新的 10.x；Orin 双后端打包与实机推理待验证。
 
 打包使用 CPack/DEB，需 cpack、dpkg-deb、readelf；无需 root。仅支持真实后端、本机编译。不安装到构建机 /usr，不自动测试或发布。
 

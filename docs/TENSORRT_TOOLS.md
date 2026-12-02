@@ -117,6 +117,23 @@ output_thresholds:
 只统计 execute，排除主机传输；默认预热 2 次、执行 10 次，不是生产性能验收。
 数值失败返回非零并保留报告；报告应写在封包目录外。
 
+## BEVFusionDet 轻量 Engine 构建（含 Orin）
+
+在目标 GPU 上，使用与 SDK 匹配的系统 TensorRT（10.3 或更新的 10.x）、trtexec 和 Python 3/PyYAML。无需独立 TensorRT wheel、ONNX Python 包或参考样本。先 source 对应安装的 env.sh，确保库路径和工具一致。
+
+```bash
+SOURCE=/path/to/onnx_export
+OUT="$PWD/test_outputs/bevfusion_det"
+python3 -B tools/build_bevfusion_det_engines.py \
+  --source "$SOURCE" --output-dir "$OUT/fp32" --precision fp32
+python3 -B tools/build_bevfusion_det_engines.py \
+  --source "$SOURCE" --output-dir "$OUT/fp16" --precision fp16
+```
+
+默认 workspace 上限 2048 MiB，可通过 `--workspace-mib` 调整；`--trtexec` 指定实际工具（Orin 通常为 /usr/src/tensorrt/bin/trtexec）。每次仅构建所选精度的三个 Engine，复制原始 sparse ONNX，生成轻量 model.yaml；目录须不存在，失败保留构建日志，不生成可用配置。FP16 允许 TensorRT 混合精度，不保证全层 FP16；两种精度均禁用 TF32，保留原图 I/O 契约，由 SDK 加载时核对。SparseEncoder 仍由 libspconv 以 FP16 运行。此入口不做数值验收或应用开发侧逐层精度策略；应使用真实输入推理并比较 FP16 与 FP32 检测结果。
+
+准备 Xtreme1 后，可用 `tools/benchmark_bevfusion_det.py --model-config "$OUT/fp16/model.yaml" --mode sequence --profile`（将 model.yaml 换为 FP32 路径即可比较）。详见 [Benchmark](BENCHMARK.md)。
+
 ## BEVFusionDet deployment bundle
 
 ```bash

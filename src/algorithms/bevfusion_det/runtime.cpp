@@ -106,10 +106,11 @@ public:
         try {
             int device_count=0;CP_CUDA(cudaGetDeviceCount(&device_count));Require(config.device_id<device_count,"Configured CUDA device does not exist",ErrorCode::InvalidConfig);
             DeviceScope selected(config.device_id);CP_CUDA(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking));
-            Require(getInferLibMajorVersion()==10&&getInferLibMinorVersion()==3&&getInferLibPatchVersion()==0&&getInferLibBuildVersion()==26,"BEVFusionDet currently requires TensorRT 10.3.0.26",ErrorCode::ModelLoadFailed);
-            int cuda_version=0;CP_CUDA(cudaRuntimeGetVersion(&cuda_version));Require(cuda_version==12080,"BEVFusionDet currently requires CUDA runtime 12.8",ErrorCode::ModelLoadFailed);Plugins();
-            cudaDeviceProp prop{};CP_CUDA(cudaGetDeviceProperties(&prop,config.device_id));
-            Require(prop.major==8 && prop.minor==9,"BEVFusionDet currently requires SM89",ErrorCode::ModelLoadFailed);
+            // The backend uses TensorRT 10.3+ APIs. Let CUDA, libspconv and
+            // TensorRT deserialization determine device/Engine compatibility.
+            Require(getInferLibMajorVersion()==10&&getInferLibMinorVersion()>=3,
+                    "BEVFusionDet requires TensorRT 10.3 or later within major 10",ErrorCode::ModelLoadFailed);
+            Plugins();
             camera=std::make_unique<Engine>(model.files.at("camera"),model.manifest["graphs"]["camera"]);
             bev=std::make_unique<Engine>(model.files.at("bev_features"),model.manifest["graphs"]["bev_features"]);
             query=std::make_unique<Engine>(model.files.at("query_decoder"),model.manifest["graphs"]["query_decoder"]);
@@ -286,7 +287,7 @@ public:
             if(!diagnostic.empty()) {
                 int runtime_version=0,driver_version=0;CP_CUDA(cudaRuntimeGetVersion(&runtime_version));CP_CUDA(cudaDriverGetVersion(&driver_version));
                 std::size_t free_bytes=0,total_bytes=0;CP_CUDA(cudaMemGetInfo(&free_bytes,&total_bytes));
-                std::ofstream info(diagnostic/"run.yaml");info<<"cuda_runtime: "<<runtime_version<<"\ncuda_driver_api: "<<driver_version<<"\ntensorrt: 10.3.0.26\ncuda_free_bytes_observed: "<<free_bytes<<"\ncuda_total_bytes: "<<total_bytes<<"\n";info<<"complete: true\ncount: "<<next.objects.size()<<"\nelapsed_ms: "<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()<<"\n";
+                std::ofstream info(diagnostic/"run.yaml");info<<"cuda_runtime: "<<runtime_version<<"\ncuda_driver_api: "<<driver_version<<"\ntensorrt: "<<getInferLibMajorVersion()<<'.'<<getInferLibMinorVersion()<<'.'<<getInferLibPatchVersion()<<'.'<<getInferLibBuildVersion()<<"\ncuda_free_bytes_observed: "<<free_bytes<<"\ncuda_total_bytes: "<<total_bytes<<"\n";info<<"complete: true\ncount: "<<next.objects.size()<<"\nelapsed_ms: "<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()<<"\n";
                 Require(bool(info),"Diagnostic report failed",ErrorCode::InferenceFailed);
             }
             result=std::move(next);inference_profile.Success();return {};
