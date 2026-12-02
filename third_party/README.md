@@ -16,6 +16,6 @@
 
 SPCONV_ROOT指向独立安装的匹配版本libspconv分发目录（如$PWD/third_party/libspconv），包含include/spconv、parser及lib；禁止将其他感知SDK仓库作为构建前提。parser和protobuf在构建目录编译，不版本化生成文件或复制所有二进制。本项目仅链接libspconv，不链接旧libinference.so。CUDA主版本选择采用用户针对其分发包确认的兼容规则，不宣称任何其他厂商分发包同样兼容。
 
-部署时保持libspconv、TensorRT、CUDA、Protobuf、yaml-cpp可由动态链接器找到。SDK安装包不自动复制或授权再分发这些库。若二进制没有正确SONAME，需要在目标机检查readelf/ldd，不能忽略绝对DT_NEEDED路径。
+部署时保持libspconv、TensorRT、CUDA、Protobuf、yaml-cpp可由动态链接器找到。普通源码安装不复制这些二进制；DEB 模式仅打包选定的 libspconv.so 至私有目录，其他 GPU 依赖独立部署。打包不意味着获得再分发授权。若二进制没有正确SONAME，需要在目标机检查readelf/ldd，不能忽略绝对DT_NEEDED路径。
 
 模型样例只含配置，权重和测试数据需独立提供、核验来源和许可。

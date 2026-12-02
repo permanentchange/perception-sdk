@@ -5,17 +5,19 @@ set -euo pipefail
 
 # ---- Command-line mode ----
 check_only=0
+package_mode=OFF
 case "${1:-}" in
     --check-only) check_only=1 ;;
+    --package) package_mode=ON ;;
     -h|--help)
-        printf 'Usage: bash install_orin.sh [--check-only]\n'
+        printf 'Usage: bash install_orin.sh [--check-only | --package]\n'
         printf 'Override paths/build options using environment variables (see script header).\n'
         exit 0 ;;
     "") ;;
     *) printf 'Unknown option: %s\n' "$1" >&2; exit 2 ;;
 esac
 if (( $# > 1 )); then
-    printf 'Expected at most one option: --check-only\n' >&2
+    printf 'Expected at most one option: --check-only or --package\n' >&2
     exit 2
 fi
 host_arch="$(uname -m)"
@@ -37,6 +39,9 @@ SPCONV_LIBRARY="${SPCONV_LIBRARY:-$SPCONV_ROOT/lib/aarch64_cuda12.8/libspconv.so
 GPU_ARCH="${GPU_ARCH:-87}"
 JOBS="${JOBS:-4}"
 INSTALL_PREFIX="${INSTALL_PREFIX:-$HOME/.local/perception-sdk}"
+DIST_DIR="${DIST_DIR:-$SDK_ROOT/dist}"
+DEB_REVISION="${DEB_REVISION:-1}"
+DEB_MAINTAINER="${DEB_MAINTAINER:-Perception SDK maintainers}"
 PROTOC="${PROTOC:-/usr/bin/protoc}"
 PB_HEADERS="${PB_HEADERS:-/usr/include}"
 PB_LIB="${PB_LIB:-/usr/lib/aarch64-linux-gnu/libprotobuf.so}"
@@ -44,6 +49,12 @@ PB_LIB="${PB_LIB:-/usr/lib/aarch64-linux-gnu/libprotobuf.so}"
 # ---- Clean build environment ----
 SDK_ROOT="$(cd "$SDK_ROOT" && pwd)"
 INSTALL_PREFIX="$(realpath -m "$INSTALL_PREFIX")"
+INSTALL_LIBDIR=lib
+if [[ "$package_mode" == ON ]]; then
+    INSTALL_PREFIX=/usr
+    INSTALL_LIBDIR="lib/$host_arch-linux-gnu"
+    DIST_DIR="$(realpath -m "$DIST_DIR")"
+fi
 export PATH="$CUDA_ROOT/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 RUNTIME_LIBS="$CUDA_ROOT/lib64:$CUDA_ROOT/targets/aarch64-linux/lib:$TRT_LIB:$TRT_LIB/nvidia:$(dirname "$SPCONV_LIBRARY"):$(dirname "$PB_LIB"):/usr/lib/aarch64-linux-gnu"
 export LD_LIBRARY_PATH="$RUNTIME_LIBS"
@@ -127,6 +138,15 @@ if [[ ! "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
     printf '[FAIL] JOBS must be a positive integer\n' >&2
     errors=$((errors + 1))
 fi
+if [[ "$package_mode" == ON ]]; then
+    printf 'DEB output: %s | revision: %s\n' "$DIST_DIR" "$DEB_REVISION"
+    check_tool /usr/bin/cpack
+    check_tool /usr/bin/dpkg-deb
+    if [[ ! "$DEB_REVISION" =~ ^[1-9][0-9]*$ ]]; then
+        printf '[FAIL] DEB_REVISION must be a positive integer\n' >&2
+        errors=$((errors + 1))
+    fi
+fi
 if (( errors > 0 )); then
     printf '\nEnvironment check failed: %s error(s). No build or install started.\n' "$errors" >&2
     exit 1
@@ -160,8 +180,14 @@ cmake -S "$SDK_ROOT" -B "$BUILD_DIR" \
     -DPERCEPTION_STRICT_WARNINGS=ON \
     -DPERCEPTION_ENABLE_CONFIG_TESTS=ON \
     -DBUILD_TESTING=ON \
-    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DCMAKE_INSTALL_LIBDIR="$INSTALL_LIBDIR" \
+    -DCMAKE_INSTALL_BINDIR=bin \
+    -DCMAKE_INSTALL_INCLUDEDIR=include \
+    -DCMAKE_INSTALL_DATADIR=share \
     -DCMAKE_INSTALL_PREFIX="$INSTALL_PREFIX" \
+    -DPERCEPTION_ENABLE_DEB="$package_mode" \
+    -DPERCEPTION_DEB_REVISION="$DEB_REVISION" \
+    -DPERCEPTION_DEB_MAINTAINER="$DEB_MAINTAINER" \
     -DTENSORRT_INCLUDE_DIR="$TRT_INCLUDE" \
     -DTENSORRT_LIBRARY="$TRT_LIB/libnvinfer.so" \
     -DTENSORRT_PLUGIN_LIBRARY="$TRT_LIB/libnvinfer_plugin.so" \
@@ -172,6 +198,15 @@ cmake -S "$SDK_ROOT" -B "$BUILD_DIR" \
     -DProtobuf_LIBRARY="$PB_LIB" \
     -DProtobuf_LIBRARY_RELEASE="$PB_LIB"
 cmake --build "$BUILD_DIR" -j "$JOBS"
+if [[ "$package_mode" == ON ]]; then
+    # Package in a staging directory; never install into /usr on the builder.
+    mkdir -p "$DIST_DIR"
+    cpack --config "$BUILD_DIR/CPackConfig.cmake" -G DEB -B "$DIST_DIR"
+    printf '\nDEB output directory: %s\nBuild directory: %s\n' "$DIST_DIR" "$BUILD_DIR"
+    printf 'Build version: %q --version\n' "$BUILD_DIR/perception-sdk-version"
+    printf 'Manual tests: ctest --test-dir %q --output-on-failure\n' "$BUILD_DIR"
+    exit 0
+fi
 cmake --install "$BUILD_DIR"
 
 # ---- Optional runtime environment for a new terminal ----
@@ -179,10 +214,11 @@ cmake --install "$BUILD_DIR"
 {
     printf 'export LD_LIBRARY_PATH=%q\n' "$INSTALL_PREFIX/lib:$RUNTIME_LIBS"
     printf 'export CMAKE_PREFIX_PATH=%q\n' "$INSTALL_PREFIX"
-    printf 'export PATH=%q:"$PATH"\n' "$CUDA_ROOT/bin:/usr/src/tensorrt/bin"
+    printf 'export PATH=%q:"$PATH"\n' "$INSTALL_PREFIX/bin:$CUDA_ROOT/bin:/usr/src/tensorrt/bin"
 } > "$INSTALL_PREFIX/env.sh"
 
 printf '\nBuild directory: %s\nInstall prefix: %s\n' "$BUILD_DIR" "$INSTALL_PREFIX"
 printf 'Runtime: source %q\n' "$INSTALL_PREFIX/env.sh"
+printf 'Version: %q --version\n' "$INSTALL_PREFIX/bin/perception-sdk-version"
 printf 'Manual tests: ctest --test-dir %q --output-on-failure\n' "$BUILD_DIR"
 printf 'Manual link check: ldd -r %q\n' "$INSTALL_PREFIX/lib/libperception.so"

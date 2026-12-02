@@ -1,0 +1,8 @@
+#include <perception/version.hpp>
+
+namespace perception {
+const char* GetVersion() noexcept { return "@PROJECT_VERSION@"; }
+const char* GetBuildInfo() noexcept {
+    return R"sdkinfo(@perception_build_info@)sdkinfo";
+}
+}  // namespace perception

@@ -3,3 +3,4 @@
 /models/**/assets/
 *.engine
 *.plan
+/dist/

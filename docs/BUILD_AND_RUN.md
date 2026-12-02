@@ -17,6 +17,8 @@ TensorRT 8.5+ 为当前代码接口要求，并非所有版本已实测；CUDA 1
 
 ## 2. 平台安装脚本（推荐）
 
+需要 DEB 安装包时使用 `--package`，不执行普通安装；详见 [DEB 打包与版本查询](PACKAGING.md)。普通安装和 DEB 均提供 `perception-sdk-version --version`，记录构建版本与依赖信息。
+
 从 SDK 仓库根目录执行。先准备独立的 libspconv 分发包以及对应 CUDA/TensorRT/Protobuf/yaml-cpp 开发环境。脚本默认使用此前实测的配置，不自动安装、升级或修改系统依赖。
 
 ```bash
@@ -29,7 +31,7 @@ bash install_orin.sh --check-only
 bash install_orin.sh
 ```
 
-仅执行对应平台的一组。两个脚本支持 `--help`、`--check-only` 和不带参数的正常安装。架构不符时立即退出并提示正确脚本；不会自动选择其他 CUDA 版本或 GPU 架构。
+仅执行对应平台的一组。两个脚本支持 `--help`、`--check-only`、`--package` 和不带参数的正常安装。架构不符时立即退出并提示正确脚本；不会自动选择其他 CUDA 版本或 GPU 架构。
 
 `--check-only` 使用与安装相同的配置及隔离后的 PATH/LD_LIBRARY_PATH 检查实际指定的 nvcc、CMake/GCC/protoc、必要头文件和库路径、libspconv parser、Protobuf 版本宏；系统 yaml-cpp 文件未找到或 Protobuf 版本宏无法识别时给出警告，最终由 CMake 确认。它不创建构建目录、不配置 CMake、不编译、不安装、不运行 GPU 或推理测试；检查项失败返回 1，参数错误返回 2，检查成功返回 0。正常安装也先执行这些检查。路径/版本检查不是 ABI、动态链接或 GPU 可用性验收。
 

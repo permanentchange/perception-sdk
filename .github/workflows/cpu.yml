@@ -84,3 +84,21 @@ jobs:
             fi
             grep 'does not contain the real CenterPoint-Voxel backend' "minimal-reject-$kind.log"
           done
+      - name: Version metadata and rejection of CPU-only DEB builds
+        run: |
+          for kind in mock empty; do
+            "./install-$kind/bin/perception-sdk-version" --version
+            "./install-$kind/bin/perception-sdk-version" --version > "version-$kind.txt"
+            cmp "version-$kind.txt" "install-$kind/share/perception/build-info.txt"
+            grep 'Git commit: [0-9a-f]' "version-$kind.txt"
+            if [[ "$kind" == mock ]]; then
+              options=(-DPERCEPTION_BUILD_MOCK=ON)
+            else
+              options=(-DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF)
+            fi
+            if cmake -S . -B "build-deb-reject-$kind" -DPERCEPTION_ENABLE_DEB=ON "${options[@]}" > "deb-reject-$kind.log" 2>&1; then
+              cat "deb-reject-$kind.log"
+              exit 1
+            fi
+            grep 'DEB packaging requires the real CenterPoint-Voxel backend' "deb-reject-$kind.log"
+          done

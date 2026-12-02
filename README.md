@@ -41,6 +41,8 @@ cmake --build build-consumer -j
 
 ## 真实 CenterPoint 构建与运行
 
+需要生成 DEB 时，在对应平台执行 `bash install_x86_64.sh --package` 或 `bash install_orin.sh --package`（默认输出至 dist/）。安装后使用 `perception-sdk-version --version` 或 C++ `perception::GetVersion()` / `GetBuildInfo()` 查看构建版本。详细打包、依赖、修订号和验证命令见 [DEB 打包与版本查询](docs/PACKAGING.md)。此功能不自动发布或验证 GPU 安装包。
+
 推荐使用根目录的两个安装脚本。先执行只读环境检查，再按需正常安装：
 
 ```bash
