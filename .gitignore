@@ -4,3 +4,6 @@
 *.engine
 *.plan
 /dist/
+
+# Local inference test artifacts
+test_outputs/
