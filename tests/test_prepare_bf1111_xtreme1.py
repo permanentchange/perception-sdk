@@ -33,15 +33,19 @@ class AdapterTest(unittest.TestCase):
                 (data/"camera_config"/f"{stamp}.json").write_text(json.dumps({"items": [item] * 5}))
                 for i in range(5):
                     Image.new("RGB", (16, 16), (i, 20, 30)).save(data/f"camera_image_{i}"/f"{stamp}.jpg")
-            pcd1 = b"# .PCD v0.7\nVERSION 0.7\nFIELDS x y z intensity\nSIZE 4 4 4 1\nTYPE F F F U\nCOUNT 1 1 1 1\nWIDTH 2\nHEIGHT 1\nPOINTS 2\nDATA binary\n"
-            pcd1 += struct.pack("<fffB", 1.0, 2.0, 3.0, 125) + struct.pack("<fffB", 4.0, 5.0, 6.0, 99)
+            pcd1 = b"# .PCD v0.7\nVERSION 0.7\nFIELDS x y z intensity\nSIZE 4 4 4 1\nTYPE F F F U\nCOUNT 1 1 1 1\nWIDTH 3\nHEIGHT 1\nPOINTS 3\nDATA binary\n"
+            pcd1 += (struct.pack("<fffB", 1.0, 2.0, 3.0, 125)
+                     + struct.pack("<fffB", float("nan"), float("nan"), float("nan"), 0)
+                     + struct.pack("<fffB", 4.0, 5.0, 6.0, 99))
             (data/"lidar_point_cloud_0"/f"{stamps[0]}.pcd").write_bytes(pcd1)
-            pcd2 = b"VERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\nWIDTH 1\nHEIGHT 1\nPOINTS 1\nDATA ascii\n8 9 10\n"
+            pcd2 = b"VERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\nWIDTH 2\nHEIGHT 1\nPOINTS 2\nDATA ascii\nnan nan nan\n8 9 10\n"
             (data/"lidar_point_cloud_0"/f"{stamps[1]}.pcd").write_bytes(pcd2)
             output = root / "prepared"
             cmd = [sys.executable, str(TOOL), "--data-dir", str(data),
                    "--model-config", str(model), "--output-dir", str(output), "--score-threshold", "0.05"]
-            subprocess.run(cmd, check=True, capture_output=True, text=True)
+            completed = subprocess.run(cmd, check=True, capture_output=True, text=True)
+            self.assertIn("skipped 1/3 non-finite XYZ points", completed.stdout)
+            self.assertIn("skipped 1/2 non-finite XYZ points", completed.stdout)
             config = yaml.safe_load((output/"runtime.yaml").read_text())
             self.assertEqual(config["score_threshold"], 0.05)
             self.assertEqual(len(config["model_calibrations"]), 5)
@@ -60,6 +64,24 @@ class AdapterTest(unittest.TestCase):
             fail = subprocess.run(cmd, capture_output=True, text=True)
             self.assertNotEqual(fail.returncode, 0)
             self.assertIn("Output directory exists", fail.stderr)
+
+    def test_bad_attributes_of_valid_points_still_fail(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("bf1111_xtreme1_adapter", TOOL)
+        adapter = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(adapter)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "bad.pcd"
+            prefix = "VERSION 0.7\nFIELDS x y z intensity has_intensity\nSIZE 4 4 4 1 1\nTYPE F F F U U\nCOUNT 1 1 1 1 1\nWIDTH 1\nHEIGHT 1\nPOINTS 1\nDATA ascii\n"
+            path.write_text(prefix + "1 2 3 nan 1\n")
+            with self.assertRaisesRegex(ValueError, "non-finite intensity"):
+                adapter.read_pcd(path)
+            path.write_text(prefix + "1 2 3 12 2\n")
+            with self.assertRaisesRegex(ValueError, "non-binary has_intensity"):
+                adapter.read_pcd(path)
+            path.write_text(prefix + "nan nan nan 0 1\n")
+            with self.assertRaisesRegex(ValueError, "no finite XYZ points"):
+                adapter.read_pcd(path)
 
     def test_invalid_score_threshold(self):
         with tempfile.TemporaryDirectory() as d:
