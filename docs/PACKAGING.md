@@ -17,10 +17,12 @@ bash install_x86_64.sh --package
 bash install_orin.sh --package
 ~~~
 
-| 平台 | 默认输出 |
-|---|---|
-| x86_64 | dist/perception-sdk_0.2.0-1_amd64.deb |
-| aarch64 | dist/perception-sdk_0.2.0-1_arm64.deb |
+| 平台 | 默认后端 | 默认输出 |
+|---|---|---|
+| x86_64 | CenterPointVoxel + BEVFusionDet | dist/perception-sdk_0.2.0-1_amd64.deb |
+| aarch64 / Orin | CenterPointVoxel | dist/perception-sdk_0.2.0-1_arm64.deb |
+
+`PERCEPTION_ENABLE_BEVFUSION_DET=OFF bash install_x86_64.sh --package` 可生成仅含 CenterPoint 的 x86 包。BEVFusionDet 当前要求 SM89 / CUDA12.8 / TRT10.3.0.26，Orin 不启用该后端。
 
 打包使用 CPack/DEB，需 cpack、dpkg-deb、readelf；无需 root。仅支持真实后端、本机编译。不安装到构建机 /usr，不自动测试或发布。
 
@@ -62,6 +64,8 @@ sudo apt install "$DEB"
 ~~~
 
 只打包所选 libspconv 二进制，不修改其内容，支持 SONAME 为 libspconv.so 或无 SONAME。打包阶段检查 SDK 的 DT_NEEDED 无路径，RUNPATH 为 $ORIGIN/perception-sdk:$ORIGIN。
+
+公共 Profiling 接口随库及 `include/perception/profiling.hpp` 一同安装，默认关闭。Python Benchmark 工具和 C++ demo 保留在源码/构建目录中，不入包；用法见 [Benchmark](BENCHMARK.md)。
 
 包依赖 libc6 (>= 2.34)、libstdc++6、libgcc-s1、libyaml-cpp0.7、libprotobuf23。CUDA、TensorRT、驱动、模型、模型转换器、测试与示例不入包；匹配的 GPU 栈和模型由目标环境提供。
 

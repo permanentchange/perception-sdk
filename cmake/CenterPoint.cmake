@@ -20,7 +20,7 @@ target_sources(perception PRIVATE $<TARGET_OBJECTS:centerpoint_core> $<TARGET_OB
 target_compile_definitions(perception PRIVATE PERCEPTION_HAS_CENTERPOINT_VOXEL=1)
 target_link_libraries(perception PRIVATE ${centerpoint_libraries})
 if(PERCEPTION_BUILD_EXAMPLES)
-    add_executable(centerpoint_reference tools/centerpoint_reference.cpp $<TARGET_OBJECTS:centerpoint_core> $<TARGET_OBJECTS:centerpoint_backend>)
+    add_executable(centerpoint_reference tools/centerpoint_reference.cpp $<TARGET_OBJECTS:perception_profiling> $<TARGET_OBJECTS:centerpoint_core> $<TARGET_OBJECTS:centerpoint_backend>)
     perception_cpp(centerpoint_reference)
     target_link_libraries(centerpoint_reference PRIVATE ${centerpoint_libraries})
 endif()

@@ -1,6 +1,6 @@
 # 构建与安装
 
-适用于 Ubuntu 22.04 的真实 CenterPoint-Voxel 后端。DEB 部署见 [打包与版本查询](PACKAGING.md)，无需编译源码的使用者可直接安装已取得的匹配 DEB。
+适用于 Ubuntu 22.04 的真实 CenterPoint-Voxel 后端，以及 x86_64 SM89 的 BEVFusionDet 后端。DEB 部署见 [打包与版本查询](PACKAGING.md)，无需编译源码的使用者可直接安装已取得的匹配 DEB。
 
 ## 1. 依赖
 
@@ -13,7 +13,9 @@
 | Protobuf / protoc | 3.12.4 | 3.12.4 |
 | yaml-cpp / CMake / GCC | 0.7 / 3.22.1 / 11.4 | 同左 |
 
-以上为实测组合，不代表其他版本均兼容。代码使用 TensorRT 8.5+ API；CUDA 11.7 / TRT 8.6 尚未完成复测。CMake 最低 3.22，公共 API 为 C++17。
+x86_64 默认启用 CenterPointVoxel 和 BEVFusionDet，后者另需 `libeigen3-dev`、示例另需 `libjpeg-dev`。Orin 默认仅启用 CenterPointVoxel；两者均包含 Profiling，运行时默认关闭。BEVFusionDet 当前限制为 x86_64 SM89、CUDA Runtime 12.8、TensorRT 10.3.0.26，不能直接用于 Orin。
+
+以上为实测组合，不代表其他版本均兼容。CenterPoint 代码使用 TensorRT 8.5+ API；CUDA 11.7 / TRT 8.6 尚未完成复测。CMake 最低 3.22，公共 API 为 C++17。
 
 libspconv 的头文件、parser 与二进制已在 `third_party/libspconv` 管理。CUDA 11.x 对应该分发包的 11.4，CUDA 12.x 对应 12.8；12.6 目录是内部别名。其他版本需显式指定匹配库。系统 CUDA、TensorRT、Protobuf、yaml-cpp 开发环境由用户准备，不自动升级或删除系统库。
 
@@ -33,7 +35,9 @@ bash install_orin.sh --check-only
 bash install_orin.sh
 ~~~
 
-`--check-only` 只检查架构、工具、路径和版本；不配置、编译或安装。正常安装与 `--package` 均先预检查，再用独立构建目录进行 Release 构建。脚本编译示例与测试但不自动执行测试。`--help` 查看用法。
+脚本默认从自身所在目录定位源码，因此也可以在其他目录用绝对路径运行。
+
+`--check-only` 只检查架构、工具、路径、版本和启用后端的兼容条件；不配置、编译或安装。正常安装与 `--package` 均先预检查，再用独立构建目录进行 Release 构建。脚本编译示例与测试但不自动执行测试。`--help` 查看用法。
 
 ### 参数
 
@@ -41,7 +45,7 @@ bash install_orin.sh
 
 | 变量 | x86_64 | Orin |
 |---|---|---|
-| SDK_ROOT | 当前目录 | 同左 |
+| SDK_ROOT | 脚本所在目录 | 同左 |
 | CUDA_ROOT | /usr/local/cuda-12.8 | /usr/local/cuda-12.6 |
 | TRT_ROOT | $HOME/TensorRT-10.3.0.26 | /usr |
 | TRT_INCLUDE | $TRT_ROOT/include | $TRT_ROOT/include/aarch64-linux-gnu |
@@ -49,6 +53,7 @@ bash install_orin.sh
 | SPCONV_ROOT | $SDK_ROOT/third_party/libspconv | 同左 |
 | SPCONV_LIBRARY | $SPCONV_ROOT/lib/x86_64_cuda12.8/libspconv.so | $SPCONV_ROOT/lib/aarch64_cuda12.8/libspconv.so |
 | GPU_ARCH | 89 | 87 |
+| PERCEPTION_ENABLE_BEVFUSION_DET | ON | OFF |
 | JOBS | 8 | 4 |
 | BUILD_DIR | 自动 build-x86_64.* | 自动 build-orin.* |
 | INSTALL_PREFIX | $HOME/.local/perception-sdk | 同左 |
@@ -56,7 +61,18 @@ bash install_orin.sh
 | PB_HEADERS | /usr/include | 同左 |
 | PB_LIB | /usr/lib/x86_64-linux-gnu/libprotobuf.so | /usr/lib/aarch64-linux-gnu/libprotobuf.so |
 
-例如 `JOBS=4 GPU_ARCH=89 bash install_x86_64.sh`。其他 GPU 设置实际 SM，其他依赖设置实际路径。已有环境变量优先于默认值，检查预检输出中的实际库路径。手动 CMake 配置以脚本中的完整参数为准；脚本隔离 PATH、LD_LIBRARY_PATH、CMake 搜索路径及 Protobuf 头文件，避免 /usr/local 中旧 Protobuf 干扰。无需修改系统软链接。
+例如 `JOBS=4 GPU_ARCH=89 bash install_x86_64.sh`。其他 GPU 设置实际 SM，并用 `PERCEPTION_ENABLE_BEVFUSION_DET=OFF` 保留 CenterPoint 安装；其他依赖设置实际路径。已有环境变量优先于默认值，检查预检输出中的实际库路径。手动 CMake 配置以脚本中的完整参数为准；脚本隔离 PATH、LD_LIBRARY_PATH、CMake 搜索路径及 Protobuf 头文件，避免 /usr/local 中旧 Protobuf 干扰。无需修改系统软链接。
+
+只安装 CenterPoint（包括需要沿用其他受支持 CUDA/TRT 组合的 x86 环境）：
+
+~~~bash
+PERCEPTION_ENABLE_BEVFUSION_DET=OFF bash install_x86_64.sh --check-only
+PERCEPTION_ENABLE_BEVFUSION_DET=OFF bash install_x86_64.sh
+~~~
+
+开关只接受 ON/OFF（不区分大小写），普通安装和 `--package` 均适用；环境版本不满足 BEVFusionDet 条件时会在预检阶段报错，可关闭此开关继续安装 CenterPoint。脚本始终显式传递此开关，复用 `BUILD_DIR` 时也不会继承旧 CMake Cache 中不同的后端选择。Orin 强制开启 BEVFusionDet 会在预检阶段报错，正常安装仍使用 CUDA12.6 / SM87 / ARM64 libspconv。
+
+Profiling 随 SDK 库和 `<perception/profiling.hpp>` 安装，无需额外依赖或构建开关。Benchmark 脚本在源码 `tools/` 中，demo 在脚本打印的构建目录中，使用 `--demo "$BUILD_DIR/centerpoint_voxel_demo"` 或 `--demo "$BUILD_DIR/bevfusion_det_demo"` 选择本次构建；它们不随普通安装或 DEB 安装。Python 3 仅在运行工具时需要，BEVFusionDet Python 工具另需 PyYAML（`python3-yaml`）。见 [Benchmark 指南](BENCHMARK.md)。
 
 ### 验证普通安装
 
@@ -75,7 +91,7 @@ BUILD_DIR=/absolute/path/to/build-directory
 )
 ~~~
 
-当前真实后端 7 项测试：version_info、version_cli、pcd_reader、centerpoint_core、unavailable_contract、centerpoint_config、centerpoint_gpu。GPU 测试 Skipped 不计作通过。检查 ldd 无 not found、undefined symbol，libspconv 来自选定分发目录，Protobuf 为 libprotobuf.so.23。构建目录优先用于 CTest，避免加载旧版同 SONAME 的 SDK。
+真实双后端构建为 9 项 CTest；仅 CenterPoint 构建为 9 项（包括 BEVFusionDet 未启用检查）。两者均包含 profiling 和 centerpoint_gpu 测试。GPU 测试 Skipped 不计作通过。检查 ldd 无 not found、undefined symbol，libspconv 来自选定分发目录，Protobuf 为 libprotobuf.so.23。构建目录优先用于 CTest，避免加载旧版同 SONAME 的 SDK。
 
 普通安装依赖其构建时选择的外部库路径；要脱离源码目录部署，使用 [DEB](PACKAGING.md)。
 
