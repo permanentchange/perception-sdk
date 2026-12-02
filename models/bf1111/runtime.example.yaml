@@ -1,0 +1,17 @@
+# Template only. Supply real calibration before creating an instance.
+# tools/prepare_bf1111_cases.py generates runnable configs for the frozen samples.
+model_config: deployment_release/model.yaml
+device_id: 0
+model_frame_id: lidar
+ego_frame_id: ego
+T_ego_from_lidar: [0, 0, 0, 1, 0, 0, 0] # tx ty tz qw qx qy qz
+max_time_delta_ns: 0
+disabled_camera_ids: [] # or [camera_image_3]; never infer this from a directory name
+# Use ONE representation. Five enabled slots require five entries.
+cameras: []
+# cameras entries: {id, width, height, intrinsic: [fx,fy,cx,cy],
+#                   T_ego_from_camera: [tx,ty,tz,qw,qx,qy,qz]}
+model_calibrations: []
+# model_calibrations entries: {id,width,height,cam2img,cam2lidar,lidar2img}
+# Matrices are row-major Float32 arrays of 16 elements, column-vector convention.
+# diagnostic_directory: diagnostics # optional; must not contain infer_1 already

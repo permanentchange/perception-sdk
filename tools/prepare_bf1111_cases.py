@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Prepare PUBLIC-API raw-file examples from a frozen bundle (no inference).
+
+NPZ is used only for calibration. No intermediate network/depth/query tensors
+are passed to the SDK. JPEG and raw point files are consumed by the C++ example.
+"""
+import argparse
+import json
+import pathlib
+import numpy as np
+import yaml
+from PIL import Image
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--package', required=True, type=pathlib.Path)
+    parser.add_argument('--output-dir', required=True, type=pathlib.Path)
+    parser.add_argument('--device', type=int, default=0)
+    args = parser.parse_args()
+    root = args.package.resolve()
+    args.output_dir.mkdir(parents=True, exist_ok=False)
+    cases = json.loads((root / 'source/validation/cases.json').read_text())
+    for case in cases:
+        directory = root / 'source' / pathlib.Path(case['metadata']).parent
+        metadata = json.loads((directory / 'case.json').read_text())
+        config = dict(model_config=str(root / 'model.yaml'), device_id=args.device,
+                      model_frame_id='lidar', ego_frame_id='ego',
+                      T_ego_from_lidar=[0, 0, 0, 1, 0, 0, 0],
+                      disabled_camera_ids=[], model_calibrations=[],
+                      diagnostic_directory=str((args.output_dir / case['id']).resolve()))
+        frame = dict(points=str(directory / 'raw/points.bin'), images=[], timestamp_ns=0)
+        with np.load(directory / 'tensors.npz', allow_pickle=False) as tensors:
+            for i, name in enumerate(metadata['camera_names']):
+                if not case['camera_valid_mask'][i]:
+                    config['disabled_camera_ids'].append(name)
+                    continue
+                image = directory / ('raw/camera_%d.jpg' % i)
+                with Image.open(image) as im:
+                    w, h = im.size
+                config['model_calibrations'].append(dict(id=name, width=w, height=h,
+                    cam2img=tensors['cam2img'][0,i].ravel().astype(float).tolist(),
+                    cam2lidar=tensors['cam2lidar'][0,i].ravel().astype(float).tolist(),
+                    lidar2img=tensors['lidar2img'][0,i].ravel().astype(float).tolist()))
+                frame['images'].append(dict(id=name, file=str(image)))
+        for suffix, value in [('config', config), ('frame', frame)]:
+            (args.output_dir / (case['id'] + '.' + suffix + '.yaml')).write_text(
+                yaml.safe_dump(value, sort_keys=False))
+
+
+if __name__ == '__main__':
+    main()
