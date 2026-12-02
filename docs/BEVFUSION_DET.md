@@ -1,0 +1,172 @@
+# BF1111 BEVFusionDet 原生后端
+
+新增独立 Detection-only API，保留原 `IBEVFusion` Detection + OCC 接口。
+当前两帧真实原始输入可以经完整 C++ 流水线输出检测；固定输入的独立模块数值检查通过。
+**严格端到端参考验收尚未通过，不能将本实现称为第三阶段验收完成。**
+复现报告中的 `stage3_complete` 保持 false，不会因能够运行而变成 true。
+
+## 构建
+
+当前冻结 Engine 要求 x86_64 SM89、TensorRT 10.3.0.26、CUDA Runtime 12.8。
+不自动下载依赖、构建 Engine 或回退 Mock。
+
+```bash
+cmake -S . -B build-bf1111-stage3 \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DPERCEPTION_ENABLE_BEVFUSION_DET=ON \
+  -DCMAKE_CUDA_ARCHITECTURES=89 \
+  -DCMAKE_CUDA_COMPILER=/usr/local/cuda-12.8/bin/nvcc \
+  -DCUDAToolkit_ROOT=/usr/local/cuda-12.8 \
+  -DTENSORRT_ROOT=/home/zhouxiufeng/TensorRT-10.3.0.26 \
+  -DPERCEPTION_STRICT_WARNINGS=ON
+cmake --build build-bf1111-stage3 -j6
+ctest --test-dir build-bf1111-stage3 --output-on-failure
+```
+
+CenterPoint 默认同时构建；可以显式设置 `PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF`
+单独构建 BEVFusionDet。`PERCEPTION_ENABLE_BEVFUSION_DET` 默认 OFF。
+Mock 与真实 BEVFusionDet 不能一起启用；Mock/no-backend 的新工厂返回 NotSupported。
+公共头文件只依赖标准 C++ 和 SDK 类型。私有依赖包括 CUDA、TensorRT、libspconv、
+yaml-cpp、Eigen3、OpenSSL；JPEG 只用于示例，不是算法库依赖。
+
+## 公共 API 和输入
+
+```cpp
+#include <perception/bevfusion_det.hpp>
+perception::BEVFusionDetConfig config;
+auto status = perception::LoadBEVFusionDetConfig("runtime.yaml", config);
+std::unique_ptr<perception::IBEVFusionDet> detector;
+if (status.ok()) status = perception::CreateBEVFusionDet(config, detector);
+perception::DetectionResult result;
+if (status.ok()) status = detector->Infer(frame, result);
+```
+
+配置模板在 `models/bf1111/runtime.example.yaml`，必须填入真实标定。
+本版只支持冻结 BF1111 v1 执行契约。加载器核对 kind、架构、源契约 SHA256、
+所有语义段、execution_plan 顺序及连接、四个图的端口和资产哈希。
+本阶段锁定正式 release 的四个资产 SHA256，不能仅篡改 precision 字段载入 FP16 候选。
+未来重新构建的 Engine 需要显式审核并更新支持的 release 身份。
+TensorRT Engine 的实际名称、方向、Shape、类型、LINEAR/DEVICE 格式必须匹配。
+仅接受选定的 FP32 Engine，不加载 FP16 候选。稀疏网络由 libspconv 单独加载。
+相对路径从 Manifest 所在目录解析；拒绝路径越界。
+
+* 点云：Host/HostPinned、Float32 命名字段 `x,y,z,intensity,has_intensity`；
+  可以有其他字段和 stride，保留原点顺序；本实现单帧上限 10000000 点。必须已经位于 `model_frame_id`。
+  非有限点、错误 flag、空有效体素被明确拒绝。
+* 图像：Host/HostPinned、单平面 RGB8，支持 row stride。BGR/NV12/Device View
+  本版不支持。调用方负责解码；示例使用 libjpeg 读取冻结的原始 JPEG。
+* 五个逻辑相机 ID 固定为 `camera_image_0` 至 `camera_image_4`。
+  使用 `disabled_camera_ids` 显式禁用；禁用槽可以没有 ImageView/标定，
+  Runtime 不读取其数据，输出 mask=0、零 normalized image 和零 depth。
+  原模型参考的禁用图像为 normalized black；图后 mask 使两种有限输入等价。
+* `cameras` 接收 SDK 标准 ego pinhole 标定；`model_calibrations` 接收模型原生
+  cam2img、cam2lidar、lidar2img 三组矩阵，二者互斥。后者避免矩阵和四元数转换
+  造成临界整数网格索引变化。原生矩阵必须满足 homogeneous、零 skew pinhole、
+  近似刚体和投影一致性检查。
+* `T_ego_from_lidar` 显式定义模型到输出的映射，只支持保持竖直的刚体变换。
+  不进行隐式坐标猜测。context frame 必须为 `ego_frame_id`。
+* 时间戳必须非负，相对 context timestamp 的差不超过 `max_time_delta_ns`。
+  Runtime 不同步、去畸变或补偿运动；非空 camera_alignments 被拒绝。
+
+每实例拥有自己的 Stream、Engine、Context 和缓冲区；串行调用同一实例。
+正常返回前完成同步；结果不依赖输入存活。失败不提交输出，调用方必须检查 Status。
+参数验证失败可以继续调用；已提交 GPU 工作后的执行失败使实例进入 InvalidState，
+致命 CUDA 错误进入 DeviceLost。设备作用域恢复调用方原设备，不调用 cudaDeviceReset。
+
+## 实际计算边界
+
+1. CPU 严格范围过滤和按首次出现分配体素，保留每体素前十点；体素上限 160000。
+   VFE 使用原 ATen 的四个 FP32 累加器顺序，再除 count，最后转一次 FP16。
+2. libspconv 接收 FP16 五维特征、Int32 BZYX 索引和 ZYX [41,320,480]。
+   Dense/Z Fold 输出半精度，CUDA cast 到 FP32 [1,256,40,60]。
+   冻结稀疏图的活动点 bound 为 200000，CPU 对四个 regular convolution 预检
+   坐标容量，越界时报错，避免供应商断言终止进程。
+3. CPU Pillow 风格 Crop+BICUBIC：支持 16:9、5:4，ties-to-even crop 尺寸，
+   两次可分离 22-bit 固定点过滤、每次裁剪到 UInt8，然后 Normalize。
+   两帧全部有效槽位与原始参考逐元素一致。
+4. CPU FP32 投影生成 Sparse Depth 候选；CUDA 按相机执行无原子覆盖写。
+   使用训练环境 ATen IndexKernel 的 128 threads × 4 elements 组织，
+   **重复像素仲裁仍未定义，不保证复现某次 PyTorch 写入胜者，也不是最近深度**。
+   诊断保存所有候选，检查每个结果确实来自投影源点以及无碰撞像素误差。
+5. Camera Engine 使用三路输入；CPU FP32 geometry 保留源 frustum 的 AVX2
+   linspace 舍入和有序矩阵乘加。两帧有效 pooling 的 keep 和整数索引与参考相同。
+6. CPU 稳定按 rank 分段；CUDA 逐段、逐通道 FP32 lift 和顺序求和，输出原生 YX。
+   固定原始 geometry/features/depth 的两帧独立 pooling 检查均为零误差。
+7. BEV Features Engine 保留 camera-first；CPU 对 21600 个有限 FP32 local scores
+   稳定降序排序，精确并列时原始 flat ID 升序，选取前 200，Int64 上传。
+8. Query Decoder 多输入、多输出；分数组合已经在图中完成，不额外 sigmoid。
+   CPU exp/atan2、底面 Z 范围过滤，无最终 NMS/score threshold，保留 Query 顺序。
+   然后转换几何中心和 ego 坐标；velocity 始终 nullopt。
+
+GPU 内存与设备作用域复用现有私有 RAII 工具，没有复用 CenterPoint 固定 Head 假设。
+BF1111 固定形状 Engine 包装器支持本模型的多输入、多输出和 Int64。
+没有实现通用计算图调度器。
+
+## 真实原始输入示例和验证
+
+使用包含 numpy、PyYAML、Pillow、scipy、onnxruntime 的既有 Python 环境。
+准备工具只从 NPZ 读取标定，把冻结原始文件路径交给公共 C++ 示例；
+没有向 Infer 注入中间 BEV、深度或 Query。
+
+```bash
+PY=/home/zhouxiufeng/miniconda3/envs/openmmlab_py38/bin/python
+PACKAGE=build-bf1111-stage2/deployment_release
+$PY -B tools/prepare_bf1111_cases.py --package "$PACKAGE" --output-dir build-bf1111-stage3/new-cases
+build-bf1111-stage3/bevfusion_det_demo \
+  build-bf1111-stage3/new-cases/20260419_pici1_0.config.yaml \
+  build-bf1111-stage3/new-cases/20260419_pici1_0.frame.yaml \
+  build-bf1111-stage3/new-cases/result.yaml
+
+$PY -B tools/validate_bf1111_runtime.py --package "$PACKAGE" \
+  --build-dir build-bf1111-stage3 --output-dir build-bf1111-stage3/new-validation
+```
+
+输出目录必须新建；验证报告位于 `validation-report.json`。
+`module-inputs/` 和 `module-outputs/` 仅用于固定输入的独立模块诊断，
+与 `cases/*/infer_1` 原始输入完整流水线分开。
+严格验收失败时工具返回 1 并保留报告，不能改写为成功。
+主参考和原始复跑记录都保留，验证不把复跑噪声当成放宽所有阈值的理由。
+可选 `diagnostic_directory` 会保存 NPY 中间结果，显著增加同步/IO 耗时。
+示例末尾可加 repeat count [1,100]；无诊断时用于资源复用/初步耗时观察。
+
+## 已有数值证据及当前阻塞
+
+真实报告：`build-bf1111-stage3/validation_delivery/validation-report.json`。
+固定模块输入：三个 FP32 Engine 通过 atol=rtol=1e-4；两帧独立 Pooling 零误差。
+libspconv 最大绝对误差约 0.020709 / 0.018759，相对 L2 0.003119 / 0.003731。
+稀疏模块检查采用 relative L2 <=1%、max_abs <= reference peak×0.5%，
+这只是 FP16 模块门槛，不代表整个模型的精度验收。
+第一帧 libspconv 输出还与冻结的 `source/validation/sparse_fp16_first_case.npy`
+PyTorch FP16 融合参考逐元素一致，MaxAbs/MAE/L2 全为 0；相对原 FP32 的差异
+与第一阶段 `sparse_adaptation.json` 完全相同。
+
+真实端到端检测数为 184 / 174，但 Query 候选集合发生变化。
+归因测试固定原始 Camera BEV，仅换入 libspconv LiDAR BEV，再运行冻结 ONNX：
+第一帧 3187 -> 3127；第二帧 14711 -> 12172。
+因此即使 Sparse Depth 与原始主参考一致，FP16 sparse 的数值扰动仍可改变局部峰值。
+不能把这些差异归咎于 TensorRT 排序或声称仅由原始非确定性造成。
+
+完整输出包含原模型不做 score threshold 时产生的零分/极低分框；
+报告给出全部框匹配误差，以及按分数分组的**诊断**统计，不从公共结果删除任何框。
+当前严格门槛要求候选集合相同、全部匹配框 2cm/0.02rad 以内、score差<=0.001；
+该门槛未通过。高分框的小误差不能替代全输出验收。
+
+在不改冻结资产、不更改局部峰值/排序/最终阈值的约束下，不能消除已确认的
+FP16 sparse 量化扰动；需要明确模型级数值预算/低分框验收方式，或者由训练资产
+阶段另行研究更接近原始 FP32 SparseEncoder 的资产。本阶段不私自重新导出。
+尚未证明生产数据覆盖、全量 mAP、长时资源稳定性、跨平台或 Orin 兼容性。
+
+## 安装后的独立 Consumer
+
+```bash
+cmake --install build-bf1111-stage3 --prefix "$PWD/build-bf1111-stage3/install"
+# 供应商动态库必须可被动态加载器找到，独立安装不复制它们。
+export LD_LIBRARY_PATH=/home/zhouxiufeng/TensorRT-10.3.0.26/lib:/usr/local/cuda-12.8/lib64:$PWD/third_party/libspconv/lib/x86_64_cuda12.8
+cmake -S examples/bevfusion_det -B build-bf1111-stage3/consumer \
+  -DCMAKE_PREFIX_PATH="$PWD/build-bf1111-stage3/install"
+cmake --build build-bf1111-stage3/consumer -j4
+# 与 demo 相同的配置、原始输入参数；使用新的诊断/结果目录。
+```
+
+第四阶段需要解决严格端到端验收、扩大原始数据集测试、确定速度单位、
+验证真实物理标定/同步、完善依赖安装/DEB 和发布组件验收。

@@ -1,0 +1,8 @@
+# TensorRT 10.3 mixed-precision policy, verified on BF1111 primary references.
+# LayerNorm arithmetic stays FP32; other camera layers may use FP16 tactics.
+# No ONNX graph, Query identity, IO dtype or trained weight is changed.
+precision_constraints:
+  camera:
+    fp16:
+      - pattern: '/norm\d*/(ReduceMean|Sub|Pow|Add|Sqrt|Div|Mul)(?:_\d+)?$'
+        precision: float32
