@@ -6,6 +6,7 @@ are passed to the SDK. JPEG and raw point files are consumed by the C++ example.
 """
 import argparse
 import json
+import math
 import pathlib
 import numpy as np
 import yaml
@@ -17,7 +18,10 @@ def main():
     parser.add_argument('--package', required=True, type=pathlib.Path)
     parser.add_argument('--output-dir', required=True, type=pathlib.Path)
     parser.add_argument('--device', type=int, default=0)
+    parser.add_argument('--score-threshold', type=float, default=0.3)
     args = parser.parse_args()
+    if not math.isfinite(args.score_threshold) or not 0 <= args.score_threshold <= 1:
+        parser.error('--score-threshold must be finite and in [0,1]')
     root = args.package.resolve()
     args.output_dir.mkdir(parents=True, exist_ok=False)
     cases = json.loads((root / 'source/validation/cases.json').read_text())
@@ -25,7 +29,7 @@ def main():
         directory = root / 'source' / pathlib.Path(case['metadata']).parent
         metadata = json.loads((directory / 'case.json').read_text())
         config = dict(model_config=str(root / 'model.yaml'), device_id=args.device,
-                      model_frame_id='lidar', ego_frame_id='ego',
+                      model_frame_id='lidar', ego_frame_id='ego', score_threshold=args.score_threshold,
                       T_ego_from_lidar=[0, 0, 0, 1, 0, 0, 0],
                       disabled_camera_ids=[], model_calibrations=[],
                       diagnostic_directory=str((args.output_dir / case['id']).resolve()))

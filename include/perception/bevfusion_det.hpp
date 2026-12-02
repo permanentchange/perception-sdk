@@ -32,8 +32,8 @@ struct BEVFusionDetConfig {
     // Exactly five logical slots are retained. Missing enabled cameras are errors.
     std::vector<std::string> disabled_camera_ids;
     std::int64_t max_time_delta_ns{0};
-    // Final output confidence threshold. Zero disables filtering (original model output).
-    float score_threshold{0.0f};
+    // Final output confidence threshold, default 0.3. Zero disables filtering.
+    float score_threshold{0.3f};
     // Optional diagnostics, new subdirectory per successful inference; no tensor injection.
     std::string diagnostic_directory;
 };

@@ -31,15 +31,15 @@ yaml-cpp、Eigen3；JPEG 只用于示例，不是算法库依赖。
 
 ## 最终检测分数阈值
 
-运行配置（不是模型配置 `model.yaml`）支持可选 `score_threshold: 0.05`。
+运行配置（不是模型配置 `model.yaml`）支持可选 `score_threshold: 0.3`，默认为 0.3。
 要求为有限数，范围 `[0,1]`，使用 `score >= score_threshold` 保留检测。
-省略或设为 `0.0` 时**禁用过滤**，默认仍输出原始 BEVFusionDet 全部解码检测，供数值回归使用。
-直接构造 `BEVFusionDetConfig` 时也可以设置 `config.score_threshold = 0.05f`。
+省略时使用 0.3；显式设为 `0.0` 禁用最终分数过滤，供原始结果数值回归使用。
+直接构造 `BEVFusionDetConfig` 时也可以设置 `config.score_threshold = 0.3f`。
 
 过滤仅发生在已完成空间有效性检查、分数和框解码之后；
 不会改变 200 个 Query 的候选筛选、类别选择、Query 顺序、网络结果或引入 NMS。
 `bevfusion_det_demo` 使用加载的运行配置，输出的 YAML/JSONL 直接包含过滤后的结果；
-如需原始结果，使用另一个未设置阈值的运行配置。
+如需原始结果，显式设置 `score_threshold: 0.0`。
 
 ## 公共 API 和输入
 
@@ -140,7 +140,7 @@ OUT="./test_outputs/bevfusion_det/prepared"
 python3 -B tools/prepare_bevfusion_det_xtreme1.py \
   --data-dir tests/data/bevfusion \
   --model-config "$MODEL" \
-  --output-dir "$OUT" --score-threshold 0.05
+  --output-dir "$OUT" --score-threshold 0.3
 env -u LD_LIBRARY_PATH -u LD_PRELOAD \
   build/release/bevfusion_det_demo --batch \
   "$OUT/runtime.yaml" "$OUT/jobs.yaml" "$OUT/detections.jsonl"
@@ -157,13 +157,14 @@ Xtreme1 的无效扫描占位点可能含 NaN XYZ；准备工具只删除 XYZ �
 输出目录必须尚未存在，原始 tests/data 不被修改。
 
 两个 Xtreme1 样本没有附带真值标注，此测试只覆盖真实文件读取、多相机几何、
-GPU 完整推理、0.05 置信度过滤与输出。不能据此声称已完成 mAP 或模型精度验收。
+GPU 完整推理、置信度过滤与输出。不能据此声称已完成 mAP 或模型精度验收。
 模型加载失败时检查资产路径、TensorRT/libspconv 兼容性和张量接口。
 
 ### 一键修改阈值、重新推理与 BEV 可视化
 
 已通过 `prepare_bevfusion_det_xtreme1.py` 准备的目录可重复使用，无需再次转换 PCD。
 运行工具调用真实 `bevfusion_det_demo --batch`，仅在新运行配置中覆盖分数阈值。
+准备和运行工具均默认 0.3，可通过 `--score-threshold` 覆盖；旧的准备配置不会被修改。
 默认清理 `LD_LIBRARY_PATH`/`LD_PRELOAD`，如需保留自定义动态库路径可加 `--keep-library-env`。
 
 ```bash
@@ -194,7 +195,7 @@ python3 -B tools/run_bevfusion_det_xtreme1.py --score-threshold 0.8
 ```bash
 PY=/home/zhouxiufeng/miniconda3/envs/openmmlab_py38/bin/python
 PACKAGE=build-bevfusion-det-model/deployment_release
-$PY -B tools/prepare_bevfusion_det_cases.py --package "$PACKAGE" --output-dir build-bevfusion-det/new-cases
+$PY -B tools/prepare_bevfusion_det_cases.py --package "$PACKAGE" --output-dir build-bevfusion-det/new-cases --score-threshold 0.0
 build-bevfusion-det/bevfusion_det_demo \
   build-bevfusion-det/new-cases/20260419_pici1_0.config.yaml \
   build-bevfusion-det/new-cases/20260419_pici1_0.frame.yaml \
@@ -208,6 +209,7 @@ $PY -B tools/validate_bevfusion_det_runtime.py --package "$PACKAGE" \
 `module-inputs/` 和 `module-outputs/` 仅用于固定输入的独立模块诊断，
 与 `cases/*/infer_1` 原始输入完整流水线分开。
 严格验收失败时工具返回 1 并保留报告，不能改写为成功。
+严格数值回归显式使用 `score_threshold: 0.0`，不使用日常默认阈值 0.3。
 主参考和原始复跑记录都保留，验证不把复跑噪声当成放宽所有阈值的理由。
 可选 `diagnostic_directory` 会保存 NPY 中间结果，显著增加同步/IO 耗时。
 示例末尾可加 repeat count [1,100]；无诊断时用于资源复用/初步耗时观察。

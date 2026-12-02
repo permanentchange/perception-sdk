@@ -42,12 +42,12 @@ class AdapterTest(unittest.TestCase):
             (data/"lidar_point_cloud_0"/f"{stamps[1]}.pcd").write_bytes(pcd2)
             output = root / "test_outputs/bevfusion_det/prepared"
             cmd = [sys.executable, str(TOOL), "--data-dir", str(data),
-                   "--model-config", str(model), "--score-threshold", "0.05"]
+                   "--model-config", str(model)]
             completed = subprocess.run(cmd, cwd=root, check=True, capture_output=True, text=True)
             self.assertIn("skipped 1/3 non-finite XYZ points", completed.stdout)
             self.assertIn("skipped 1/2 non-finite XYZ points", completed.stdout)
             config = yaml.safe_load((output/"runtime.yaml").read_text())
-            self.assertEqual(config["score_threshold"], 0.05)
+            self.assertEqual(config["score_threshold"], 0.3)
             self.assertEqual(len(config["model_calibrations"]), 5)
             self.assertEqual(yaml.safe_load((output/"jobs.yaml").read_text())[0]["id"], stamps[0])
             cal = config["model_calibrations"][0]

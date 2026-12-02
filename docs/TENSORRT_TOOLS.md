@@ -156,7 +156,7 @@ deployment_bundle/
 
 `model.yaml` 保留全部原契约和数据连线，将三个 ONNX stage 显式替换为 TensorRT。
 相机 mask、Camera-first、YX、图外 Voxelization/VFE、Depth/Geometry/Pooling、
-Query 稳定排序、Score/Box Decode、零阈值/无最终 NMS、底部到几何中心、类别
+Query 稳定排序、Score/Box Decode、原始导出无分数过滤/无最终 NMS、底部到几何中心、类别
 和未确认速度单位均不丢失。稀疏 FP16→融合输入 FP32 的 cast stage 保持显式。
 
 `--deploy-precision` 所选三个 Engine 必须全部通过才发布。非选中 FP16 变体

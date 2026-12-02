@@ -2,7 +2,7 @@
 # tools/prepare_bevfusion_det_cases.py generates runnable configs for the frozen samples.
 model_config: deployment_release/model.yaml
 device_id: 0
-score_threshold: 0.05 # final detections only; omit or use 0.0 for unfiltered results
+score_threshold: 0.3 # final detections only; use 0.0 for unfiltered results
 model_frame_id: lidar
 ego_frame_id: ego
 T_ego_from_lidar: [0, 0, 0, 1, 0, 0, 0] # tx ty tz qw qx qy qz

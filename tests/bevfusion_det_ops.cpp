@@ -17,16 +17,17 @@ int main(){try{
     many[0]=std::numeric_limits<float>::infinity();rejected=false;
     try{(void)Voxelize(p);}catch(const Failure&){rejected=true;}CHECK(rejected);
     std::map<std::string,std::vector<float>> pred;for(auto name:{"center","rot","vel"})pred[name].resize(400);pred["dim"].resize(600);pred["height"].resize(200);pred["score"].resize(1800);
-    BEVFusionDetConfig c;FrameHeader h;auto d=Decode(pred,c,h);CHECK(d.objects.size()==200&&d.objects[0].class_id==0&&!d.objects[0].velocity&&d.objects[0].box.center.z==0);
+    BEVFusionDetConfig c;FrameHeader h;CHECK(c.score_threshold==0.3f&&Decode(pred,c,h).objects.empty());
+    c.score_threshold=0.0f;auto d=Decode(pred,c,h);CHECK(d.objects.size()==200&&d.objects[0].class_id==0&&!d.objects[0].velocity&&d.objects[0].box.center.z==0);
     pred["height"][0]=4;CHECK(Decode(pred,c,h).objects.size()==199);
     pred["height"][0]=0;
-    pred["score"][0]=0.049f;pred["score"][1]=0.05f;pred["score"][2]=0.06f;
-    pred["score"][200+2]=0.08f; // Class 1 wins for query 2.
-    CHECK(Decode(pred,c,h).objects.size()==200); // Default zero preserves every query.
-    c.score_threshold=0.05f;auto filtered=Decode(pred,c,h);
+    pred["score"][0]=0.299f;pred["score"][1]=0.3f;pred["score"][2]=0.4f;
+    pred["score"][200+2]=0.8f; // Class 1 wins for query 2.
+    CHECK(Decode(pred,c,h).objects.size()==200); // Explicit zero preserves every query.
+    c.score_threshold=BEVFusionDetConfig{}.score_threshold;auto filtered=Decode(pred,c,h);
     CHECK(filtered.objects.size()==2); // Query 0 and all zero-score queries are removed.
-    CHECK(filtered.objects[0].class_id==0&&filtered.objects[0].score==0.05f); // Inclusive boundary.
-    CHECK(filtered.objects[1].class_id==1&&filtered.objects[1].score==0.08f); // Original query order.
+    CHECK(filtered.objects[0].class_id==0&&filtered.objects[0].score==0.3f); // Inclusive boundary.
+    CHECK(filtered.objects[1].class_id==1&&filtered.objects[1].score==0.8f); // Original query order.
     c.score_threshold=1.0f;CHECK(Decode(pred,c,h).objects.empty());
     c.score_threshold=0.0f;CHECK(Decode(pred,c,h).objects.size()==200);
     pred["height"][0]=4; // Restore original spatial-range test.

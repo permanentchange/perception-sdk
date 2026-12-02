@@ -158,7 +158,7 @@ def main(argv=None):
                         help="Model config (default: ./test_outputs/bevfusion_det/model.yaml)")
     parser.add_argument("--output-dir", type=Path, default=Path("test_outputs/bevfusion_det/prepared"),
                         help="New directory (default: ./test_outputs/bevfusion_det/prepared)")
-    parser.add_argument("--score-threshold", type=float, default=0.05)
+    parser.add_argument("--score-threshold", type=float, default=0.3, help="Final detection threshold (default: 0.3)")
     parser.add_argument("--device", type=int, default=0)
     args = parser.parse_args(argv)
     if not math.isfinite(args.score_threshold) or not 0 <= args.score_threshold <= 1:

@@ -55,9 +55,13 @@ Path(sys.argv[4] + ".summary.yaml").write_text("failure_count: 0\\n")
                     self.assertEqual(image.getpixel((600, 584)), (255, 165, 0) if expected else (0, 0, 0))
             self.assertEqual(runtime.read_text(), original)
             for _ in range(2):
-                subprocess.run([sys.executable, str(TOOL), "--demo", str(demo), "--score-threshold", "0.5"],
+                subprocess.run([sys.executable, str(TOOL), "--demo", str(demo)],
                                cwd=root, check=True, capture_output=True, text=True)
-            self.assertEqual(len(list((root / "test_outputs/bevfusion_det/runs").iterdir())), 2)
+            runs = list((root / "test_outputs/bevfusion_det/runs").iterdir())
+            self.assertEqual(len(runs), 2)
+            for run in runs:
+                self.assertTrue(run.name.startswith("score-0.3-"))
+                self.assertEqual(yaml.safe_load((run / "runtime.yaml").read_text())["score_threshold"], 0.3)
             other = root / "other"
             other.mkdir()
             subprocess.run(cmd + ["--score-threshold", "0.5"], cwd=other, check=True, capture_output=True, text=True)

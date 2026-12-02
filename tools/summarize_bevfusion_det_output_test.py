@@ -6,6 +6,7 @@ import json
 from collections import Counter
 from pathlib import Path
 import numpy as np
+import yaml
 from scipy.optimize import linear_sum_assignment
 import compare_detections
 
@@ -25,11 +26,11 @@ def stats(records):
     detections = [d for r in successful for d in r['detections']]
     classes = Counter(d['class_id'] for d in detections)
     scores = np.array([d['score'] for d in detections],float)
-    boxes = np.array([d['box'] for d in detections],float)
+    boxes = np.array([d['box'] for d in detections],float).reshape(-1,7)
     return dict(frames=len(records),successful=len(successful),failed=len(records)-len(successful),
         detections=len(detections),counts=[len(r['detections']) for r in successful],
         class_counts={str(c):classes[c] for c in range(9)},
-        score_quantiles=dict(zip(['min','p25','p50','p75','p90','p95','p99','max'],np.quantile(scores,[0,.25,.5,.75,.9,.95,.99,1]).tolist())),
+        score_quantiles=dict(zip(['min','p25','p50','p75','p90','p95','p99','max'],np.quantile(scores,[0,.25,.5,.75,.9,.95,.99,1]).tolist())) if scores.size else {},
         score_bins={label:int(mask.sum()) for label,mask in [
             ('zero',scores==0),('0_to_0.001',(scores>0)&(scores<.001)),
             ('0.001_to_0.01',(scores>=.001)&(scores<.01)),
@@ -40,7 +41,7 @@ def stats(records):
         nonpositive_dimensions=int(np.count_nonzero((boxes[:,3:6]<=0).any(1))),
         scores_outside_0_1=int(np.count_nonzero((scores<0)|(scores>1))),
         invalid_class_ids=int(sum(c<0 or c>=9 for c in (d['class_id'] for d in detections))),
-        box_min=boxes.min(0).tolist(),box_max=boxes.max(0).tolist())
+        box_min=boxes.min(0).tolist() if len(boxes) else [],box_max=boxes.max(0).tolist() if len(boxes) else [])
 
 
 def stability(records):
@@ -71,7 +72,7 @@ def stability(records):
         detection_count_values=sorted(set(len(r) for r in runs)),class_histogram_variants=len(set(hist)),
         class_histogram_changed_vs_first=sum(h!=hist[0] for h in hist[1:]),
         pairwise_max_changes=maximum,worst_run_pairs=worst_pairs,max_unmatched_due_to_class_or_count=max_unmatched,
-        association='All 190 run pairs; same-class Hungarian center distance, no geometric gate, all scores retained')
+        association='All 190 run pairs; same-class Hungarian center distance, no geometric gate, all returned detections retained')
 
 
 def main():
@@ -93,7 +94,7 @@ def main():
                 performance={},stability={},query_stability={},records={n:len(v) for n,v in data.items()},
                 total_infer_calls=sum(len(v) for v in data.values()),failed_infer_calls=sum(not r['success'] for v in data.values() for r in v))
     report['performance']['multiframe']=latency([r['elapsed_ms'] for r in multi if r['success']])
-    references={};candidates={}
+    references={};candidates={};report['score_threshold']={}
     for name in ['normal','disabled']:
         perf=[r for r in data[name] if r['phase']=='performance' and r['success']]
         if len(perf)!=50 or sum(r['phase']=='warmup' for r in data[name])!=10:
@@ -112,9 +113,12 @@ def main():
             scope='Separate 20-run process with existing full Tensor diagnostics; excluded from performance measurements')
         np.save(root/(name+'.queries.npy'),queries)
         golden=next(r for r in data[name] if r['phase']=='golden');identity=golden['id']
+        config = yaml.safe_load((root/(name+'.config.yaml')).read_text())
+        threshold = np.float32(config.get('score_threshold', 0.3))
+        report['score_threshold'][name] = float(threshold)
         with np.load(a.package/'source/validation/cases'/identity/'tensors.npz') as ref:
             boxes=ref['detections.boxes'][:,:7].copy();boxes[:,2]+=boxes[:,5]/2
-            references[identity]=[(int(l),tuple(map(float,b)),float(s)) for l,b,s in zip(ref['detections.labels'],boxes,ref['detections.scores'])]
+            references[identity]=[(int(l),tuple(map(float,b)),float(s)) for l,b,s in zip(ref['detections.labels'],boxes,ref['detections.scores']) if threshold == 0 or s >= threshold]
         candidates[identity]=objects(golden)
     comparison=compare_detections.compare(references,candidates,min_iou=.5,max_center=.5)
     comparison['association_gates']=dict(same_class=True,min_bev_iou=.5,max_center_m=.5)
