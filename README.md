@@ -2,11 +2,12 @@
 
 原生 C++17 感知 SDK，面向 Ubuntu 22.04、x86_64 NVIDIA GPU 与 Jetson Orin（ARM64 / JetPack 6.2）。
 
-当前版本：**0.2.0**。CenterPoint-Voxel 已实现真实推理；双平台源码安装、DEB 打包安装和基础测试已通过。生产精度与长期稳定性仍待验收，见 [验证记录](docs/VALIDATION.md)。
+当前版本：**0.2.0**。CenterPoint-Voxel 和 BEVFusionDet 已实现真实推理；前者支持 x86_64 / Orin，后者当前支持 x86_64 SM89。源码安装、DEB 打包及验证范围见下方文档。生产精度与长期稳定性仍待验收，见 [验证记录](docs/VALIDATION.md)。
 
 | 算法 | 输入 → 输出 | 状态 |
 |---|---|---|
 | CenterPoint-Voxel | Ego 点云 → Detection | 真实后端 |
+| BEVFusionDet | 点云 + 五路图像 → Detection | 真实后端（x86_64 SM89） |
 | BEVFusion | 点云 + 图像 → Detection + Occupancy | 仅 Mock |
 | GRAE-3DMOT | Detection + FrameContext → Tracking | 仅 Mock |
 
@@ -25,6 +26,8 @@ bash install_x86_64.sh
 bash install_orin.sh --check-only
 bash install_orin.sh
 ~~~
+
+x86_64 脚本默认启用两个真实检测后端；Orin 默认只启用 CenterPointVoxel。x86 仅需 CenterPoint 时设置 `PERCEPTION_ENABLE_BEVFUSION_DET=OFF`。Profiling 随库安装，运行时默认关闭。
 
 普通安装默认位于 `~/.local/perception-sdk`，执行 `source ~/.local/perception-sdk/env.sh` 配置运行环境。libspconv 已纳入仓库，默认不需另外复制。完整环境及参数见 [构建与安装](docs/BUILD_AND_RUN.md)。
 
@@ -69,6 +72,9 @@ target_link_libraries(your_app PRIVATE Perception::perception)
 | [构建与安装](docs/BUILD_AND_RUN.md) | 平台依赖、安装、模型准备、测试 |
 | [DEB 打包与版本](docs/PACKAGING.md) | 打包、安装、版本查询、发布检查 |
 | [CenterPoint 使用指南](docs/usage/CENTERPOINT_VOXEL.md) | C++ 接入、点云与结果 |
+| [BEVFusionDet](docs/BEVFUSION_DET.md) | 五路图像与点云输入、运行环境、C++ 接入 |
+| [Profiling / Benchmark](docs/BENCHMARK.md) | 阶段计时、性能工具、JSON/CSV 报告 |
+| [Benchmark 验证](docs/BENCHMARK_VALIDATION.md) | 真实数据、性能开销、一致性与安装验证 |
 | [最小 C++ 示例](examples/minimal_centerpoint/README.md) | 独立 CMake 工程 |
 | [需求](docs/REQUIREMENTS.md) / [架构](docs/ARCHITECTURE.md) | 职责、范围、工程设计 |
 | [数据标准](docs/DATA_SPEC.md) / [API 规范](docs/API_SPEC.md) | 公共数据和接口契约 |

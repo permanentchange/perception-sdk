@@ -1,5 +1,6 @@
 #include "model.hpp"
 #include "kernels.hpp"
+#include "gpu_profiling.hpp"
 #include "algorithms/centerpoint_voxel/gpu.hpp"
 #include <NvInfer.h>
 #include <NvInferPlugin.h>
@@ -65,13 +66,24 @@ public:
     }
     void Run(cudaStream_t stream){Require(context->enqueueV3(stream),"TensorRT execution failed: "+logger.Error(),ErrorCode::InferenceFailed);CP_CUDA(cudaPeekAtLastError());}
     void Upload(const std::string& n,const void* data,cudaStream_t s) {auto& p=ports.at(n);CP_CUDA(cudaMemcpyAsync(p.storage.data(),data,p.bytes,cudaMemcpyHostToDevice,s));}
-    std::vector<float> Download(const std::string& n,cudaStream_t s) {auto& p=ports.at(n);Require(p.dtype=="float32","Download dtype mismatch",ErrorCode::InternalError);std::vector<float> out(p.bytes/4);CP_CUDA(cudaMemcpyAsync(out.data(),p.storage.data(),p.bytes,cudaMemcpyDeviceToHost,s));CP_CUDA(cudaStreamSynchronize(s));return out;}
+    std::vector<float> Download(const std::string& n,cudaStream_t s,
+                                profiling::GpuProfiler* profile=nullptr,const char* stage="predictions_d2h") {
+        auto& p=ports.at(n);
+        Require(p.dtype=="float32","Download dtype mismatch",ErrorCode::InternalError);
+        std::vector<float> out(p.bytes/4);
+        const int token=profile?profile->Start(stage,s):-1;
+        CP_CUDA(cudaMemcpyAsync(out.data(),p.storage.data(),p.bytes,cudaMemcpyDeviceToHost,s));
+        if(profile)profile->Stop(token,s);
+        CP_CUDA(cudaStreamSynchronize(s));
+        return out;
+    }
     void Connect(Engine& from,const std::string& source,const std::string& target,cudaStream_t s) {
         auto& a=from.ports.at(source);auto& b=ports.at(target);Require(a.shape==b.shape&&a.dtype==b.dtype,"Connection mismatch",ErrorCode::InvalidState);
         CP_CUDA(cudaMemcpyAsync(b.storage.data(),a.storage.data(),b.bytes,cudaMemcpyDeviceToDevice,s));
     }
 };
 class Detector final : public IBEVFusionDet {
+    profiling::GpuProfiler profile;
     BEVFusionDetConfig config;
     Model model;
     cudaStream_t stream{nullptr};
@@ -134,12 +146,15 @@ public:
     const ClassTable& object_classes() const noexcept override{return model.classes;}
     const std::vector<std::string>& required_camera_ids() const noexcept override{return model.slots;}
     Status Infer(const FrameBundle& frame,DetectionResult& result) override {
+        profiling::InferenceScope inference_profile("BEVFusionDet");
         if(lost)return {ErrorCode::DeviceLost,"Instance has lost CUDA device"};
         if(invalid)return {ErrorCode::InvalidState,"Recreate instance after execution failure"};
         bool submitted=false;
         try {
             const auto start=std::chrono::steady_clock::now();
             DeviceScope selected(config.device_id);
+            profile.Begin();
+            profiling::CpuStage cpu("input_validation_image_preprocess");
             auto aligned=[&](std::int64_t t){return std::abs(static_cast<long double>(t)-frame.context.header.timestamp_ns)<=config.max_time_delta_ns;};
             Require(frame.context.header.timestamp_ns>=0 && frame.point_cloud.header.timestamp_ns>=0 && aligned(frame.point_cloud.header.timestamp_ns),"Point timestamp mismatch");
             Require(frame.point_cloud.header.frame_id==config.model_frame_id,"Point frame must equal configured model frame");
@@ -169,8 +184,11 @@ public:
                 }
                 Require(im->second->width==width && im->second->height==height,"Image/calibration dimensions differ");
             }
+            cpu.Next("voxelization_vfe");
             auto vox=Voxelize(frame.point_cloud);
+            cpu.Next("sparse_capacity_check");
             CheckSparseCapacity(vox);
+            cpu.Next("voxel_prepare_h2d_submit");
             diagnostic.clear();++calls;
             if(!config.diagnostic_directory.empty()) {
                 diagnostic=fs::path(config.diagnostic_directory)/("infer_"+std::to_string(calls));
@@ -183,14 +201,20 @@ public:
             std::vector<Eigen::half> half(vox.means.size());for(std::size_t i=0;i<half.size();++i)half[i]=Eigen::half(vox.means[i]);
             voxel_features.Reserve(half.size()*2);indices.Reserve(vox.coors.size()*4);
             submitted=true;
+            int gpu=profile.Start("voxels_h2d",stream);
             CP_CUDA(cudaMemcpyAsync(voxel_features.data(),half.data(),half.size()*2,cudaMemcpyHostToDevice,stream));
             CP_CUDA(cudaMemcpyAsync(indices.data(),vox.coors.data(),vox.coors.size()*4,cudaMemcpyHostToDevice,stream));
+            profile.Stop(gpu,stream);
+            cpu.Next("lidar_sparse_encoder_submit");
+            gpu=profile.Start("lidar_sparse_encoder",stream);
             auto* input=sparse->input(0);input->features().reference(voxel_features.data(),{static_cast<std::int64_t>(half.size()/5),5},spconv::DataType::Float16,true);
             input->indices().reference(indices.data(),{static_cast<std::int64_t>(half.size()/5),4},spconv::DataType::Int32,true);input->set_grid_size({41,320,480});
             sparse->forward(stream);CP_CUDA(cudaPeekAtLastError());auto& out=sparse->output(0)->features();
             Require(out.device()&&out.dtype()==spconv::DataType::Float16 && (out.shape==std::vector<std::int64_t>{1,256,40,60} || out.shape==std::vector<std::int64_t>{1,128,2,40,60}) && out.bytes()>=1*256*40*60*2,"Sparse output contract mismatch",ErrorCode::InferenceFailed);
             HalfToFloat(out.ptr(),bev->ports.at("lidar_bev").storage.as<float>(),256*40*60,stream);CP_CUDA(cudaPeekAtLastError());
+            profile.Stop(gpu,stream);
             if(!diagnostic.empty()){auto v=bev->Download("lidar_bev",stream);Save("lidar_bev",v,{1,256,40,60});}
+            cpu.Next("sparse_depth_projection");
             std::vector<int> px;std::vector<float> ds;std::array<int,5> depth_counts{};
             for(int n=0;n<5;++n)if(cams[n].valid)for(std::size_t i=0;i<vox.points.size();i+=5) {
                 Eigen::Vector3f p(vox.points[i],vox.points[i+1],vox.points[i+2]);
@@ -200,40 +224,72 @@ public:
                 p=cams[n].aug.block<3,3>(0,0)*p+cams[n].aug.block<3,1>(0,3);
                 if(p.x()>=0 && p.x()<384 && p.y()>=0 && p.y()<224) {px.push_back(n*224*384+int(p.y())*384+int(p.x()));ds.push_back(z);++depth_counts[n];}
             }
+            cpu.Next("sparse_depth_images_submit");
+            gpu=profile.Start("sparse_depth_scatter_h2d",stream);
             auto& depth=camera->ports.at("sparse_depth");CP_CUDA(cudaMemsetAsync(depth.storage.data(),0,depth.bytes,stream));
             if(!px.empty()) {
                 pixels.Reserve(px.size()*4);depths.Reserve(ds.size()*4);
                 CP_CUDA(cudaMemcpyAsync(pixels.data(),px.data(),px.size()*4,cudaMemcpyHostToDevice,stream));CP_CUDA(cudaMemcpyAsync(depths.data(),ds.data(),ds.size()*4,cudaMemcpyHostToDevice,stream));
                 int offset=0;for(int n=0;n<5;++n){ScatterDepth(pixels.as<int>()+offset,depths.as<float>()+offset,depth_counts[n],depth.storage.as<float>(),stream);offset+=depth_counts[n];}
             }
+            profile.Stop(gpu,stream);
+            gpu=profile.Start("images_mask_h2d",stream);
             CP_CUDA(cudaPeekAtLastError());camera->Upload("images",normalized.data(),stream);camera->Upload("camera_mask",mask.data(),stream);
+            profile.Stop(gpu,stream);
             if(!diagnostic.empty()){auto v=camera->Download("sparse_depth",stream);Save("sparse_depth",v,{5,1,224,384});SaveNpy(diagnostic/"depth_pixels.npy",px.data(),{static_cast<std::int64_t>(px.size())},"<i4");Save("depth_candidates",ds,{static_cast<std::int64_t>(ds.size())});}
-            camera->Run(stream);SaveEngine(*camera);
+            cpu.Next("camera_encoder_submit");
+            gpu=profile.Start("camera_encoder",stream);
+            camera->Run(stream);
+            profile.Stop(gpu,stream);SaveEngine(*camera);
+            cpu.Next("geometry");
             auto geometry=Geometry(cams);Save("geometry",geometry,{1,5,58,28,48,3});
+            cpu.Next("pooling_plan");
             auto plan=MakePoolPlan(geometry,mask);auto& order=plan.order;auto& starts=plan.starts;auto& ranks=plan.ranks;
+            cpu.Next("bev_pooling_submit");
+            gpu=profile.Start("bev_pooling_h2d",stream);
             auto& pool=bev->ports.at("camera_bev");CP_CUDA(cudaMemsetAsync(pool.storage.data(),0,pool.bytes,stream));
             if(!order.empty()) {
                 pool_ids.Reserve(order.size()*4);pool_starts.Reserve(starts.size()*4);pool_ranks.Reserve(ranks.size()*4);
                 CP_CUDA(cudaMemcpyAsync(pool_ids.data(),order.data(),order.size()*4,cudaMemcpyHostToDevice,stream));CP_CUDA(cudaMemcpyAsync(pool_starts.data(),starts.data(),starts.size()*4,cudaMemcpyHostToDevice,stream));CP_CUDA(cudaMemcpyAsync(pool_ranks.data(),ranks.data(),ranks.size()*4,cudaMemcpyHostToDevice,stream));
                 Pool(camera->ports.at("camera_features").storage.as<float>(),camera->ports.at("depth_probabilities").storage.as<float>(),pool_ids.as<int>(),pool_starts.as<int>(),pool_ranks.as<int>(),ranks.size(),pool.storage.as<float>(),stream);
             }
+            profile.Stop(gpu,stream);
             CP_CUDA(cudaPeekAtLastError());if(!diagnostic.empty()){auto v=bev->Download("camera_bev",stream);Save("camera_bev",v,{1,80,80,120});}
-            bev->Run(stream);SaveEngine(*bev);
-            auto scores=bev->Download("local_scores",stream);auto ids=Queries(scores);
+            cpu.Next("bev_features_submit");
+            gpu=profile.Start("bev_features",stream);
+            bev->Run(stream);
+            profile.Stop(gpu,stream);SaveEngine(*bev);
+            cpu.Next("local_scores_d2h_wait");
+            auto scores=bev->Download("local_scores",stream,&profile,"local_scores_d2h");
+            cpu.Next("query_selection");
+            auto ids=Queries(scores);
             if(!diagnostic.empty())SaveNpy(diagnostic/"query_ids.npy",ids.data(),{1,200},"<i8");
+            cpu.Next("query_inputs_submit");
+            gpu=profile.Start("query_inputs_transfer",stream);
             for(const auto& connection:model.query_inputs)
                 query->Connect(*bev,connection.second,connection.first,stream);
-            query->Upload("query_ids",ids.data(),stream);query->Run(stream);
+            query->Upload("query_ids",ids.data(),stream);
+            profile.Stop(gpu,stream);
+            cpu.Next("query_decoder_submit");
+            gpu=profile.Start("query_decoder",stream);
+            query->Run(stream);
+            profile.Stop(gpu,stream);
+            cpu.Next("predictions_d2h_wait");
             std::map<std::string,std::vector<float>> predictions;
-            for(auto& port:query->ports)if(!port.second.input){predictions[port.first]=query->Download(port.first,stream);Save("prediction."+port.first,predictions[port.first],port.second.shape);}
-            auto next=Decode(predictions,config,frame.context.header);CP_CUDA(cudaStreamSynchronize(stream));
+            for(auto& port:query->ports)if(!port.second.input){predictions[port.first]=query->Download(port.first,stream,&profile);Save("prediction."+port.first,predictions[port.first],port.second.shape);}
+            cpu.Next("box_decode_postprocess");
+            auto next=Decode(predictions,config,frame.context.header);
+            cpu.Next("final_gpu_wait");
+            CP_CUDA(cudaStreamSynchronize(stream));
+            cpu.Stop();
+            profile.Collect();
             if(!diagnostic.empty()) {
                 int runtime_version=0,driver_version=0;CP_CUDA(cudaRuntimeGetVersion(&runtime_version));CP_CUDA(cudaDriverGetVersion(&driver_version));
                 std::size_t free_bytes=0,total_bytes=0;CP_CUDA(cudaMemGetInfo(&free_bytes,&total_bytes));
                 std::ofstream info(diagnostic/"run.yaml");info<<"cuda_runtime: "<<runtime_version<<"\ncuda_driver_api: "<<driver_version<<"\ntensorrt: 10.3.0.26\ncuda_free_bytes_observed: "<<free_bytes<<"\ncuda_total_bytes: "<<total_bytes<<"\n";info<<"complete: true\ncount: "<<next.objects.size()<<"\nelapsed_ms: "<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()<<"\n";
                 Require(bool(info),"Diagnostic report failed",ErrorCode::InferenceFailed);
             }
-            result=std::move(next);return {};
+            result=std::move(next);inference_profile.Success();return {};
         }catch(const CudaFailure& e){if(e.code==ErrorCode::DeviceLost)lost=true;else if(submitted)invalid=true;Drain();return {e.code,e.what()};}
         catch(const Failure& e){if(submitted){invalid=true;Drain();}return {e.code,e.what()};}
         catch(const std::bad_alloc&){if(submitted){invalid=true;Drain();}return {ErrorCode::OutOfMemory,"BEVFusionDet allocation failed"};}

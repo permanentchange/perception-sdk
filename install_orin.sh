@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Ubuntu 22.04 / Jetson Orin NX / JetPack 6.2: CUDA 12.6 + TensorRT 10.3.
-# Run from the perception-sdk checkout, or set SDK_ROOT explicitly.
+# SDK_ROOT defaults to this script's directory; environment overrides are supported.
+# PERCEPTION_ENABLE_BEVFUSION_DET: ON/OFF (x86_64 default ON; Orin default OFF).
 set -euo pipefail
+unset LD_PRELOAD
 
 # ---- Command-line mode ----
 check_only=0
@@ -11,7 +13,8 @@ case "${1:-}" in
     --package) package_mode=ON ;;
     -h|--help)
         printf 'Usage: bash install_orin.sh [--check-only | --package]\n'
-        printf 'Override paths/build options using environment variables (see script header).\n'
+        printf 'Override paths/build options using environment variables (see docs/BUILD_AND_RUN.md).\n'
+        printf 'PERCEPTION_ENABLE_BEVFUSION_DET=ON|OFF (default: OFF). Profiling is available and disabled at runtime by default.\n'
         exit 0 ;;
     "") ;;
     *) printf 'Unknown option: %s\n' "$1" >&2; exit 2 ;;
@@ -29,7 +32,8 @@ fi
 
 # ---- Customizable paths and build options ----
 # This is the same CUDA 12.8 ARM64 libspconv distribution used with CUDA 12.6.
-SDK_ROOT="${SDK_ROOT:-$PWD}"
+SDK_ROOT="${SDK_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)}"
+SDK_ROOT="$(cd -- "$SDK_ROOT" >/dev/null && pwd)"
 CUDA_ROOT="${CUDA_ROOT:-/usr/local/cuda-12.6}"
 TRT_ROOT="${TRT_ROOT:-/usr}"
 TRT_INCLUDE="${TRT_INCLUDE:-$TRT_ROOT/include/aarch64-linux-gnu}"
@@ -38,6 +42,8 @@ SPCONV_ROOT="${SPCONV_ROOT:-$SDK_ROOT/third_party/libspconv}"
 SPCONV_LIBRARY="${SPCONV_LIBRARY:-$SPCONV_ROOT/lib/aarch64_cuda12.8/libspconv.so}"
 GPU_ARCH="${GPU_ARCH:-87}"
 JOBS="${JOBS:-4}"
+PERCEPTION_ENABLE_BEVFUSION_DET="${PERCEPTION_ENABLE_BEVFUSION_DET:-OFF}"
+PERCEPTION_ENABLE_BEVFUSION_DET="${PERCEPTION_ENABLE_BEVFUSION_DET^^}"
 INSTALL_PREFIX="${INSTALL_PREFIX:-$HOME/.local/perception-sdk}"
 DIST_DIR="${DIST_DIR:-$SDK_ROOT/dist}"
 DEB_REVISION="${DEB_REVISION:-1}"
@@ -47,7 +53,6 @@ PB_HEADERS="${PB_HEADERS:-/usr/include}"
 PB_LIB="${PB_LIB:-/usr/lib/aarch64-linux-gnu/libprotobuf.so}"
 
 # ---- Clean build environment ----
-SDK_ROOT="$(cd "$SDK_ROOT" && pwd)"
 INSTALL_PREFIX="$(realpath -m "$INSTALL_PREFIX")"
 INSTALL_LIBDIR=lib
 if [[ "$package_mode" == ON ]]; then
@@ -82,6 +87,8 @@ check_tool() {
 
 printf '\n===== Environment check =====\n'
 printf 'Platform: %s | GPU_ARCH=%s | JOBS=%s\n' "$host_arch" "$GPU_ARCH" "$JOBS"
+printf 'Backends: CenterPointVoxel=ON | BEVFusionDet=%s\n' "$PERCEPTION_ENABLE_BEVFUSION_DET"
+printf 'Profiling: runtime opt-in (disabled by default)\n'
 printf 'SDK_ROOT=%s\nCUDA_ROOT=%s\nTRT_INCLUDE=%s\nTRT_LIB=%s\n' "$SDK_ROOT" "$CUDA_ROOT" "$TRT_INCLUDE" "$TRT_LIB"
 printf 'SPCONV_ROOT=%s\nSPCONV_LIBRARY=%s\nPROTOC=%s\nPB_HEADERS=%s\nPB_LIB=%s\n' "$SPCONV_ROOT" "$SPCONV_LIBRARY" "$PROTOC" "$PB_HEADERS" "$PB_LIB"
 printf 'BUILD_DIR=%s\nINSTALL_PREFIX=%s\n' "${BUILD_DIR:-auto (created only for install)}" "$INSTALL_PREFIX"
@@ -134,6 +141,45 @@ if [[ -r /usr/include/yaml-cpp/yaml.h && -r /usr/lib/$host_arch-linux-gnu/libyam
 else
     printf '[WARN] System yaml-cpp development files not found; ensure yaml-cpp CONFIG is available (Ubuntu: libyaml-cpp-dev).\n'
 fi
+# Match the current BEVFusionDet runtime contract before starting a build.
+# CenterPoint/Profiling remain available on Orin and other supported GPU targets.
+if [[ "$PERCEPTION_ENABLE_BEVFUSION_DET" != ON && "$PERCEPTION_ENABLE_BEVFUSION_DET" != OFF ]]; then
+    printf '[FAIL] PERCEPTION_ENABLE_BEVFUSION_DET must be ON or OFF\n' >&2
+    errors=$((errors + 1))
+elif [[ "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON ]]; then
+    if [[ "$host_arch" != x86_64 || "$GPU_ARCH" != 89 ]]; then
+        printf '[FAIL] BEVFusionDet currently supports x86_64 SM89; set PERCEPTION_ENABLE_BEVFUSION_DET=OFF for Orin/other GPUs.\n' >&2
+        errors=$((errors + 1))
+    fi
+    check_file "$SDK_ROOT/cmake/BEVFusionDet.cmake"
+    check_file "$CUDA_ROOT/include/cuda_runtime_api.h"
+    if [[ -r "$CUDA_ROOT/include/cuda_runtime_api.h" ]]; then
+        cuda_runtime_version="$(awk '$1=="#define" && $2=="CUDART_VERSION" {print $3; exit}' "$CUDA_ROOT/include/cuda_runtime_api.h")"
+        if [[ "$cuda_runtime_version" != 12080 ]]; then
+            printf '[FAIL] BEVFusionDet requires CUDA runtime 12.8 (CUDART_VERSION=12080); got %s.\n' "${cuda_runtime_version:-unknown}" >&2
+            errors=$((errors + 1))
+        fi
+    fi
+    if [[ -r "$TRT_INCLUDE/NvInferVersion.h" ]]; then
+        trt_version="$(awk '$1=="#define" && $2 ~ /^NV_TENSORRT_(MAJOR|MINOR|PATCH|BUILD)$/ {v[$2]=$3}
+            END {printf "%s.%s.%s.%s",v["NV_TENSORRT_MAJOR"],v["NV_TENSORRT_MINOR"],v["NV_TENSORRT_PATCH"],v["NV_TENSORRT_BUILD"]}' "$TRT_INCLUDE/NvInferVersion.h")"
+        if [[ "$trt_version" != 10.3.0.26 ]]; then
+            printf '[FAIL] BEVFusionDet requires TensorRT 10.3.0.26; got %s.\n' "$trt_version" >&2
+            errors=$((errors + 1))
+        fi
+    fi
+    # As with yaml-cpp, CMake resolves non-system dependency installations.
+    if [[ -r /usr/include/eigen3/Eigen/Core ]]; then
+        printf '[OK]   System Eigen3 development headers\n'
+    else
+        printf '[WARN] Eigen3 not found at the system path; install libeigen3-dev or provide Eigen3 CONFIG to CMake.\n'
+    fi
+    if [[ -r /usr/include/jpeglib.h && -r /usr/lib/$host_arch-linux-gnu/libjpeg.so ]]; then
+        printf '[OK]   System JPEG development files (BEVFusionDet demo)\n'
+    else
+        printf '[WARN] System JPEG development files not found; BEVFusionDet demo requires libjpeg-dev.\n'
+    fi
+fi
 if [[ ! "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
     printf '[FAIL] JOBS must be a positive integer\n' >&2
     errors=$((errors + 1))
@@ -176,6 +222,7 @@ cmake -S "$SDK_ROOT" -B "$BUILD_DIR" \
     -DCMAKE_CUDA_ARCHITECTURES="$GPU_ARCH" \
     -DPERCEPTION_BUILD_MOCK=OFF \
     -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=ON \
+    -DPERCEPTION_ENABLE_BEVFUSION_DET="$PERCEPTION_ENABLE_BEVFUSION_DET" \
     -DPERCEPTION_BUILD_EXAMPLES=ON \
     -DPERCEPTION_STRICT_WARNINGS=ON \
     -DPERCEPTION_ENABLE_CONFIG_TESTS=ON \
@@ -222,3 +269,10 @@ printf 'Runtime: source %q\n' "$INSTALL_PREFIX/env.sh"
 printf 'Version: %q --version\n' "$INSTALL_PREFIX/bin/perception-sdk-version"
 printf 'Manual tests: ctest --test-dir %q --output-on-failure\n' "$BUILD_DIR"
 printf 'Manual link check: ldd -r %q\n' "$INSTALL_PREFIX/lib/libperception.so"
+
+printf 'CenterPoint benchmark: python3 %q DEPLOYMENT.yaml POINTS.pcd --demo %q --profile\n' \
+    "$SDK_ROOT/tools/benchmark_centerpoint_voxel.py" "$BUILD_DIR/centerpoint_voxel_demo"
+if [[ "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON ]]; then
+    printf 'BEVFusionDet benchmark: python3 %q --prepared-dir PREPARED_DIR --demo %q --profile\n' \
+        "$SDK_ROOT/tools/benchmark_bevfusion_det.py" "$BUILD_DIR/bevfusion_det_demo"
+fi

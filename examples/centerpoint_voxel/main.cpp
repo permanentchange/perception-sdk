@@ -1,4 +1,6 @@
 #include <perception/centerpoint_voxel.hpp>
+#include "../benchmark.hpp"
+#include "pcd_reader.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -102,9 +104,60 @@ int diagnose_inputs(ILidarDetector& detector,const PointCloudView& host,const Po
     if(!std::cout)throw std::runtime_error("diagnostic output failed");
     return (host_fail||device_fail||cross_fail)?1:0;
 }
+// --benchmark deployment fields output warmup iterations [options] frame...
+int benchmark(int argc,char** argv) {
+    using namespace perception::example;
+    if(argc<8)throw std::invalid_argument("--benchmark deployment.yaml fields output.jsonl warmup iterations [--profile] [--device-input] frame...");
+    const int warmup=BenchmarkCount(argv[5],0),iterations=BenchmarkCount(argv[6],1);
+    bool profile=false,device_input=false;std::vector<std::string> paths;
+    for(int i=7;i<argc;++i) {
+        const std::string arg=argv[i];
+        if(arg=="--profile")profile=true;
+        else if(arg=="--device-input")device_input=true;
+        else if(arg.rfind("--",0)==0)throw std::invalid_argument("Unknown benchmark option: "+arg);
+        else paths.push_back(arg);
+    }
+    if(paths.empty())throw std::invalid_argument("No input paths");
+    std::vector<PointField> fields;std::istringstream names(argv[3]);std::string name;std::set<std::string> unique;
+    while(std::getline(names,name,',')) {
+        if(name.empty()||!unique.insert(name).second)throw std::invalid_argument("Empty/duplicate field");
+        fields.push_back({name,ScalarType::Float32,fields.size()*sizeof(float)});
+    }
+    if(fields.size()<3||fields.size()>32)throw std::invalid_argument("Expected 3..32 explicit BIN fields");
+    CenterPointVoxelConfig config;require(LoadCenterPointVoxelConfig(argv[2],config));
+    const auto start=Clock::now();std::unique_ptr<ILidarDetector> detector;require(CreateCenterPointVoxel(config,detector));
+    const double init=milliseconds(start);
+    std::vector<std::vector<float>> storage(paths.size());
+    std::vector<std::unique_ptr<DeviceInput>> devices;
+    std::vector<PointCloudView> clouds;std::vector<BenchmarkFrame> frames;
+    for(std::size_t i=0;i<paths.size();++i) {
+        std::ifstream in(paths[i],std::ios::binary);if(!in)throw std::runtime_error("Cannot read points: "+paths[i]);
+        auto layout=fields;auto& points=storage[i];
+        if(std::filesystem::path(paths[i]).extension()==".pcd") {
+            points=ReadPcd(in);layout.clear();
+            for(const auto* n:{"x","y","z","intensity","has_intensity"})layout.push_back({n,ScalarType::Float32,layout.size()*4});
+        } else {
+            in.seekg(0,std::ios::end);const auto bytes=in.tellg();
+            if(bytes<0||bytes>200000000||static_cast<std::size_t>(bytes)%(fields.size()*4))throw std::invalid_argument("Invalid BIN length");
+            points.resize(static_cast<std::size_t>(bytes)/4);in.seekg(0);
+            if(bytes>0&&!in.read(reinterpret_cast<char*>(points.data()),bytes))throw std::runtime_error("Truncated BIN");
+        }
+        PointCloudView cloud{{points.data(),points.size()*4},points.size()/layout.size(),layout.size()*4,layout,{0,0,config.ego_frame_id}};
+        if(device_input) {
+            auto d=std::make_unique<DeviceInput>();d->Upload(points,config.device_id);
+            cloud.buffer={d->p,points.size()*4,MemoryType::CudaDevice,config.device_id};devices.push_back(std::move(d));
+        }
+        frames.push_back({paths[i],cloud.point_count});clouds.push_back(std::move(cloud));
+    }
+    return RunBenchmark(argv[4],"CenterPointVoxel",init,config.device_id,warmup,iterations,profile,frames,
+                        [&](std::size_t i,DetectionResult& r){return detector->Infer(clouds[i],r);});
+}
 int number(const char* text,int minimum,int maximum){std::size_t used=0;const auto n=std::stoll(text,&used);if(used!=std::string(text).size()||n<minimum||n>maximum)throw std::invalid_argument("invalid iteration count");return static_cast<int>(n);}
 }
 int main(int argc,char** argv) {
+    if(argc>1&&std::string(argv[1])=="--benchmark") {
+        try{return benchmark(argc,argv);}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+    }
     if(argc<4){std::cerr<<"Usage: centerpoint_voxel_demo deployment.yaml points.bin x,y,z,intensity,has_intensity [--warmup N] [--iterations N] [--device-input] [--verify-inputs | --diagnose-inputs N] [--timestamp-ns N]\nRaw BIN must contain the explicit interleaved float32 fields, already in Ego. No file-layout guessing.\n";return 2;}
     try {
         int warmup=3,iterations=10,diagnose=0;bool device_input=false,verify=false;std::int64_t timestamp=0;

@@ -1,5 +1,6 @@
 // Public-interface consumer. Frame YAML contains raw files, not network tensors.
 #include <perception/bevfusion_det.hpp>
+#include "../benchmark.hpp"
 #include <yaml-cpp/yaml.h>
 #include <jpeglib.h>
 #include <csetjmp>
@@ -66,6 +67,27 @@ std::string Json(const std::string& text) {
     }out<<'"';return out.str();
 }
 void Number(std::ostream& out,float value){if(std::isfinite(value))out<<value;else out<<"null";}
+int Benchmark(int argc,char** argv) {
+    using namespace perception;
+    using namespace perception::example;
+    if(argc!=7&&argc!=8)throw std::invalid_argument("--benchmark config.yaml jobs.yaml output.jsonl warmup iterations [--profile]");
+    const int warmup=BenchmarkCount(argv[5],0),iterations=BenchmarkCount(argv[6],1);
+    const bool profile=argc==8&&std::string(argv[7])=="--profile";
+    if(argc==8&&!profile)throw std::invalid_argument("Unknown benchmark option");
+    BEVFusionDetConfig config;Check(LoadBEVFusionDetConfig(argv[2],config));
+    config.diagnostic_directory.clear(); // Timing never enables tensor dumps.
+    const auto start=BenchmarkClock::now();std::unique_ptr<IBEVFusionDet> detector;Check(CreateBEVFusionDet(config,detector));
+    const double init=Elapsed(start);
+    auto jobs=YAML::LoadFile(argv[3]);if(!jobs.IsSequence()||jobs.size()==0)throw std::invalid_argument("Expected nonempty jobs sequence");
+    const auto root=fs::absolute(argv[3]).parent_path();
+    std::vector<LoadedFrame> loaded;loaded.reserve(jobs.size());std::vector<BenchmarkFrame> frames;
+    for(auto job:jobs) {
+        loaded.push_back(LoadFrame((root/job["frame"].as<std::string>()).string(),config));
+        frames.push_back({job["id"].as<std::string>(),loaded.back().frame.point_cloud.point_count});
+    }
+    return RunBenchmark(argv[4],"BEVFusionDet",init,config.device_id,warmup,iterations,profile,frames,
+                        [&](std::size_t i,DetectionResult& r){return detector->Infer(loaded[i].frame,r);});
+}
 int Batch(const char* config_path,const char* jobs_path,const char* output_path) {
     using namespace perception;
     if(fs::exists(output_path)||fs::exists(std::string(output_path)+".summary.yaml"))throw std::runtime_error("Refusing to overwrite batch output");
@@ -111,6 +133,9 @@ int Batch(const char* config_path,const char* jobs_path,const char* output_path)
 }
 }
 int main(int argc,char** argv) {
+    if(argc>1&&std::string(argv[1])=="--benchmark") {
+        try{return Benchmark(argc,argv);}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+    }
     if(argc==5&&std::string(argv[1])=="--batch"){
         try{return Batch(argv[2],argv[3],argv[4]);}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
     }

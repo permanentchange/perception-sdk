@@ -139,3 +139,5 @@ Infer 同步执行。调用前输入已就绪，返回前不修改或释放；Cu
 | 其他失败 | 保留日志，不消费失败结果 |
 
 点数或体素容量超限拒绝，不静默截断。完整数据和错误契约见 [DATA_SPEC](../DATA_SPEC.md)、[API_SPEC](../API_SPEC.md)；模型参数及诊断见 [算法文档](../algorithms/CENTERPOINT_VOXEL.md)。
+
+Profiling 与性能测试见 [Benchmark 使用指南](../BENCHMARK.md)，提供独立 Python 入口、阶段计时及 JSON/CSV 报告。

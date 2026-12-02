@@ -256,3 +256,5 @@ cmake --build build-bevfusion-det/consumer -j4
 
 第四阶段需要解决严格端到端验收、扩大原始数据集测试、确定速度单位、
 验证真实物理标定/同步、完善依赖安装/DEB 和发布组件验收。
+
+Profiling 与性能测试见 [Benchmark 使用指南](BENCHMARK.md)，提供独立 Python 入口、阶段计时及 JSON/CSV 报告。

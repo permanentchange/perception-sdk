@@ -2,6 +2,7 @@
 #include "core.hpp"
 #include "gpu.hpp"
 #include "runtime.hpp"
+#include "profiling.hpp"
 #include <cmath>
 #include <filesystem>
 #include <new>
@@ -13,12 +14,18 @@ public:
     CenterPointVoxelDetector(CenterPointVoxelConfig config,centerpoint::Model model)
         :config_(std::move(config)),model_(std::move(model)),runtime_(model_,config_.device_id) {}
     Status Infer(const PointCloudView& cloud,DetectionResult& result) override {
+        profiling::InferenceScope profile("CenterPointVoxel");
         try {
+            profiling::CpuStage cpu("input_validation");
             centerpoint::InputPlan plan;
             auto s=centerpoint::ValidateCloud(cloud,config_,model_,plan);if(!s.ok())return s;
+            cpu.Stop();
             std::vector<centerpoint::Candidate> candidates;
             s=runtime_.Run(cloud,plan,candidates);if(!s.ok())return s;
-            return centerpoint::Postprocess(model_,std::move(candidates),cloud.header,result);
+            cpu.Next("nms_postprocess");
+            s=centerpoint::Postprocess(model_,std::move(candidates),cloud.header,result);
+            if(s.ok()) profile.Success();
+            return s;
         } catch(const std::bad_alloc&) {return {ErrorCode::OutOfMemory,"detection result allocation failed"};}
           catch(const std::exception& e) {return {ErrorCode::InternalError,e.what()};}
           catch(...) {return {ErrorCode::InternalError,"unknown detector exception"};}

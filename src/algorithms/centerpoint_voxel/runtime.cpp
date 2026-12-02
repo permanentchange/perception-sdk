@@ -2,6 +2,7 @@
 // Copyright (c) 2026 lidar-inference-tool contributors. MIT; see third_party/licenses.
 #include "runtime.hpp"
 #include "gpu.hpp"
+#include "gpu_profiling.hpp"
 #include <NvInfer.h>
 #include <NvInferPlugin.h>
 #include <NvInferVersion.h>
@@ -86,6 +87,7 @@ struct HeadStorage {
 } // namespace
 struct Runtime::Impl {
     Model model; int device;
+    profiling::GpuProfiler profile;
     Logger logger;
     std::unique_ptr<nvinfer1::IRuntime> trt;
     std::unique_ptr<nvinfer1::ICudaEngine> engine;
@@ -229,6 +231,8 @@ Status Runtime::Run(const PointCloudView& cloud,const InputPlan& plan,std::vecto
     std::vector<Head> raw;
     try {
         DeviceScope selected(p.device);
+        p.profile.Begin();
+        profiling::CpuStage cpu("point_prepare_submit");
         if(cloud.point_count==0) {result.clear();if(capture)capture->clear();return {};}
         const float* device_points=nullptr;
         const auto count=static_cast<int>(cloud.point_count);
@@ -243,8 +247,10 @@ Status Runtime::Run(const PointCloudView& cloud,const InputPlan& plan,std::vecto
             if(plan.packed_float) device_points=static_cast<const float*>(cloud.buffer.data);
             else {
                 submitted=true;
+                const int pack=p.profile.Start("device_point_pack",p.stream);
                 CP_CUDA(cudaMemcpyAsync(p.bindings.data(),plan.fields.data(),plan.fields.size()*sizeof(FieldBinding),cudaMemcpyHostToDevice,p.stream));
                 PackDevice(cloud.buffer.data,cloud.point_stride,count,p.bindings.as<FieldBinding>(),static_cast<int>(plan.fields.size()),p.points.as<float>(),p.model.model_to_ego,p.stream);
+                p.profile.Stop(pack,p.stream);
                 device_points=p.points.as<float>();
             }
         } else {
@@ -254,13 +260,18 @@ Status Runtime::Run(const PointCloudView& cloud,const InputPlan& plan,std::vecto
                 source=p.host_packed.data();
             }
             submitted=true;
+            const int h2d=p.profile.Start("points_h2d",p.stream);
             CP_CUDA(cudaMemcpyAsync(p.points.data(),source,cloud.point_count*p.model.features.size()*sizeof(float),cudaMemcpyHostToDevice,p.stream));
+            p.profile.Stop(h2d,p.stream);
             device_points=p.points.as<float>();
         }
+        cpu.Next("voxelization_submit_wait");
         SparseInput voxels; submitted=true;
-        const auto s=p.voxelizer->Run(device_points,count,p.stream,voxels);
+        const auto s=p.voxelizer->Run(device_points,count,p.stream,voxels,&p.profile);
         if(!s.ok()) return s; // capacity rejection follows an explicit stream synchronization
-        if(!voxels.count) {result.clear();if(capture)capture->clear();return {};}
+        if(!voxels.count) {p.profile.Collect();result.clear();if(capture)capture->clear();return {};}
+        cpu.Next("sparse_encoder_submit");
+        const int sparse=p.profile.Start("sparse_encoder",p.stream);
         auto* input=p.sparse->input(0);
         if(!input) throw std::runtime_error("sparse input missing");
         input->features().reference(voxels.features,{voxels.count,static_cast<std::int64_t>(p.model.features.size())},spconv::DataType::Float16,true);
@@ -277,8 +288,14 @@ Status Runtime::Run(const PointCloudView& cloud,const InputPlan& plan,std::vecto
         std::size_t required=2;
         for(auto n:normalized) if(!CheckedMultiply(required,std::size_t(n),required)) throw std::runtime_error("sparse output byte overflow");
         if(features.bytes()<required) throw std::runtime_error("sparse output buffer too small");
+        p.profile.Stop(sparse,p.stream);
+        cpu.Next("head_submit");
+        const int head=p.profile.Start("tensorrt_head",p.stream);
         if(!p.context->setTensorAddress(p.model.head_input.c_str(),features.ptr()) || !p.context->enqueueV3(p.stream))
             throw std::runtime_error("TensorRT enqueue failed: "+p.logger.error());
+        p.profile.Stop(head,p.stream);
+        cpu.Next("decode_topk_d2h_submit");
+        const int decode=p.profile.Start("decode_topk_d2h",p.stream);
         std::uint64_t ordinal=0;
         for(std::size_t t=0;t<p.heads.size();++t) {
             auto& h=*p.heads[t]; const auto& task=p.model.tasks[t];
@@ -289,6 +306,7 @@ Status Runtime::Run(const PointCloudView& cloud,const InputPlan& plan,std::vecto
             ordinal+=std::uint64_t(h.width)*h.height*task.labels.size();
             CP_CUDA(cudaMemcpyAsync(h.host_topk.data(),h.workspace.data(),std::size_t(h.topk)*sizeof(Candidate),cudaMemcpyDeviceToHost,p.stream));
         }
+        p.profile.Stop(decode,p.stream);
         // Capture changes data collection only, never switches the decoding implementation.
         if(capture) {
             raw.resize(p.heads.size());
@@ -300,7 +318,10 @@ Status Runtime::Run(const PointCloudView& cloud,const InputPlan& plan,std::vecto
                 }
             }
         }
+        cpu.Next("final_gpu_wait");
         CP_CUDA(cudaStreamSynchronize(p.stream));
+        cpu.Next("candidate_collect");
+        p.profile.Collect();
         std::vector<Candidate> next;
         for(const auto& h:p.heads) for(int i=0;i<h->topk;++i) {
             const auto& a=h->host_topk.as<Candidate>()[i]; if(a.valid && a.score>=0) next.push_back(a);

@@ -1,6 +1,7 @@
 // Synthetic GPU tests; no model or libspconv required. Not a model accuracy test.
 #include "algorithms/centerpoint_voxel/gpu.hpp"
 #include <cuda_fp16.h>
+#include "gpu_profiling.hpp"
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -57,6 +58,31 @@ int main() {
             Candidate first;CP_CUDA(cudaMemcpyAsync(&first,workspace.data(),sizeof(first),cudaMemcpyDeviceToHost,stream.s));CP_CUDA(cudaStreamSynchronize(stream.s));
             if(reference.empty())CHECK(!first.valid);else CHECK(first.valid && first.ordinal==reference[0].ordinal && first.vx==2 && first.vy==12);
         }
-        std::cout<<"GPU voxel, capacity, packing and decode parity passed\n";return 0;
+        // Reuse events over calls, collect only after an existing stream sync.
+        // Empty voxel output must also have complete event measurements.
+        profiling::GpuProfiler profile;
+        SetInferenceProfilingEnabled(true);
+        for(int i=0;i<3;++i) {
+            {
+                profiling::InferenceScope scope("gpu_test");profile.Begin();
+                const int event=profile.Start("copy",stream.s);
+                CP_CUDA(cudaMemsetAsync(d.data(),0,d.capacity(),stream.s));
+                profile.Stop(event,stream.s);
+                CP_CUDA(cudaStreamSynchronize(stream.s));profile.Collect();scope.Success();
+            }
+            const auto p=GetLastInferenceProfile();
+            CHECK(p.complete&&p.success&&p.stages.size()==1&&p.stages[0].timer=="gpu"&&p.stages[0].elapsed_ms>=0);
+        }
+        {
+            profiling::InferenceScope scope("empty_voxels");profile.Begin();
+            // x=1000 is outside the model range.
+            const std::array<float,4> outside{1000,0,0,1};
+            CP_CUDA(cudaMemcpyAsync(d.data(),outside.data(),sizeof(outside),cudaMemcpyHostToDevice,stream.s));
+            CHECK(voxelizer.Run(d.as<float>(),1,stream.s,sparse,&profile).ok()&&sparse.count==0);
+            profile.Collect();scope.Success();
+        }
+        CHECK(GetLastInferenceProfile().complete&&GetLastInferenceProfile().stages.size()==1);
+        SetInferenceProfilingEnabled(false);
+        std::cout<<"GPU voxel, capacity, packing, decode parity and profiling passed\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

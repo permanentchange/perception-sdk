@@ -1,4 +1,5 @@
 #pragma once
+namespace perception::profiling {class GpuProfiler;}
 #include "core.hpp"
 #include "decode_math.hpp"
 #include <cuda_runtime_api.h>
@@ -84,7 +85,7 @@ struct SparseInput {void* features{nullptr}; void* indices{nullptr}; int count{0
 class Voxelizer {
 public:
     explicit Voxelizer(const Model& model);
-    Status Run(const float* points,int count,cudaStream_t stream,SparseInput& result);
+    Status Run(const float* points,int count,cudaStream_t stream,SparseInput& result,profiling::GpuProfiler* profile=nullptr);
 private:
     VoxelParameters p_{}; int capacity_{0};
     DeviceBytes table_,count_,points_per_voxel_,voxels_,features_,indices_;

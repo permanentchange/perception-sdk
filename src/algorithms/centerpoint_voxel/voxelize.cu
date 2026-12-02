@@ -8,6 +8,7 @@
  * Full permission and warranty notice: third_party/licenses/NVIDIA-voxelize.LICENSE.
  */
 #include "gpu.hpp"
+#include "gpu_profiling.hpp"
 #include <cuda_fp16.h>
 #include <cstdint>
 
@@ -107,25 +108,29 @@ Voxelizer::Voxelizer(const Model& m):capacity_(m.max_points) {
     features_.Reserve(std::size_t(m.max_voxels)*m.features.size()*sizeof(half));
     indices_.Reserve(std::size_t(m.max_voxels)*sizeof(int4)); host_count_.Reserve(sizeof(std::uint32_t));
 }
-Status Voxelizer::Run(const float* points,int count,cudaStream_t stream,SparseInput& out) {
+Status Voxelizer::Run(const float* points,int count,cudaStream_t stream,SparseInput& out,profiling::GpuProfiler* profile) {
     if(count<0 || count>capacity_ || (count && !points)) return {ErrorCode::InvalidArgument,"voxel input invalid"};
     if(count==0) {out={};return {};}
+    const int build=profile?profile->Start("voxel_build_count_d2h",stream):-1;
     const auto slots=std::uint32_t(count)*2;
     CP_CUDA(cudaMemsetAsync(table_.data(),0xff,std::size_t(slots)*2*sizeof(std::uint32_t),stream));
     CP_CUDA(cudaMemsetAsync(count_.data(),0,sizeof(std::uint32_t),stream));
     build_table<<<(count+255)/256,256,0,stream>>>(points,count,p_,table_.as<std::uint32_t>(),slots,count_.as<std::uint32_t>());
     CP_CUDA(cudaGetLastError());
     CP_CUDA(cudaMemcpyAsync(host_count_.data(),count_.data(),sizeof(std::uint32_t),cudaMemcpyDeviceToHost,stream));
+    if(profile) profile->Stop(build,stream);
     CP_CUDA(cudaStreamSynchronize(stream));
     const auto n=*host_count_.as<std::uint32_t>();
     if(n>std::uint32_t(p_.max_voxels)) return {ErrorCode::InvalidArgument,"voxel capacity exceeded; input not silently truncated"};
     if(!n) {out={}; return {};}
+    const int vfe=profile?profile->Start("voxel_scatter_vfe",stream):-1;
     CP_CUDA(cudaMemsetAsync(points_per_voxel_.data(),0,std::size_t(n)*sizeof(std::uint32_t),stream));
     scatter<<<(count+255)/256,256,0,stream>>>(points,count,p_,table_.as<std::uint32_t>(),slots,
         points_per_voxel_.as<std::uint32_t>(),voxels_.as<float>(),indices_.as<int4>());
     CP_CUDA(cudaGetLastError());
     mean_features<<<(n+255)/256,256,0,stream>>>(voxels_.as<float>(),points_per_voxel_.as<std::uint32_t>(),n,p_,features_.as<half>());
     CP_CUDA(cudaGetLastError());
+    if(profile) profile->Stop(vfe,stream);
     out={features_.data(),indices_.data(),static_cast<int>(n)};return {};
 }
 void PackDevice(const void* src,std::size_t stride,int count,const FieldBinding* bindings,int fields,float* dst,

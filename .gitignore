@@ -1,9 +1,21 @@
+# Local build/install trees
 /build*/
 /install*/
+
+# Local model assets and generated TensorRT engines
 /models/**/assets/
 *.engine
 *.plan
-/dist/
 
-# Local inference test artifacts
+# Generated packages
+/dist/
+*.deb
+
+# Prepared inputs, diagnostics, benchmark reports and installation checks
+# Benchmark tools create independent run directories beneath this directory.
 test_outputs/
+
+# Python tool/test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
