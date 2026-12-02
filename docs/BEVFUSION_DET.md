@@ -7,7 +7,7 @@
 
 ## 构建
 
-当前已验证运行环境为 x86_64 SM89、TensorRT 10.3.0.26、CUDA Runtime 12.8。
+当前已验证运行环境为 x86_64 SM89、TensorRT 10.3.0.26、CUDA Runtime 12.8。开放 Orin 构建（实机验证待完成）；要求 TensorRT 10.3 或更新的 10.x，不锁定 GPU SM、CUDA 小版本或 TensorRT Patch/Build。Engine 必须匹配目标设备及 TensorRT。
 不自动下载依赖、构建 Engine 或回退 Mock。
 
 ```bash
@@ -23,8 +23,10 @@ cmake --build build-bevfusion-det -j6
 ctest --test-dir build-bevfusion-det --output-on-failure
 ```
 
+Orin 和 x86 安装脚本均默认启用双后端，参见 [构建与安装](BUILD_AND_RUN.md)。
+
 CenterPoint 默认同时构建；可以显式设置 `PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF`
-单独构建 BEVFusionDet。`PERCEPTION_ENABLE_BEVFUSION_DET` 默认 OFF。
+单独构建 BEVFusionDet。直接调用 CMake 时 `PERCEPTION_ENABLE_BEVFUSION_DET` 默认 OFF（平台安装脚本显式设置 ON）。
 Mock 与真实 BEVFusionDet 不能一起启用；Mock/no-backend 的新工厂返回 NotSupported。
 公共头文件只依赖标准 C++ 和 SDK 类型。私有依赖包括 CUDA、TensorRT、libspconv、
 yaml-cpp、Eigen3；JPEG 只用于示例，不是算法库依赖。

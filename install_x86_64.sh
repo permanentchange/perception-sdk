@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Ubuntu 22.04 / x86_64 / RTX 4090: CUDA 12.8 + TensorRT 10.3.
 # SDK_ROOT defaults to this script's directory; environment overrides are supported.
-# PERCEPTION_ENABLE_BEVFUSION_DET: ON/OFF (x86_64 default ON; Orin default OFF).
+# PERCEPTION_ENABLE_BEVFUSION_DET: ON/OFF (default ON on both platforms).
 set -euo pipefail
 unset LD_PRELOAD
 
@@ -140,30 +140,19 @@ if [[ -r /usr/include/yaml-cpp/yaml.h && -r /usr/lib/$host_arch-linux-gnu/libyam
 else
     printf '[WARN] System yaml-cpp development files not found; ensure yaml-cpp CONFIG is available (Ubuntu: libyaml-cpp-dev).\n'
 fi
-# Match the current BEVFusionDet runtime contract before starting a build.
-# CenterPoint/Profiling remain available on Orin and other supported GPU targets.
+# Check the BEVFusionDet API requirement before starting a build.
 if [[ "$PERCEPTION_ENABLE_BEVFUSION_DET" != ON && "$PERCEPTION_ENABLE_BEVFUSION_DET" != OFF ]]; then
     printf '[FAIL] PERCEPTION_ENABLE_BEVFUSION_DET must be ON or OFF\n' >&2
     errors=$((errors + 1))
 elif [[ "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON ]]; then
-    if [[ "$host_arch" != x86_64 || "$GPU_ARCH" != 89 ]]; then
-        printf '[FAIL] BEVFusionDet currently supports x86_64 SM89; set PERCEPTION_ENABLE_BEVFUSION_DET=OFF for Orin/other GPUs.\n' >&2
-        errors=$((errors + 1))
-    fi
     check_file "$SDK_ROOT/cmake/BEVFusionDet.cmake"
-    check_file "$CUDA_ROOT/include/cuda_runtime_api.h"
-    if [[ -r "$CUDA_ROOT/include/cuda_runtime_api.h" ]]; then
-        cuda_runtime_version="$(awk '$1=="#define" && $2=="CUDART_VERSION" {print $3; exit}' "$CUDA_ROOT/include/cuda_runtime_api.h")"
-        if [[ "$cuda_runtime_version" != 12080 ]]; then
-            printf '[FAIL] BEVFusionDet requires CUDA runtime 12.8 (CUDART_VERSION=12080); got %s.\n' "${cuda_runtime_version:-unknown}" >&2
-            errors=$((errors + 1))
-        fi
-    fi
+    # Check the API generation, not the GPU model or exact CUDA/TRT build.
+    # Actual Engine compatibility is checked by the runtime.
     if [[ -r "$TRT_INCLUDE/NvInferVersion.h" ]]; then
-        trt_version="$(awk '$1=="#define" && $2 ~ /^NV_TENSORRT_(MAJOR|MINOR|PATCH|BUILD)$/ {v[$2]=$3}
-            END {printf "%s.%s.%s.%s",v["NV_TENSORRT_MAJOR"],v["NV_TENSORRT_MINOR"],v["NV_TENSORRT_PATCH"],v["NV_TENSORRT_BUILD"]}' "$TRT_INCLUDE/NvInferVersion.h")"
-        if [[ "$trt_version" != 10.3.0.26 ]]; then
-            printf '[FAIL] BEVFusionDet requires TensorRT 10.3.0.26; got %s.\n' "$trt_version" >&2
+        if ! awk '$1=="#define" && $2=="NV_TENSORRT_MAJOR" {major=$3}
+                  $1=="#define" && $2=="NV_TENSORRT_MINOR" {minor=$3}
+                  END {exit !(major=="10" && minor ~ /^[0-9]+$/ && minor+0>=3)}' "$TRT_INCLUDE/NvInferVersion.h"; then
+            printf '[FAIL] BEVFusionDet requires TensorRT 10.3 or later within major 10.\n' >&2
             errors=$((errors + 1))
         fi
     fi

@@ -58,4 +58,4 @@ BEVFusion 的主要耗时在 CPU 图像预处理（约 28–30 ms）、Sparse Ca
 
 ## 未覆盖
 
-本次未在 Orin 或其他 GPU/TRT 组合实测；BEVFusion 保持现有 SM89/CUDA12.8/TRT10.3 约束。长序列一次性预加载需要相应主机/显存容量，可分批测试。结果为性能和开关一致性检查，不是标注集检测精度评估。
+本次记录对应旧版平台限制，未在 Orin 或其他 GPU/TRT 组合实测。后续已放开 GPU SM、CUDA 精确版本及 TensorRT Patch/Build 限制，Orin 安装脚本默认双后端；BEVFusionDet 的 ARM 实测仍待完成。长序列一次性预加载需要相应主机/显存容量，可分批测试。结果为性能和开关一致性检查，不是标注集检测精度评估。
