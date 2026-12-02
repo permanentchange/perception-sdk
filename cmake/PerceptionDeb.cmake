@@ -22,17 +22,18 @@ endif()
 if(NOT PERCEPTION_DEB_REVISION MATCHES "^[1-9][0-9]*$")
     message(FATAL_ERROR "PERCEPTION_DEB_REVISION must be a positive integer")
 endif()
-# Bundle only the selected binary in a private subdirectory. Preserve its actual
-# contents, not a symlink into the source tree. Reject absolute DT_NEEDED risks.
-find_program(PERCEPTION_READELF readelf REQUIRED)
-execute_process(COMMAND "${PERCEPTION_READELF}" -d "${SPCONV_LIBRARY}"
-    RESULT_VARIABLE elf_status OUTPUT_VARIABLE elf_dynamic ERROR_VARIABLE elf_error)
-if(NOT elf_status EQUAL 0 OR NOT elf_dynamic MATCHES "SONAME[^\n]*\\[libspconv\\.so\\]")
-    message(FATAL_ERROR "DEB requires a libspconv binary with SONAME libspconv.so: ${elf_error}")
-endif()
+# Bundle the selected binary unchanged. DebSpconvLink.cmake already checked
+# its ELF and configured the imported target (including absent SONAME).
 get_filename_component(spconv_binary "${SPCONV_LIBRARY}" REALPATH)
 install(FILES "${spconv_binary}" DESTINATION "${CMAKE_INSTALL_LIBDIR}/perception-sdk" RENAME libspconv.so)
 set_property(TARGET perception PROPERTY INSTALL_RPATH "$ORIGIN/perception-sdk;$ORIGIN")
+# Validate the installed ELF during every CPack staging run. An incompatible
+# linker result is a packaging failure, not a broken but publishable DEB.
+install(CODE "
+    set(PERCEPTION_READELF \"${PERCEPTION_READELF}\")
+    set(PERCEPTION_ELF \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/$<TARGET_FILE_NAME:perception>\")
+    include(\"${PROJECT_SOURCE_DIR}/cmake/VerifyDebElf.cmake\")
+")
 set(CPACK_GENERATOR DEB)
 set(CPACK_PACKAGE_NAME perception-sdk)
 set(CPACK_PACKAGE_VENDOR "Perception SDK")

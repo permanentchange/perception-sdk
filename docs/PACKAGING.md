@@ -52,7 +52,7 @@ sha256sum "$DEB"
 sudo apt install "$DEB"
 ~~~
 
-包包含共享库及版本软链接、公共头文件、CMake Package、选定的一个 libspconv.so、已有第三方许可文件、版本查询命令和构建信息。libspconv 必须具有 libspconv.so SONAME，复制实际文件至 /usr/lib/<arch>-linux-gnu/perception-sdk，SDK RUNPATH 使用 $ORIGIN/perception-sdk；不再需要源码仓库的路径。其他架构/版本的 libspconv、模型、TensorRT Engine、CUDA、TensorRT、驱动、测试及示例程序不打包。
+包包含共享库及版本软链接、公共头文件、CMake Package、选定的一个 libspconv.so、已有第三方许可文件、版本查询命令和构建信息。libspconv 支持 SONAME 为 libspconv.so 或无 SONAME 的分发版本（后者按库名链接）；不修改供应商二进制内容，复制实际文件至 /usr/lib/<arch>-linux-gnu/perception-sdk。SDK RUNPATH 使用 $ORIGIN/perception-sdk:$ORIGIN，打包阶段检查实际安装的 SDK ELF 必须依赖 libspconv.so 且 DT_NEEDED 不包含路径，检查不通过则拒绝生成 DEB；不再需要源码仓库的路径。其他架构/版本的 libspconv、模型、TensorRT Engine、CUDA、TensorRT、驱动、测试及示例程序不打包。
 
 DEB 声明 Ubuntu 22.04 基础运行库依赖（libc6、libstdc++6、libgcc-s1、libyaml-cpp0.7、libprotobuf23）。GPU 栈可能来自系统包或 tar 分发，因此不自动声明其 apt 包名或安装它们；目标设备必须另行具备匹配的 CUDA、TensorRT、驱动和模型包，仍须验证二进制兼容性。源码及第三方二进制授权独立确认，确认再分发许可后才上传安装包。
 

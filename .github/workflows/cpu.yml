@@ -102,3 +102,5 @@ jobs:
             fi
             grep 'DEB packaging requires the real CenterPoint-Voxel backend' "deb-reject-$kind.log"
           done
+      - name: DEB libspconv ELF relocation regression (CPU fixtures)
+        run: python3 tests/deb_spconv_test.py
