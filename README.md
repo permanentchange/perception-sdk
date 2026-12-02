@@ -41,6 +41,20 @@ cmake --build build-consumer -j
 
 ## 真实 CenterPoint 构建与运行
 
+推荐使用根目录的两个安装脚本。先执行只读环境检查，再按需正常安装：
+
+```bash
+# x86_64 / RTX 4090
+bash install_x86_64.sh --check-only
+bash install_x86_64.sh
+
+# aarch64 / Jetson Orin
+bash install_orin.sh --check-only
+bash install_orin.sh
+```
+
+只执行对应平台的一组命令。参数可用环境变量覆盖；安装后默认执行 `source "$HOME/.local/perception-sdk/env.sh"` 使用对应依赖。脚本不自动安装系统包、不运行 CTest 或 GPU 验收。完整参数、手动构建方式和检查边界见 [BUILD_AND_RUN](docs/BUILD_AND_RUN.md)。
+
 依赖：CUDA、TensorRT 8.5+、yaml-cpp、匹配的 Protobuf/protoc，以及包含 `include/`、`parser/`、`lib/` 的配套 libspconv 分发目录。二进制、头文件与解析器必须来自匹配的分发版本；不自动下载依赖或模型。
 
 ```sh

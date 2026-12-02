@@ -15,7 +15,57 @@
 
 TensorRT 8.5+ 为当前代码接口要求，并非所有版本已实测；CUDA 11.7 / TRT 8.6 尚需复测。libspconv 的 CUDA 12.6 目录若是 12.8 的软链接，并不意味着有单独编译的 12.6 二进制。固定匹配的 parser、include、lib，记录依赖来源提交及 SHA256。构建依赖应位于独立分发目录；不要求任何其他感知SDK仓库或其构建产物。历史验证基线只在VALIDATION保留。
 
-## 2. 配置真实构建
+## 2. 平台安装脚本（推荐）
+
+从 SDK 仓库根目录执行。先准备独立的 libspconv 分发包以及对应 CUDA/TensorRT/Protobuf/yaml-cpp 开发环境。脚本默认使用此前实测的配置，不自动安装、升级或修改系统依赖。
+
+```bash
+# x86_64
+bash install_x86_64.sh --check-only
+bash install_x86_64.sh
+
+# Jetson Orin (aarch64)
+bash install_orin.sh --check-only
+bash install_orin.sh
+```
+
+仅执行对应平台的一组。两个脚本支持 `--help`、`--check-only` 和不带参数的正常安装。架构不符时立即退出并提示正确脚本；不会自动选择其他 CUDA 版本或 GPU 架构。
+
+`--check-only` 使用与安装相同的配置及隔离后的 PATH/LD_LIBRARY_PATH 检查实际指定的 nvcc、CMake/GCC/protoc、必要头文件和库路径、libspconv parser、Protobuf 版本宏；系统 yaml-cpp 文件未找到或 Protobuf 版本宏无法识别时给出警告，最终由 CMake 确认。它不创建构建目录、不配置 CMake、不编译、不安装、不运行 GPU 或推理测试；检查项失败返回 1，参数错误返回 2，检查成功返回 0。正常安装也先执行这些检查。路径/版本检查不是 ABI、动态链接或 GPU 可用性验收。
+
+参数集中在两个脚本开头，亦可用环境变量覆盖（路径请用绝对路径）：
+
+| 参数 | x86_64 默认值 | Orin 默认值 |
+|---|---|---|
+| SDK_ROOT | 当前目录 | 当前目录 |
+| CUDA_ROOT | /usr/local/cuda-12.8 | /usr/local/cuda-12.6 |
+| TRT_ROOT | $HOME/TensorRT-10.3.0.26 | /usr |
+| TRT_INCLUDE | $TRT_ROOT/include | $TRT_ROOT/include/aarch64-linux-gnu |
+| TRT_LIB | $TRT_ROOT/targets/x86_64-linux-gnu/lib | $TRT_ROOT/lib/aarch64-linux-gnu |
+| SPCONV_ROOT | $HOME/deps/libspconv | 同左 |
+| SPCONV_LIBRARY | $SPCONV_ROOT/lib/x86_64_cuda12.8/libspconv.so | $SPCONV_ROOT/lib/aarch64_cuda12.8/libspconv.so |
+| GPU_ARCH | 89 (RTX 4090) | 87 (Orin) |
+| JOBS | 8 | 4 |
+| BUILD_DIR | 自动生成 build-x86_64.* | 自动生成 build-orin.* |
+| INSTALL_PREFIX | $HOME/.local/perception-sdk | 同左 |
+| PROTOC | /usr/bin/protoc | 同左 |
+| PB_HEADERS | /usr/include | 同左 |
+| PB_LIB | /usr/lib/x86_64-linux-gnu/libprotobuf.so | /usr/lib/aarch64-linux-gnu/libprotobuf.so |
+
+例如：
+
+```bash
+CUDA_ROOT=/usr/local/cuda-12.6 \
+SPCONV_ROOT="$HOME/deps/libspconv" JOBS=4 \
+INSTALL_PREFIX="$HOME/perception-install" \
+bash install_orin.sh --check-only
+```
+
+去掉 `--check-only` 并保持相同环境变量即可安装。脚本使用 Release、严格警告、真实 CenterPoint 后端及测试/示例构建，不自动执行测试。默认采用独立的新构建目录，指定已有 BUILD_DIR 时请确保缓存与依赖路径匹配。默认安装前缀已存在时会更新对应文件；保留多个版本请选择不同前缀。
+
+安装后根据脚本打印的实际路径 source 安装目录中的 env.sh，手动执行需要的 ctest、ldd -r 和真实模型烟测；示例执行文件仍位于构建目录。
+
+### 手动配置真实构建
 
 在 SDK 仓库根目录执行。先将匹配的 libspconv 分发包独立部署到 `$HOME/deps/libspconv`（包含 `include/`、`parser/`、`lib/aarch64_cuda12.8/libspconv.so` 及原许可；不使用指向其他仓库的符号链接）。现有构建若引用其他位置的 libspconv，应先改用独立路径重新构建并通过 `ldd -r`，再移除原位置。下例为 Orin 系统路径：
 

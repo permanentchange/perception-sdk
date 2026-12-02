@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# Ubuntu 22.04 / x86_64 / RTX 4090: CUDA 12.8 + TensorRT 10.3.
+# Run from the perception-sdk checkout, or set SDK_ROOT explicitly.
+set -euo pipefail
+
+# ---- Command-line mode ----
+check_only=0
+case "${1:-}" in
+    --check-only) check_only=1 ;;
+    -h|--help)
+        printf 'Usage: bash install_x86_64.sh [--check-only]\n'
+        printf 'Override paths/build options using environment variables (see script header).\n'
+        exit 0 ;;
+    "") ;;
+    *) printf 'Unknown option: %s\n' "$1" >&2; exit 2 ;;
+esac
+if (( $# > 1 )); then
+    printf 'Expected at most one option: --check-only\n' >&2
+    exit 2
+fi
+host_arch="$(uname -m)"
+if [[ "$host_arch" != "x86_64" ]]; then
+    printf '[FAIL] install_x86_64.sh requires x86_64; detected %s.\n' "$host_arch" >&2
+    printf 'Use install_orin.sh on the other supported platform.\n' >&2
+    exit 1
+fi
+
+# ---- Customizable paths and build options ----
+SDK_ROOT="${SDK_ROOT:-$PWD}"
+CUDA_ROOT="${CUDA_ROOT:-/usr/local/cuda-12.8}"
+TRT_ROOT="${TRT_ROOT:-$HOME/TensorRT-10.3.0.26}"
+TRT_INCLUDE="${TRT_INCLUDE:-$TRT_ROOT/include}"
+TRT_LIB="${TRT_LIB:-$TRT_ROOT/targets/x86_64-linux-gnu/lib}"
+SPCONV_ROOT="${SPCONV_ROOT:-$HOME/deps/libspconv}"
+SPCONV_LIBRARY="${SPCONV_LIBRARY:-$SPCONV_ROOT/lib/x86_64_cuda12.8/libspconv.so}"
+GPU_ARCH="${GPU_ARCH:-89}"
+JOBS="${JOBS:-8}"
+INSTALL_PREFIX="${INSTALL_PREFIX:-$HOME/.local/perception-sdk}"
+PROTOC="${PROTOC:-/usr/bin/protoc}"
+PB_HEADERS="${PB_HEADERS:-/usr/include}"
+PB_LIB="${PB_LIB:-/usr/lib/x86_64-linux-gnu/libprotobuf.so}"
+
+# ---- Clean build environment ----
+SDK_ROOT="$(cd "$SDK_ROOT" && pwd)"
+INSTALL_PREFIX="$(realpath -m "$INSTALL_PREFIX")"
+export PATH="$CUDA_ROOT/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+RUNTIME_LIBS="$CUDA_ROOT/lib64:$CUDA_ROOT/targets/x86_64-linux/lib:$TRT_LIB:$TRT_ROOT/lib:$(dirname "$SPCONV_LIBRARY"):$(dirname "$PB_LIB"):/usr/lib/x86_64-linux-gnu"
+export LD_LIBRARY_PATH="$RUNTIME_LIBS"
+unset CMAKE_PREFIX_PATH CPATH CPLUS_INCLUDE_PATH C_INCLUDE_PATH LIBRARY_PATH
+
+# ---- Read-only preflight (also runs before normal installation) ----
+errors=0
+check_file() {
+    if [[ -f "$1" && -r "$1" ]]; then
+        printf '[OK]   %s\n' "$1"
+    else
+        printf '[FAIL] missing/unreadable file: %s\n' "$1" >&2
+        errors=$((errors + 1))
+    fi
+}
+check_tool() {
+    local version
+    if [[ -x "$1" ]] && version="$("$1" --version 2>&1)"; then
+        printf '[OK]   %s\n%s\n' "$1" "$version"
+    else
+        printf '[FAIL] cannot execute %s --version\n' "$1" >&2
+        errors=$((errors + 1))
+    fi
+}
+
+printf '\n===== Environment check =====\n'
+printf 'Platform: %s | GPU_ARCH=%s | JOBS=%s\n' "$host_arch" "$GPU_ARCH" "$JOBS"
+printf 'SDK_ROOT=%s\nCUDA_ROOT=%s\nTRT_INCLUDE=%s\nTRT_LIB=%s\n' "$SDK_ROOT" "$CUDA_ROOT" "$TRT_INCLUDE" "$TRT_LIB"
+printf 'SPCONV_ROOT=%s\nSPCONV_LIBRARY=%s\nPROTOC=%s\nPB_HEADERS=%s\nPB_LIB=%s\n' "$SPCONV_ROOT" "$SPCONV_LIBRARY" "$PROTOC" "$PB_HEADERS" "$PB_LIB"
+printf 'BUILD_DIR=%s\nINSTALL_PREFIX=%s\n' "${BUILD_DIR:-auto (created only for install)}" "$INSTALL_PREFIX"
+check_file "$SDK_ROOT/CMakeLists.txt"
+check_file "$SDK_ROOT/cmake/CenterPoint.cmake"
+check_tool /usr/bin/cmake
+check_tool /usr/bin/g++
+check_tool "$CUDA_ROOT/bin/nvcc"
+check_file "$CUDA_ROOT/include/cuda_runtime.h"
+check_file "$TRT_INCLUDE/NvInfer.h"
+check_file "$TRT_INCLUDE/NvInferVersion.h"
+check_file "$TRT_LIB/libnvinfer.so"
+check_file "$TRT_LIB/libnvinfer_plugin.so"
+if [[ -r "$TRT_INCLUDE/NvInferVersion.h" ]]; then
+    awk '/^#define NV_TENSORRT_(MAJOR|MINOR|PATCH|BUILD)[[:space:]]/ {print "       " $0}' "$TRT_INCLUDE/NvInferVersion.h"
+fi
+for relative in include/spconv/engine.hpp include/spconv/tensor.hpp \
+    parser/onnx-parser.cpp parser/onnx-parser.hpp \
+    parser/onnx/onnx-ml.proto parser/onnx/onnx-operators-ml.proto; do
+    check_file "$SPCONV_ROOT/$relative"
+done
+check_file "$SPCONV_LIBRARY"
+check_tool "$PROTOC"
+check_file "$PB_HEADERS/google/protobuf/stubs/common.h"
+check_file "$PB_LIB"
+# The tested Ubuntu 22.04 Protobuf headers expose a numeric version macro.
+# Report mismatches before CMake; CMake remains authoritative for other versions.
+if [[ -r "$PB_HEADERS/google/protobuf/stubs/common.h" && -x "$PROTOC" ]]; then
+    pb_number="$(awk '$1=="#define" && $2=="GOOGLE_PROTOBUF_VERSION" {print $3; exit}' "$PB_HEADERS/google/protobuf/stubs/common.h")"
+    if [[ "$pb_number" =~ ^[0-9]{1,9}$ ]]; then
+        pb_major=$((10#$pb_number / 1000000))
+        pb_minor=$((10#$pb_number / 1000 % 1000))
+        pb_patch=$((10#$pb_number % 1000))
+        expected_protoc="$pb_major.$pb_minor.$pb_patch"
+        if (( pb_major >= 4 )); then expected_protoc="$pb_minor.$pb_patch"; fi
+        actual_protoc="$("$PROTOC" --version 2>/dev/null || true)"
+        if [[ "$actual_protoc" == "libprotoc $expected_protoc" ]]; then
+            printf '[OK]   Protobuf headers and protoc match: %s.%s.%s\n' "$pb_major" "$pb_minor" "$pb_patch"
+        else
+            printf '[FAIL] Protobuf headers require protoc %s; got %s\n' "$expected_protoc" "$actual_protoc" >&2
+            errors=$((errors + 1))
+        fi
+    else
+        printf '[WARN] Protobuf header version not detected; CMake will check it.\n'
+    fi
+fi
+# Ubuntu package defaults. Other installations are resolved by CMake itself.
+if [[ -r /usr/include/yaml-cpp/yaml.h && -r /usr/lib/$host_arch-linux-gnu/libyaml-cpp.so ]]; then
+    printf '[OK]   System yaml-cpp development files\n'
+else
+    printf '[WARN] System yaml-cpp development files not found; ensure yaml-cpp CONFIG is available (Ubuntu: libyaml-cpp-dev).\n'
+fi
+if [[ ! "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
+    printf '[FAIL] JOBS must be a positive integer\n' >&2
+    errors=$((errors + 1))
+fi
+if (( errors > 0 )); then
+    printf '\nEnvironment check failed: %s error(s). No build or install started.\n' "$errors" >&2
+    exit 1
+fi
+printf '\nEnvironment preflight passed (path/version checks only).\n'
+if [[ "$check_only" == 1 ]]; then
+    printf 'Check only: no build directory created, no compilation, no installation.\n'
+    exit 0
+fi
+
+BUILD_DIR="${BUILD_DIR:-$(mktemp -d "$SDK_ROOT/build-x86_64.XXXXXX")}"
+BUILD_DIR="$(realpath -m "$BUILD_DIR")"
+
+# Explicitly prefer the matching system Protobuf headers over /usr/local.
+PB_INCLUDE="$BUILD_DIR/protobuf-include"
+mkdir -p "$PB_INCLUDE/google"
+ln -sfn "$PB_HEADERS/google/protobuf" "$PB_INCLUDE/google/protobuf"
+
+# ---- Configure, build, install ----
+cmake -S "$SDK_ROOT" -B "$BUILD_DIR" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_CXX_COMPILER=/usr/bin/g++ \
+    -DCMAKE_CXX_FLAGS="-isystem \"$PB_INCLUDE\"" \
+    -DCMAKE_CUDA_COMPILER="$CUDA_ROOT/bin/nvcc" \
+    -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++ \
+    -DCUDAToolkit_ROOT="$CUDA_ROOT" \
+    -DCMAKE_CUDA_ARCHITECTURES="$GPU_ARCH" \
+    -DPERCEPTION_BUILD_MOCK=OFF \
+    -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=ON \
+    -DPERCEPTION_BUILD_EXAMPLES=ON \
+    -DPERCEPTION_STRICT_WARNINGS=ON \
+    -DPERCEPTION_ENABLE_CONFIG_TESTS=ON \
+    -DBUILD_TESTING=ON \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DCMAKE_INSTALL_PREFIX="$INSTALL_PREFIX" \
+    -DTENSORRT_INCLUDE_DIR="$TRT_INCLUDE" \
+    -DTENSORRT_LIBRARY="$TRT_LIB/libnvinfer.so" \
+    -DTENSORRT_PLUGIN_LIBRARY="$TRT_LIB/libnvinfer_plugin.so" \
+    -DSPCONV_ROOT="$SPCONV_ROOT" \
+    -DSPCONV_LIBRARY="$SPCONV_LIBRARY" \
+    -DProtobuf_PROTOC_EXECUTABLE="$PROTOC" \
+    -DProtobuf_INCLUDE_DIR="$PB_INCLUDE" \
+    -DProtobuf_LIBRARY="$PB_LIB" \
+    -DProtobuf_LIBRARY_RELEASE="$PB_LIB"
+cmake --build "$BUILD_DIR" -j "$JOBS"
+cmake --install "$BUILD_DIR"
+
+# ---- Optional runtime environment for a new terminal ----
+# Source this file to select this installation and its matching dependencies.
+{
+    printf 'export LD_LIBRARY_PATH=%q\n' "$INSTALL_PREFIX/lib:$RUNTIME_LIBS"
+    printf 'export CMAKE_PREFIX_PATH=%q\n' "$INSTALL_PREFIX"
+    printf 'export PATH=%q:"$PATH"\n' "$CUDA_ROOT/bin:$TRT_ROOT/targets/x86_64-linux-gnu/bin:$TRT_ROOT/bin"
+} > "$INSTALL_PREFIX/env.sh"
+
+printf '\nBuild directory: %s\nInstall prefix: %s\n' "$BUILD_DIR" "$INSTALL_PREFIX"
+printf 'Runtime: source %q\n' "$INSTALL_PREFIX/env.sh"
+printf 'Manual tests: ctest --test-dir %q --output-on-failure\n' "$BUILD_DIR"
+printf 'Manual link check: ldd -r %q\n' "$INSTALL_PREFIX/lib/libperception.so"
