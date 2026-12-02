@@ -56,10 +56,12 @@ if (status.ok()) status = detector->Infer(frame, result);
 配置模板在 `models/bf1111/runtime.example.yaml`，必须填入真实标定。
 本版只支持冻结 BF1111 v1 执行契约。加载器核对 kind、架构、源契约 SHA256、
 所有语义段、execution_plan 顺序及连接、四个图的端口和资产哈希。
-本阶段锁定正式 release 的四个资产 SHA256，不能仅篡改 precision 字段载入 FP16 候选。
-未来重新构建的 Engine 需要显式审核并更新支持的 release 身份。
+四个资产的实际 SHA256 必须与 `model.yaml` 声明一致；SDK 不再硬编码某一次 Engine 构建的哈希。
+重新构建兼容的 FP32 Engine 后，随资产生成对应 Manifest 即可，无需修改 SDK 源码。
 TensorRT Engine 的实际名称、方向、Shape、类型、LINEAR/DEVICE 格式必须匹配。
-仅接受选定的 FP32 Engine，不加载 FP16 候选。稀疏网络由 libspconv 单独加载。
+Manifest 必须声明 FP32、禁用 TF32 且 `numerically_validated: true`；
+这些声明及加载检查不替代实际数值验收，不应将 FP16 候选标记为 FP32。
+稀疏网络由 libspconv 单独加载。
 相对路径从 Manifest 所在目录解析；拒绝路径越界。
 
 * 点云：Host/HostPinned、Float32 命名字段 `x,y,z,intensity,has_intensity`；
@@ -146,8 +148,8 @@ Xtreme1 的无效扫描占位点可能含 NaN XYZ；准备工具只删除 XYZ �
 
 两个 Xtreme1 样本没有附带真值标注，此测试只覆盖真实文件读取、多相机几何、
 GPU 完整推理、0.05 置信度过滤与输出。不能据此声称已完成 mAP 或模型精度验收。
-若因冻结 Engine SHA256 身份不符而加载失败，需要重新审核部署资产，
-不能篡改模型 SHA 或禁用验证绕过。
+若资产 SHA256 与 Manifest 不符，检查文件与部署包是否匹配；
+本测试不要求 Engine 与历史构建的二进制哈希相同。
 
 ## 真实原始输入示例和验证
 
