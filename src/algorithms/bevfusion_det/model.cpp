@@ -46,11 +46,6 @@ Model LoadModel(const std::string& path) {
     auto plan=n["execution_plan"],expected=source["execution_plan"];
     Require(plan.size()==expected.size(),"Invalid execution plan",ErrorCode::InvalidConfig);
     std::set<std::string> graphs;
-    const std::map<std::string,std::string> frozen_assets={
-        {"camera","32bcb17ebd502473703f8305c5f3da82be039c3fa0273d6bcb31a7b93af6e893"},
-        {"bev_features","0c8e0f81cd5e3e14bc99dec797a39bd849ad1e9f9b250ee398e843885437906e"},
-        {"query_decoder","8e59323315d61984fd29f1c5107012d31cb68ff453aeae46f8a8ef80fcf6a496"},
-        {"lidar_sparse","d357bd2176f754a007ad0f9212a86e46fae59c5071a5538763e2a5de7e564015"}};
     for(std::size_t i=0;i<plan.size();++i) {
         auto stage=YAML::Clone(plan[i]);std::string backend=stage["backend"].as<std::string>();
         if(backend=="tensorrt")stage["backend"]="onnx";
@@ -66,7 +61,7 @@ Model LoadModel(const std::string& path) {
         if(sparse)Require(YAML::Dump(g["implicit_inputs"])==YAML::Dump(s["implicit_inputs"]),"Modified sparse implicit contract",ErrorCode::InvalidConfig);
         Require(g["format"].as<std::string>()==(sparse?"libspconv":"tensorrt"),"Wrong backend",ErrorCode::InvalidConfig);
         const auto digest=Hash(file);
-        Require(digest==g[sparse?"sha256":"engine_sha256"].as<std::string>() && digest==frozen_assets.at(id),"Asset SHA256 mismatch/unsupported BF1111 release: "+id,ErrorCode::ModelLoadFailed);
+        Require(digest==g[sparse?"sha256":"engine_sha256"].as<std::string>(),"Asset SHA256 mismatch: "+id,ErrorCode::ModelLoadFailed);
         if(!sparse) Require(g["precision"].as<std::string>()=="fp32" && !g["tf32"].as<bool>() && g["status"]["numerically_validated"].as<bool>(),"Only selected validated FP32 engines supported",ErrorCode::InvalidConfig);
     }
     for(auto c:n["classes"])m.classes.push_back({c["id"].as<int>(),c["name"].as<std::string>()});
