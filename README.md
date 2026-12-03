@@ -1,6 +1,6 @@
 # Perception SDK
 
-C++17 原生感知推理库，支持 Ubuntu 22.04 / NVIDIA GPU（x86_64、Jetson Orin）。当前源码版本为 **0.2.0**，公开库为 `libperception.so`。GPU 模型和 TensorRT Engine 均由使用者提供，不随 SDK 打包。
+C++17 原生感知推理库，支持 Ubuntu 22.04 / NVIDIA GPU（x86_64、Jetson Orin）。当前源码版本为 **0.3.0**，公开库为 `libperception.so`。GPU 模型和 TensorRT Engine 均由使用者提供，不随 SDK 打包。
 
 | 后端 | 输入 | 输出 | 状态 |
 |---|---|---|---|
@@ -48,7 +48,7 @@ perception-sdk-version --version
 - [TensorRT 离线工具](docs/TENSORRT_TOOLS.md)：在目标 GPU 构建、检查和验证 Engine。
 - [Profiling / Benchmark](docs/BENCHMARK.md)：测量完整 `Infer`，生成 JSON/CSV 报告。
 
-业务应用通过 `find_package(Perception 0.2.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)` 或 `COMPONENTS BEVFusionDet` 选择真实后端，并链接 `Perception::perception`。示例见 `examples/minimal_centerpoint/` 和 `examples/bevfusion_det/`。
+业务应用通过 `find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)` 或 `COMPONENTS BEVFusionDet` 选择真实后端，并链接 `Perception::perception`。示例见 `examples/minimal_centerpoint/` 和 `examples/bevfusion_det/`。
 
 ## 开发与验证
 

@@ -75,7 +75,7 @@ ctest --test-dir build-empty --output-on-failure
 应用端 CMake：
 
 ~~~cmake
-find_package(Perception 0.2.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)
+find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)
 target_link_libraries(your_app PRIVATE Perception::perception)
 ~~~
 

@@ -1,6 +1,6 @@
 # DEB 打包和发布
 
-DEB 在目标平台本机编译，生成 `perception-sdk_0.2.0-1_<arch>.deb`（SDK 版本由根 CMakeLists.txt 决定，`DEB_REVISION` 默认 1）。只支持真实后端，不支持 Mock 或 no-backend 的正式打包。
+DEB 在目标平台本机编译，生成 `perception-sdk_0.3.0-1_<arch>.deb`（SDK 版本由根 CMakeLists.txt 决定，`DEB_REVISION` 默认 1）。只支持真实后端，不支持 Mock 或 no-backend 的正式打包。
 
 ## 构建 DEB
 
@@ -24,7 +24,7 @@ bash install_orin.sh --package
 ## 检查与安装
 
 ~~~bash
-DEB="$PWD/dist/perception-sdk_0.2.0-1_$(dpkg --print-architecture).deb"
+DEB="$PWD/dist/perception-sdk_0.3.0-1_$(dpkg --print-architecture).deb"
 dpkg-deb -f "$DEB" Package Version Architecture Depends
 dpkg-deb -c "$DEB"
 sha256sum "$DEB"

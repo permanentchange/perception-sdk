@@ -116,4 +116,4 @@ perception::DetectionResult output;
 if (status.ok()) status = detector->Infer(cloud, output); // cloud: 已准备的 PointCloudView
 ~~~
 
-独立工程使用 `find_package(Perception 0.2.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)`，链接 `Perception::perception`，完整示例在 `examples/minimal_centerpoint/`。输入借用、结果拥有，失败不覆盖旧结果，检测类别通过 `object_classes()` 查询。长序列与参考对照可用 `tools/benchmark_centerpoint_voxel.py`、`tools/compare_detections.py`。
+独立工程使用 `find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)`，链接 `Perception::perception`，完整示例在 `examples/minimal_centerpoint/`。输入借用、结果拥有，失败不覆盖旧结果，检测类别通过 `object_classes()` 查询。长序列与参考对照可用 `tools/benchmark_centerpoint_voxel.py`、`tools/compare_detections.py`。

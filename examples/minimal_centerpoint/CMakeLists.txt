@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 project(MinimalCenterPoint LANGUAGES CXX)
 
 # This example requires a real installed backend, never Mock or no-backend.
-find_package(Perception 0.2.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)
+find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)
 
 add_executable(minimal_centerpoint main.cpp)
 target_compile_features(minimal_centerpoint PRIVATE cxx_std_17)

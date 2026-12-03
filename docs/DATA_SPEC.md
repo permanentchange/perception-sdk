@@ -1,6 +1,6 @@
 # 公共数据标准
 
-版本：0.2.0。声明见 `include/perception/types/`。本文定义数据表达；BEVFusion 与 GRAE 的模型语义仍需实测。
+版本：0.3.0。声明见 `include/perception/types/`。本文定义数据表达；BEVFusion 与 GRAE 的模型语义仍需实测。
 
 ## 1. 时间、参考系与基础几何
 
