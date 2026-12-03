@@ -6,7 +6,7 @@
 
 | 标记 | 含义 | 具体例子 |
 |---|---|---|
-| `[SDK API]` | 已安装 SDK 头文件声明的类型、函数或接口方法；外部可直接依赖 | `perception::BEVFusionDetConfig`、`perception::LoadBEVFusionDetConfig`、`perception::CreateBEVFusionDet`、`IBEVFusionDet::Infer`、`FrameBundle`、`DetectionResult`、`Status` |
+| `[SDK API]` | 已安装 SDK 头文件声明的类型、函数或接口方法；外部可直接依赖 | `perception::BEVFusionDetConfig`、`perception::LoadBEVFusionDetConfig`、`perception::CreateBEVFusionDet`、`perception::CreateCenterPointVoxel`、`IBEVFusionDet::Infer`、`FrameBundle`、`DetectionResult`、`Status` |
 | `[EXAMPLE ONLY]` | 仓库示例定义的函数、结构体或测试策略；**不**属于 SDK | `bevfusion_example::OwnedFrame`、`LoadPreparedFrame`、`OwnedFrame::View`、`Require`、`PrintDetections`、`perception::example::ReadPcd`、`RunBenchmark` |
 | `[APP INTEGRATION]` | 外部业务通常需要替换或实现的部分 | 同步的传感器输入、点云坐标转换、RGB 数据源、ROS/网络发布、进程监管及背压策略 |
 
