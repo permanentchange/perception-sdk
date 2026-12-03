@@ -16,6 +16,8 @@ struct CudaSparseDepth::Impl {
     PinnedBytes host_counts;
     std::size_t capacity{0};
     int last_count{0};
+    int prepared_count{-1};
+    std::size_t scan_bytes{0};
     void Reserve(int n) {
         if(std::size_t(n)<=capacity)return;
         const auto next=std::max(std::size_t(n),std::min<std::size_t>(10000000,capacity+capacity/2));
@@ -40,6 +42,20 @@ CudaSparseDepth::CudaSparseDepth(const StaticCameraPlan& plan,cudaStream_t strea
     } catch(...) {(void)cudaStreamSynchronize(stream);throw;}
 }
 CudaSparseDepth::~CudaSparseDepth()=default;
+void CudaSparseDepth::Prepare(int n,cudaStream_t stream) {
+    Require(n>=0&&n<=10000000,"Invalid sparse depth point count");
+    auto& w=*impl_;
+    if(w.prepared_count==n)return;
+    // Invalidate first so a failed resize/query cannot leave a stale fast path.
+    w.prepared_count=-1;
+    if(n && std::any_of(w.enabled.begin(),w.enabled.end(),[](bool b){return b;})) {
+        w.Reserve(n);
+        std::size_t bytes=0;
+        CP_CUDA(pointops::Scan(nullptr,bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
+        w.temp.Reserve(bytes);w.scan_bytes=bytes;
+    }
+    w.prepared_count=n;
+}
 void CudaSparseDepth::Forward(const float* points,int n,float* out,std::size_t size,
                               cudaStream_t stream,profiling::GpuProfiler* profile) {
     Require(n>=0&&n<=10000000&&(!n||points),"Invalid sparse depth point buffer");
@@ -47,12 +63,8 @@ void CudaSparseDepth::Forward(const float* points,int n,float* out,std::size_t s
     auto& w=*impl_;
     try {
         const bool active=n && std::any_of(w.enabled.begin(),w.enabled.end(),[](bool b){return b;});
-        std::size_t scan_bytes=0;
-        if(active) {
-            w.Reserve(n);
-            CP_CUDA(pointops::Scan(nullptr,scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
-            w.temp.Reserve(scan_bytes);
-        }
+        Prepare(n,stream);
+        std::size_t scan_bytes=w.scan_bytes;
         auto start=[&](const char* name){return profile?profile->Start(name,stream):-1;};
         auto stop=[&](int token){if(profile)profile->Stop(token,stream);CP_CUDA(cudaPeekAtLastError());};
         int token=start("sparse_depth_clear");
