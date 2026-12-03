@@ -1,4 +1,5 @@
 #include "sparse_depth_kernels.hpp"
+#include "ops/cuda/stable_compact.cuh"
 #include <cuda_runtime.h>
 #include <cstddef>
 
@@ -30,8 +31,8 @@ __global__ void project(const float* points,int n,int camera,const Projection* m
 __global__ void compact(int n,const int* pixels,const float* depths,const int* keep,
                         const int* prefix,int* out_pixels,float* out_depth,int* count) {
     const int i=blockIdx.x*blockDim.x+threadIdx.x;if(i>=n)return;
-    if(i==n-1)*count=prefix[i];
-    if(keep[i]){out_pixels[prefix[i]-1]=pixels[i];out_depth[prefix[i]-1]=depths[i];}
+    const int slot=gpu::ops::StableCompactSlot(i,n,keep,prefix,count);
+    if(slot>=0){out_pixels[slot]=pixels[i];out_depth[slot]=depths[i];}
 }
 __global__ void scatter(int bound,const int* pixels,const float* depths,const int* count,float* out) {
     // Keep the original four writes per thread and overwrite semantics. Extra

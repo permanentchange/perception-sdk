@@ -19,6 +19,25 @@ class ArchitectureBoundaryTest(unittest.TestCase):
         self.assertIn('#include "common/cuda.hpp"', center)
         self.assertIn("using ::perception::gpu::DeviceBytes", center)
 
+    def test_scan_and_stable_compact_are_private_shared_primitives(self) -> None:
+        scan = self.read("src/ops/cuda/scan.cu")
+        compact = self.read("src/ops/cuda/stable_compact.cuh")
+        self.assertIn("cub::DeviceScan::InclusiveSum", scan)
+        self.assertIn("namespace perception::gpu::ops", compact)
+        self.assertIn("StableCompactSlot", compact)
+        for name in ("voxelize.cpp", "sparse_depth.cpp"):
+            impl = self.read("src/algorithms/bevfusion_det/" + name)
+            self.assertIn('#include "ops/cuda/scan.hpp"', impl)
+            self.assertIn("gpu::ops::InclusiveSumI32(", impl)
+            self.assertNotIn("pointops::Scan(", impl)
+        for name in ("voxelize.cu", "sparse_depth.cu"):
+            impl = self.read("src/algorithms/bevfusion_det/" + name)
+            self.assertIn('#include "ops/cuda/stable_compact.cuh"', impl)
+            self.assertIn("gpu::ops::StableCompactSlot(", impl)
+        cmake = self.read("cmake/BEVFusionDet.cmake")
+        self.assertIn("CudaOps.cmake", cmake)
+        self.assertIn("$<TARGET_OBJECTS:perception_cuda_ops>", cmake)
+
     def test_algorithm_sources_do_not_include_other_algorithm_gpu_impl(self) -> None:
         root = ROOT / "src" / "algorithms" / "bevfusion_det"
         for path in root.iterdir():

@@ -1,4 +1,5 @@
 include(${CMAKE_CURRENT_LIST_DIR}/GpuDependencies.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/CudaOps.cmake)
 find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 file(STRINGS "${TENSORRT_INCLUDE_DIR}/NvInferVersion.h" bf_trt_major_line REGEX "^#define[ \t]+NV_TENSORRT_MAJOR[ \t]+[0-9]+")
 file(STRINGS "${TENSORRT_INCLUDE_DIR}/NvInferVersion.h" bf_trt_minor_line REGEX "^#define[ \t]+NV_TENSORRT_MINOR[ \t]+[0-9]+")
@@ -39,7 +40,8 @@ target_link_libraries(bevfusion_det_backend PRIVATE ${yaml_target} Eigen3::Eigen
 target_compile_options(bevfusion_det_backend PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off>)
 set_target_properties(bevfusion_det_backend PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_VISIBILITY_PRESET hidden)
 target_sources(perception PRIVATE $<TARGET_OBJECTS:bevfusion_det_ops> $<TARGET_OBJECTS:bevfusion_det_backend>
-    $<TARGET_OBJECTS:bevfusion_det_image_preprocess> $<TARGET_OBJECTS:bevfusion_det_voxelization>)
+    $<TARGET_OBJECTS:bevfusion_det_image_preprocess> $<TARGET_OBJECTS:bevfusion_det_voxelization>
+    $<TARGET_OBJECTS:perception_cuda_ops>)
 # Use the common DEB-safe libspconv target for either or both GPU backends.
 # The vendor binary can lack a SONAME; raw-path linking can break installed ELF.
 if(PERCEPTION_ENABLE_DEB)
@@ -62,8 +64,16 @@ if(PERCEPTION_BUILD_EXAMPLES)
     target_link_libraries(bevfusion_det_demo PRIVATE perception ${yaml_target} JPEG::JPEG CUDA::cudart)
 endif()
 if(BUILD_TESTING)
+    add_executable(perception_cuda_ops_test tests/cuda_ops.cu $<TARGET_OBJECTS:perception_cuda_ops>)
+    perception_cpp(perception_cuda_ops_test)
+    target_link_libraries(perception_cuda_ops_test PRIVATE CUDA::cudart)
+    set_target_properties(perception_cuda_ops_test PROPERTIES
+        CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_VISIBILITY_PRESET hidden)
+    add_test(NAME cuda_ops COMMAND perception_cuda_ops_test)
+    set_tests_properties(cuda_ops PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
     add_executable(bevfusion_det_module_probe tools/bevfusion_det_module_probe.cpp
-        src/algorithms/bevfusion_det/module_probe.cpp $<TARGET_OBJECTS:perception_profiling> $<TARGET_OBJECTS:bevfusion_det_ops> $<TARGET_OBJECTS:bevfusion_det_backend> $<TARGET_OBJECTS:bevfusion_det_image_preprocess> $<TARGET_OBJECTS:bevfusion_det_voxelization>)
+        src/algorithms/bevfusion_det/module_probe.cpp $<TARGET_OBJECTS:perception_profiling> $<TARGET_OBJECTS:bevfusion_det_ops> $<TARGET_OBJECTS:bevfusion_det_backend> $<TARGET_OBJECTS:bevfusion_det_image_preprocess> $<TARGET_OBJECTS:bevfusion_det_voxelization>
+        $<TARGET_OBJECTS:perception_cuda_ops>)
     perception_cpp(bevfusion_det_module_probe)
     # The diagnostic-only source directly includes Eigen and vendor parser/engine headers.
     target_include_directories(bevfusion_det_module_probe SYSTEM PRIVATE ${TENSORRT_INCLUDE_DIR} ${SPCONV_ROOT}/include ${parser_dir})
@@ -88,7 +98,7 @@ if(BUILD_TESTING)
     set_tests_properties(bevfusion_det_image_preprocess PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
     add_executable(bevfusion_det_voxelization_test tests/bevfusion_det_voxelization.cpp
         $<TARGET_OBJECTS:bevfusion_det_ops> $<TARGET_OBJECTS:bevfusion_det_voxelization>
-        $<TARGET_OBJECTS:perception_profiling>)
+        $<TARGET_OBJECTS:perception_cuda_ops> $<TARGET_OBJECTS:perception_profiling>)
     perception_cpp(bevfusion_det_voxelization_test)
     target_link_libraries(bevfusion_det_voxelization_test PRIVATE Eigen3::Eigen CUDA::cudart)
     target_compile_options(bevfusion_det_voxelization_test PRIVATE -ffp-contract=off)
@@ -96,7 +106,7 @@ if(BUILD_TESTING)
     set_tests_properties(bevfusion_det_voxelization PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
     add_executable(bevfusion_det_sparse_depth_test tests/bevfusion_det_sparse_depth.cpp
         $<TARGET_OBJECTS:bevfusion_det_ops> $<TARGET_OBJECTS:bevfusion_det_voxelization>
-        $<TARGET_OBJECTS:perception_profiling>)
+        $<TARGET_OBJECTS:perception_cuda_ops> $<TARGET_OBJECTS:perception_profiling>)
     perception_cpp(bevfusion_det_sparse_depth_test)
     target_link_libraries(bevfusion_det_sparse_depth_test PRIVATE Eigen3::Eigen CUDA::cudart)
     target_compile_options(bevfusion_det_sparse_depth_test PRIVATE -ffp-contract=off)

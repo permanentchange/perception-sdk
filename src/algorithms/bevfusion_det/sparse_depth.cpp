@@ -1,6 +1,6 @@
 #include "sparse_depth.hpp"
 #include "sparse_depth_kernels.hpp"
-#include "voxelize_kernels.hpp"
+#include "ops/cuda/scan.hpp"
 #include "static_plan.hpp"
 #include "gpu_profiling.hpp"
 #include "common/cuda.hpp"
@@ -51,7 +51,7 @@ void CudaSparseDepth::Prepare(int n,cudaStream_t stream) {
     if(n && std::any_of(w.enabled.begin(),w.enabled.end(),[](bool b){return b;})) {
         w.Reserve(n);
         std::size_t bytes=0;
-        PERCEPTION_CUDA(pointops::Scan(nullptr,bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
+        PERCEPTION_CUDA(gpu::ops::InclusiveSumI32(nullptr,bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
         w.temp.Reserve(bytes);w.scan_bytes=bytes;
     }
     w.prepared_count=n;
@@ -80,7 +80,7 @@ void CudaSparseDepth::Forward(const float* points,int n,float* out,std::size_t s
             token=start("sparse_depth_projection");
             depthops::Project(points,n,c,w.params.as<depthops::Projection>(),w.pixels.as<int>(),w.depths.as<float>(),w.flags.as<int>(),stream);stop(token);
             token=start("sparse_depth_compact");
-            PERCEPTION_CUDA(pointops::Scan(w.temp.data(),scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
+            PERCEPTION_CUDA(gpu::ops::InclusiveSumI32(w.temp.data(),scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
             depthops::Compact(n,w.pixels.as<int>(),w.depths.as<float>(),w.flags.as<int>(),w.prefix.as<int>(),px,ds,count,stream);stop(token);
             token=start("sparse_depth_scatter");
             depthops::Scatter(n,px,ds,count,out,stream);stop(token);

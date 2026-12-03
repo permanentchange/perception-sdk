@@ -18,6 +18,7 @@
 - `include/perception/` 公开工厂、纯 C++ 数据类型和同步接口。CUDA/TensorRT 不进入公共头文件或 ABI。
 - `src/algorithms/centerpoint_voxel/` 与 `src/algorithms/bevfusion_det/` 相互独立，不包含对方的私有头文件。体素采样、图像预处理、模型连接及后处理属于具体算法。
 - `src/common/cuda.hpp` 仅提供设备作用域、设备/页锁定内存和 CUDA 错误封装，不提供算法框架。
+- `src/ops/cuda/` 提供**仅限内部**的通用 CUDA 机制：CUB InclusiveScan 与基于 keep flag/prefix 的稳定 Compact 输出索引。其 CUDA Object Library 仅在需要的后端内部链接，不导出 SDK ABI；点云、深度的 payload Scatter、过滤和模型数值规则仍归算法所有。
 - BEVFusionDet 的 `engine.cpp` 负责 TensorRT 固定端口约束，`runtime.cpp` 负责 Detector 生命周期与 Infer 编排；`branch_schedule.hpp` 管理实例私有双 Stream 和融合 Event；`module_probe.cpp` 仅构建诊断工具。
 - `tools/` 与 `examples/` 负责离线准备、测量、参考对照和接入演示，不是运行时依赖。
 

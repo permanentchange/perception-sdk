@@ -10,7 +10,6 @@ inline constexpr int kFirstLayerCells=21*160*240;
 inline constexpr int kCapacityWords=(kFirstLayerCells+31)/32;
 struct Metadata { int points,voxels,active; unsigned errors; };
 // CUB wrappers use the CUDA-toolkit-supplied headers, no runtime dependency.
-cudaError_t Scan(void*,std::size_t&,const int*,int*,int,cudaStream_t);
 cudaError_t Sort(void*,std::size_t&,const std::uint32_t*,std::uint32_t*,
                  const int*,int*,int,cudaStream_t);
 void Classify(const float*,int,int*,std::uint32_t*,int*,Metadata*,cudaStream_t);

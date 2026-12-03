@@ -1,12 +1,9 @@
 #include "voxelize_kernels.hpp"
+#include "ops/cuda/stable_compact.cuh"
 #include <cuda_fp16.h>
 #include <cub/device/device_radix_sort.cuh>
-#include <cub/device/device_scan.cuh>
 
 namespace perception::bevfusion_det::pointops {
-cudaError_t Scan(void* temp,std::size_t& bytes,const int* in,int* out,int n,cudaStream_t s) {
-    return cub::DeviceScan::InclusiveSum(temp,bytes,in,out,n,s);
-}
 cudaError_t Sort(void* temp,std::size_t& bytes,const std::uint32_t* kin,std::uint32_t* kout,
                  const int* vin,int* vout,int n,cudaStream_t s) {
     // Stable: equal voxel keys retain original point order.
@@ -31,8 +28,8 @@ __global__ void classify(const float* points,int n,int* keep,std::uint32_t* keys
 __global__ void compact(const float* points,int n,const int* keep,const int* prefix,
                         float* out,Metadata* meta) {
     const int i=blockIdx.x*blockDim.x+threadIdx.x;if(i>=n)return;
-    if(i==n-1)meta->points=prefix[i];
-    if(keep[i])for(int c=0;c<5;++c)out[std::size_t(prefix[i]-1)*5+c]=points[std::size_t(i)*5+c];
+    const int slot=gpu::ops::StableCompactSlot(i,n,keep,prefix,&meta->points);
+    if(slot>=0)for(int c=0;c<5;++c)out[std::size_t(slot)*5+c]=points[std::size_t(i)*5+c];
 }
 __global__ void mark_first(int n,const std::uint32_t* keys,const int* ids,int* flags,int* starts) {
     const int i=blockIdx.x*blockDim.x+threadIdx.x;if(i>=n)return;

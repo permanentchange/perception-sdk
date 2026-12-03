@@ -1,5 +1,6 @@
 #include "voxelize.hpp"
 #include "voxelize_kernels.hpp"
+#include "ops/cuda/scan.hpp"
 #include "ops.hpp"
 #include "gpu_profiling.hpp"
 #include "common/cuda.hpp"
@@ -53,7 +54,7 @@ DeviceVoxels CudaVoxelizer::Forward(const PointCloudView& cloud,cudaStream_t str
     try {
         w.Reserve(cloud.point_count);
         std::size_t scan_bytes=0,sort_bytes=0;
-        PERCEPTION_CUDA(pointops::Scan(nullptr,scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
+        PERCEPTION_CUDA(gpu::ops::InclusiveSumI32(nullptr,scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
         PERCEPTION_CUDA(pointops::Sort(nullptr,sort_bytes,w.keys_in.as<std::uint32_t>(),w.keys_out.as<std::uint32_t>(),
                               w.ids_in.as<int>(),w.ids_out.as<int>(),n,stream));
         w.temp.Reserve(std::max(scan_bytes,sort_bytes));
@@ -77,14 +78,14 @@ DeviceVoxels CudaVoxelizer::Forward(const PointCloudView& cloud,cudaStream_t str
         pointops::Classify(w.input.as<float>(),n,w.flags.as<int>(),w.keys_in.as<std::uint32_t>(),w.ids_in.as<int>(),meta,stream);
         stop(token);
         token=start("points_compact");
-        PERCEPTION_CUDA(pointops::Scan(w.temp.data(),scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
+        PERCEPTION_CUDA(gpu::ops::InclusiveSumI32(w.temp.data(),scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
         pointops::Compact(w.input.as<float>(),n,w.flags.as<int>(),w.prefix.as<int>(),w.points.as<float>(),meta,stream);stop(token);
         token=start("voxel_group");
         PERCEPTION_CUDA(pointops::Sort(w.temp.data(),sort_bytes,w.keys_in.as<std::uint32_t>(),w.keys_out.as<std::uint32_t>(),
                               w.ids_in.as<int>(),w.ids_out.as<int>(),n,stream));
         PERCEPTION_CUDA(cudaMemsetAsync(w.flags.data(),0,cloud.point_count*4,stream));
         pointops::MarkFirst(n,w.keys_out.as<std::uint32_t>(),w.ids_out.as<int>(),w.flags.as<int>(),w.starts.as<int>(),stream);
-        PERCEPTION_CUDA(pointops::Scan(w.temp.data(),scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));stop(token);
+        PERCEPTION_CUDA(gpu::ops::InclusiveSumI32(w.temp.data(),scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));stop(token);
         token=start("voxel_vfe");
         pointops::MakeVoxels(w.input.as<float>(),n,w.keys_out.as<std::uint32_t>(),w.ids_out.as<int>(),w.flags.as<int>(),
                             w.prefix.as<int>(),w.starts.as<int>(),w.means.as<float>(),w.features.data(),w.coors.as<int>(),
