@@ -3,6 +3,7 @@
 #include "static_plan.hpp"
 #include "workspace.hpp"
 #include "image_preprocess.hpp"
+#include "voxelize.hpp"
 #include "gpu_profiling.hpp"
 #include "algorithms/centerpoint_voxel/gpu.hpp"
 #include <NvInfer.h>
@@ -101,8 +102,9 @@ class Detector final : public IBEVFusionDet {
     cudaStream_t stream{nullptr};
     std::unique_ptr<Engine> camera,bev,query;
     std::unique_ptr<CudaImagePreprocessor> image_preprocessor;
+    std::unique_ptr<CudaVoxelizer> voxelizer;
     std::shared_ptr<spconv::Engine> sparse;
-    DeviceBytes voxel_features,indices,pixels,depths,pool_ids,pool_starts,pool_ranks;
+    DeviceBytes pixels,depths,pool_ids,pool_starts,pool_ranks;
     std::uint64_t calls{0};bool invalid{false},lost{false};
     fs::path diagnostic;
     void Drain() noexcept {
@@ -111,7 +113,7 @@ class Detector final : public IBEVFusionDet {
     void Save(const std::string& name,const std::vector<float>& v,const std::vector<std::int64_t>& shape) {if(!diagnostic.empty())SaveNpy(diagnostic/(name+".npy"),v.data(),shape,"<f4");}
     void SaveEngine(Engine& e) {if(diagnostic.empty())return;for(auto& item:e.ports)if(!item.second.input){auto v=e.Download(item.first,stream);Save(item.first,v,item.second.shape);}}
     void Clear() noexcept {
-        try {DeviceScope d(config.device_id);if(stream)(void)cudaStreamSynchronize(stream);query.reset();bev.reset();image_preprocessor.reset();camera.reset();sparse.reset();if(stream)(void)cudaStreamDestroy(stream);stream=nullptr;}catch(...){}
+        try {DeviceScope d(config.device_id);if(stream)(void)cudaStreamSynchronize(stream);query.reset();bev.reset();image_preprocessor.reset();camera.reset();sparse.reset();voxelizer.reset();if(stream)(void)cudaStreamDestroy(stream);stream=nullptr;}catch(...){}
     }
 public:
     Detector(const BEVFusionDetConfig& c,Model m):config(c),model(std::move(m)) {
@@ -158,6 +160,7 @@ public:
             sparse=spconv::load_engine_from_onnx(model.files.at("lidar_sparse"),spconv::Precision::Float16,false,false,false,10000,stream);
             Require(sparse && sparse->num_input()==1 && sparse->num_output()==1,"Sparse load failed",ErrorCode::ModelLoadFailed);
             image_preprocessor=std::make_unique<CudaImagePreprocessor>(camera_plan,stream);
+            voxelizer=std::make_unique<CudaVoxelizer>();
             // Static camera mask and pooling topology are uploaded once per instance.
             camera->Upload("camera_mask",camera_plan.mask.data(),stream);
             const auto& plan=camera_plan.pool;
@@ -204,51 +207,47 @@ public:
                 Require(aligned(im->timestamp_ns) && im->timestamp_ns>=0,"Camera timestamp mismatch: "+id);
             }
             image_preprocessor->Validate(images);
-            cpu.Next("voxelization_vfe");
-            const auto& vox=Voxelize(frame.point_cloud,workspace.voxel);
-            cpu.Next("sparse_capacity_check");
-            CheckSparseCapacity(vox,workspace.sparse_capacity);
+            cpu.Next("voxelization_vfe_submit_wait");
+            // GPU validation/VFE drains internally before returning metadata.
+            // Bad input remains retryable; no network work has been submitted.
+            const auto vox=voxelizer->Forward(frame.point_cloud,stream,&profile);
             cpu.Next("image_preprocess_submit");
             diagnostic.clear();++calls;
             if(!config.diagnostic_directory.empty()) {
                 diagnostic=fs::path(config.diagnostic_directory)/("infer_"+std::to_string(calls));
                 Require(!fs::exists(diagnostic),"Diagnostic directory already exists",ErrorCode::InvalidArgument);fs::create_directories(diagnostic);
             }
-            // Validate inputs/capacity before submission. Image crops, filters
-            // and normalization execute on the existing inference stream.
             submitted=true;
             auto& image_port=camera->ports.at("images");
             image_preprocessor->Forward(images,image_port.storage.as<float>(),image_port.bytes/4,stream,&profile);
             if(!diagnostic.empty()) {
                 camera->Download("images",workspace.diagnostic_images,stream);
                 Save("images",workspace.diagnostic_images,{5,3,224,384});
+                auto& snapshot=workspace.diagnostic_voxels;voxelizer->Download(vox,snapshot,stream);
+                Save("points",snapshot.points,{vox.point_count,5});
+                Save("voxel_features",snapshot.means,{vox.voxel_count,5});
+                SaveNpy(diagnostic/"coors.npy",snapshot.coors.data(),{vox.voxel_count,4},"<i4");
+                SaveNpy(diagnostic/"num_points.npy",snapshot.counts.data(),{vox.voxel_count},"<i4");
+                Save("camera_mask",mask,{5});
             }
-            cpu.Next("voxel_prepare_h2d_submit");
-            Save("points",vox.points,{static_cast<std::int64_t>(vox.points.size()/5),5});
-            Save("voxel_features",vox.means,{static_cast<std::int64_t>(vox.counts.size()),5});
-            Save("camera_mask",mask,{5});
-            if(!diagnostic.empty()){SaveNpy(diagnostic/"coors.npy",vox.coors.data(),{static_cast<std::int64_t>(vox.counts.size()),4},"<i4");SaveNpy(diagnostic/"num_points.npy",vox.counts.data(),{static_cast<std::int64_t>(vox.counts.size())},"<i4");}
-            auto& half=workspace.half_voxels;half.resize(vox.means.size());
-            for(std::size_t i=0;i<half.size();++i)half[i]=Eigen::half(vox.means[i]);
-            voxel_features.Reserve(half.size()*2);indices.Reserve(vox.coors.size()*4);
-            int gpu=profile.Start("voxels_h2d",stream);
-            CP_CUDA(cudaMemcpyAsync(voxel_features.data(),half.data(),half.size()*2,cudaMemcpyHostToDevice,stream));
-            CP_CUDA(cudaMemcpyAsync(indices.data(),vox.coors.data(),vox.coors.size()*4,cudaMemcpyHostToDevice,stream));
-            profile.Stop(gpu,stream);
             cpu.Next("lidar_sparse_encoder_submit");
-            gpu=profile.Start("lidar_sparse_encoder",stream);
-            auto* input=sparse->input(0);input->features().reference(voxel_features.data(),{static_cast<std::int64_t>(half.size()/5),5},spconv::DataType::Float16,true);
-            input->indices().reference(indices.data(),{static_cast<std::int64_t>(half.size()/5),4},spconv::DataType::Int32,true);input->set_grid_size({41,320,480});
+            int gpu=profile.Start("lidar_sparse_encoder",stream);
+            auto* input=sparse->input(0);input->features().reference(const_cast<void*>(vox.features),{vox.voxel_count,5},spconv::DataType::Float16,true);
+            input->indices().reference(const_cast<std::int32_t*>(vox.coors),{vox.voxel_count,4},spconv::DataType::Int32,true);input->set_grid_size({41,320,480});
             sparse->forward(stream);CP_CUDA(cudaPeekAtLastError());auto& out=sparse->output(0)->features();
             Require(out.device()&&out.dtype()==spconv::DataType::Float16 && (out.shape==std::vector<std::int64_t>{1,256,40,60} || out.shape==std::vector<std::int64_t>{1,128,2,40,60}) && out.bytes()>=1*256*40*60*2,"Sparse output contract mismatch",ErrorCode::InferenceFailed);
             HalfToFloat(out.ptr(),bev->ports.at("lidar_bev").storage.as<float>(),256*40*60,stream);CP_CUDA(cudaPeekAtLastError());
             profile.Stop(gpu,stream);
             if(!diagnostic.empty()){auto v=bev->Download("lidar_bev",stream);Save("lidar_bev",v,{1,256,40,60});}
+            // Transitional stage-3 readback: stage 4 consumes vox.points directly.
+            cpu.Next("range_points_d2h_wait");
+            auto& points=workspace.depth_points;
+            voxelizer->DownloadPoints(vox,points,stream,&profile);
             cpu.Next("sparse_depth_projection");
             auto& px=workspace.depth_pixels;auto& ds=workspace.depth_values;px.clear();ds.clear();
             std::array<int,5> depth_counts{};
-            for(int n=0;n<5;++n)if(cams[n].valid)for(std::size_t i=0;i<vox.points.size();i+=5) {
-                Eigen::Vector3f p(vox.points[i],vox.points[i+1],vox.points[i+2]);
+            for(int n=0;n<5;++n)if(cams[n].valid)for(std::size_t i=0;i<points.size();i+=5) {
+                Eigen::Vector3f p(points[i],points[i+1],points[i+2]);
                 Eigen::Vector3f projected=Eigen::Vector3f::Zero();
                 for(int a=0;a<3;++a){for(int b=0;b<3;++b)projected[a]+=cams[n].lidar2img(a,b)*p[b];projected[a]+=cams[n].lidar2img(a,3);}p=projected;
                 float z=std::clamp(p.z(),1e-5f,1e5f);p.x()/=z;p.y()/=z;p.z()=z;

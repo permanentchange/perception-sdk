@@ -21,6 +21,14 @@ target_compile_options(bevfusion_det_image_preprocess PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off>
     "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false;--prec-div=true>")
 set_target_properties(bevfusion_det_image_preprocess PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_VISIBILITY_PRESET hidden)
+add_library(bevfusion_det_voxelization OBJECT
+    src/algorithms/bevfusion_det/voxelize.cpp src/algorithms/bevfusion_det/voxelize.cu)
+perception_cpp(bevfusion_det_voxelization)
+target_link_libraries(bevfusion_det_voxelization PRIVATE Eigen3::Eigen CUDA::cudart)
+target_compile_options(bevfusion_det_voxelization PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off>
+    "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false;--prec-div=true;--ftz=false>")
+set_target_properties(bevfusion_det_voxelization PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_VISIBILITY_PRESET hidden)
 add_library(bevfusion_det_backend OBJECT src/algorithms/bevfusion_det/model.cpp
     src/algorithms/bevfusion_det/runtime.cpp src/algorithms/bevfusion_det/kernels.cu)
 perception_cpp(bevfusion_det_backend)
@@ -29,7 +37,7 @@ target_link_libraries(bevfusion_det_backend PRIVATE ${yaml_target} Eigen3::Eigen
 target_compile_options(bevfusion_det_backend PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off>)
 set_target_properties(bevfusion_det_backend PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_VISIBILITY_PRESET hidden)
 target_sources(perception PRIVATE $<TARGET_OBJECTS:bevfusion_det_ops> $<TARGET_OBJECTS:bevfusion_det_backend>
-    $<TARGET_OBJECTS:bevfusion_det_image_preprocess>)
+    $<TARGET_OBJECTS:bevfusion_det_image_preprocess> $<TARGET_OBJECTS:bevfusion_det_voxelization>)
 # Reuse the DEB-safe libspconv target created by CenterPoint. The vendor
 # binary can lack SONAME; linking its raw path would break the installed ELF.
 set(bf_spconv_link "${SPCONV_LIBRARY}")
@@ -48,7 +56,7 @@ if(PERCEPTION_BUILD_EXAMPLES)
     target_link_libraries(bevfusion_det_demo PRIVATE perception ${yaml_target} JPEG::JPEG CUDA::cudart)
 endif()
 if(BUILD_TESTING)
-    add_executable(bevfusion_det_module_probe tools/bevfusion_det_module_probe.cpp $<TARGET_OBJECTS:perception_profiling> $<TARGET_OBJECTS:bevfusion_det_ops> $<TARGET_OBJECTS:bevfusion_det_backend> $<TARGET_OBJECTS:bevfusion_det_image_preprocess>)
+    add_executable(bevfusion_det_module_probe tools/bevfusion_det_module_probe.cpp $<TARGET_OBJECTS:perception_profiling> $<TARGET_OBJECTS:bevfusion_det_ops> $<TARGET_OBJECTS:bevfusion_det_backend> $<TARGET_OBJECTS:bevfusion_det_image_preprocess> $<TARGET_OBJECTS:bevfusion_det_voxelization>)
     perception_cpp(bevfusion_det_module_probe)
     target_link_libraries(bevfusion_det_module_probe PRIVATE ${yaml_target} CUDA::cudart ${TENSORRT_LIBRARY}
         ${TENSORRT_PLUGIN_LIBRARY} perception_spconv_parser ${SPCONV_LIBRARY} protobuf::libprotobuf)
@@ -69,4 +77,12 @@ if(BUILD_TESTING)
     target_compile_options(bevfusion_det_image_preprocess_test PRIVATE -ffp-contract=off)
     add_test(NAME bevfusion_det_image_preprocess COMMAND bevfusion_det_image_preprocess_test)
     set_tests_properties(bevfusion_det_image_preprocess PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
+    add_executable(bevfusion_det_voxelization_test tests/bevfusion_det_voxelization.cpp
+        $<TARGET_OBJECTS:bevfusion_det_ops> $<TARGET_OBJECTS:bevfusion_det_voxelization>
+        $<TARGET_OBJECTS:perception_profiling>)
+    perception_cpp(bevfusion_det_voxelization_test)
+    target_link_libraries(bevfusion_det_voxelization_test PRIVATE Eigen3::Eigen CUDA::cudart)
+    target_compile_options(bevfusion_det_voxelization_test PRIVATE -ffp-contract=off)
+    add_test(NAME bevfusion_det_voxelization COMMAND bevfusion_det_voxelization_test)
+    set_tests_properties(bevfusion_det_voxelization PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
 endif()
