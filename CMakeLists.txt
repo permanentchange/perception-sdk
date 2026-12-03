@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Perception VERSION 0.2.0 LANGUAGES CXX)
+project(Perception VERSION 0.3.0 LANGUAGES CXX)
 option(PERCEPTION_BUILD_MOCK "Build TEST-ONLY CPU mocks instead of real algorithms" OFF)
 if(PERCEPTION_BUILD_MOCK)
     set(default_centerpoint OFF)

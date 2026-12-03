@@ -1,6 +1,6 @@
 # 公共 C++ API 与行为
 
-源码项目版本为 0.2.0；发布版本以实际 Tag/包版本为准。以 `include/perception/` 的声明为准；数据含义见 [数据标准](DATA_SPEC.md)。真实 Detection-only 的 BEVFusionDet 已接入，联合 Detection+OCC 的 BEVFusion 和 GRAE 仍未实现正式后端。
+源码项目版本为 0.3.0；发布版本以实际 Tag/包版本为准。以 `include/perception/` 的声明为准；数据含义见 [数据标准](DATA_SPEC.md)。真实 Detection-only 的 BEVFusionDet 已接入，联合 Detection+OCC 的 BEVFusion 和 GRAE 仍未实现正式后端。
 
 ## 1. 独立执行边界
 
@@ -75,7 +75,7 @@ message供诊断，程序不解析文本。具体执行中发生致命设备错�
 
 ## 6. 构建隔离与当前可用性
 
-Mock与真实后端互斥，安装目录分离。Mock需显式PERCEPTION_BUILD_MOCK和消费者PERCEPTION_ACCEPT_MOCK；生产工厂没有自动Mockfallback。真实 CenterPoint 消费者使用 `find_package(Perception 0.2.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)`；BEVFusionDet 使用 `COMPONENTS BEVFusionDet`。真实组件请求拒绝 Mock/no-backend 包。该组件是构建能力声明，不替代动态依赖及模型加载检查。
+Mock与真实后端互斥，安装目录分离。Mock需显式PERCEPTION_BUILD_MOCK和消费者PERCEPTION_ACCEPT_MOCK；生产工厂没有自动Mockfallback。真实 CenterPoint 消费者使用 `find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)`；BEVFusionDet 使用 `COMPONENTS BEVFusionDet`。真实组件请求拒绝 Mock/no-backend 包。该组件是构建能力声明，不替代动态依赖及模型加载检查。
 
 CenterPointVoxel 和 BEVFusionDet 均为真实后端，可选择单独或共同编译；Orin 已完成 BEVFusionDet 两帧真实推理烟测。独立的仅 BEVFusionDet DEB 路径需要目标机再验证。正式 BEVFusion/GRAE 工厂继续返回 NotSupported。只有同时关闭 CenterPoint 与 BEVFusionDet 才属于 no-backend 构建，不提供 CPU 检测算法。严格数值/标注精度和长期质量验收仍见 [验证记录](VALIDATION.md)。
 
@@ -105,6 +105,6 @@ const char* version = perception::GetVersion();
 const char* build = perception::GetBuildInfo();
 ~~~
 
-两个接口均为 noexcept，返回实际加载共享库中的只读字符串，有效至该库卸载。GetVersion 返回 SDK 版本（如 0.2.0），GetBuildInfo 返回构建时元数据。字段与命令行查询见 [DEB 打包与版本](PACKAGING.md)。
+两个接口均为 noexcept，返回实际加载共享库中的只读字符串，有效至该库卸载。GetVersion 返回 SDK 版本（如 0.3.0），GetBuildInfo 返回构建时元数据。字段与命令行查询见 [DEB 打包与版本](PACKAGING.md)。
 
 真实算法的模型契约及使用方法见 [CenterPoint](CENTERPOINT_VOXEL.md) 与 [BEVFusionDet](BEVFUSION_DET.md)。发布范围见 [验证状态](VALIDATION.md)。

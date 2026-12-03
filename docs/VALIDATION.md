@@ -1,41 +1,28 @@
-# 验证状态与发布门槛
+# 验证状态（v0.3.0 发布候选）
 
-本页只区分**已提供证据的验证**与**正式发布仍需完成的验证**。历史调优记录保存在 Git 提交历史中，不作为当前版本的使用说明。
+以下记录已实际完成的验证与尚未通过的发布条件。**版本号更新不等于新包已通过测试**：下表的 Orin 技术验证均来自变更版本号之前的源码提交 `8f0c931`。正式 `0.3.0` 二进制需在最终提交上重新构建并复验。
 
-## 已有验证证据
+## 已验证
 
-| 目标 | 已验证范围 | 不能据此推断 |
-|---|---|---|
-| CenterPointVoxel | x86_64、Orin 上已有真实模型及合成 GPU 测试记录；Orin 稳态约 30 ms/帧（对应旧版本/既有模型） | 所有场景的 mAP、长期稳定性；旧记录不代替最新提交复测 |
-| BEVFusionDet | Orin NX Super，FP32/FP16，五路相机、两帧 Xtreme1，模型阈值 0.3，推理均成功，人工 BEV 可视化无明显异常 | 无真值标注，不代表 mAP 或严格张量逐位一致 |
-| BEVFusionDet 稳态测量 | 同两帧循环，预热 10、正式 100 次；Profiling OFF：FP32 **128.04 ms / 7.81 FPS**，FP16 **53.73 ms / 18.61 FPS** | 文件加载、图像解码和初始化未计入；跨批次环境差异未完全隔离 |
-| CTest | 先前阶段的 Orin 构建曾报告 10/10 通过 | 不能证明最新源码拆分、安装脚本和所有后续 GPU 测试已通过 |
-| CPU 契约 | Mock/no-backend、公共头文件和 CenterPoint/工具的离线回归已有执行记录 | 不代表真实 GPU Engine 正确性 |
+| 项目 | 证据与范围 |
+|---|---|
+| Orin Release 编译/普通安装 | aarch64、SM87、CUDA 12.6.68、TensorRT 10.3.0.30；双真实后端，构建信息显示 Git tree clean |
+| C++/CUDA CTest | **14/14 Passed，0 Skipped**；包括 CenterPoint GPU、BEVFusionDet 图像、Voxelization、Sparse Depth、双 Stream/Event、API/Profiling |
+| Python 离线单元测试 | **15/15 Passed**；包括分层、Benchmark、Engine 工具模拟、Xtreme1 准备/运行逻辑。工具模拟不等于真实 Engine 构建验证 |
+| GitHub CPU CI | `8f0c931` 的 `CPU contracts` 已成功完成 |
+| BEVFusionDet 真实推理 | 五路图像 + LiDAR，两帧 Xtreme1、阈值 0.3；FP32/FP16 均为 6 / 1 个检测，0 失败，人工 BEV 图像检查正常 |
+| Orin Benchmark | 同两帧循环，预热 10 次、测量 100 次、Profiling OFF；FP32 Mean **127.87 ms / 7.82 FPS**，P95 129.43 ms；FP16 Mean **53.70 ms / 18.62 FPS**，P95 55.73 ms |
+| ARM64 双后端 DEB | CPack 创建成功，包含 SDK、头文件、CMake 导出、版本工具及私有 libspconv；ELF `RUNPATH=$ORIGIN/perception-sdk:$ORIGIN`，`ldd -r` 无未解析符号 |
+| 解包后独立消费 | `libspconv.so` 确认加载自 DEB 解包目录；独立 CMake 工程可要求两个真实组件，编译、链接并成功调用 `GetVersion()` |
 
-上述 Orin BEVFusionDet 性能对应调度修改后、架构整理前的实测源码。后续架构整理和本次发布清理**尚未获得目标机完整复验**。请不要将这些观察值写成新版本的正式性能保证。
+以上 Benchmark 统计完整 `Infer` 的串行平均时间，不含模型初始化、文件读取、可视化或整个感知系统开销。两帧样本没有真值标注；人工可视化及检测数量一致**不等于 mAP 或严格逐框数值验收**。DEB 的解包检查也不等于实际 `apt` 安装验证。
 
-## 正式发布前必须完成
+## 正式发布前
 
-1. 在新构建目录和目标环境，对 x86_64 / Orin 的所选真实后端分别执行 Release 编译、`ctest --output-on-failure`，核对 **GPU 测试没有 Skipped**；Mock/no-backend CPU CI 通过。
-2. 使用同一组 Engine 与真实输入，在新提交上复测 CenterPointVoxel 与 BEVFusionDet 的检测数量、类别、框/分数及完整 Infer 的 Mean/P95/P99；不只检查可视化图。
-3. 对宣称支持的 DEB 后端组合逐一打包、安装，检查依赖、`RUNPATH`、版本和独立 C++ 消费者实际执行；至少双后端及目标平台默认配置应有记录。
-4. 使用训练参考或标注数据评估模型精度，确认点云坐标、相机标定、时间同步、类别/速度语义及数值误差。此前 CenterPoint 重复推理中出现过 Yaw 严格容差超限，不能以放宽容差作为验收。
-5. 验证长序列、多个实例、功耗/热状态、内存增长和 GPU 故障恢复。不把两帧循环的低方差外推为长期稳定。
-6. 确认根项目许可证、内置 libspconv 源码/二进制许可、改编代码许可和 `tests/data/bevfusion/` 数据再分发权限；清理或获授权后再公开发布。
-7. 确认源码干净、CMake 构建信息/包版本与发行提交一致，核对 SHA256 和发布文件内容后再打 Tag/Release。
+1. **重建 v0.3.0 产物**：使用干净源码和独立目录，在所宣称的平台执行 Release 编译、全部 CTest、Python 单测、真实模型烟测及性能回归，并核对 `GetVersion()`、CLI、CMake 配置和 DEB 均为 `0.3.0`；不能复用早期构建目录作为验收。
+2. **部署验收**：实际安装最终 DEB，在目标安装路径检查 ELF / 动态依赖和独立消费者；BEVFusionDet-only、CenterPoint-only 等可选打包组合须按宣称支持范围验证。x86_64 的本次发布候选仍需复验。
+3. **模型和运行质量**：带标注集/训练参考的数值与精度、真实外参/同步、较长序列、多实例、内存/热状态及故障恢复需要另行验证。CenterPoint 在部分既往严格重复对照中出现过 Yaw 容差问题，不能把既往烟测当作最终精度验收。
+4. **许可及发布资产**：确认项目 LICENSE、改编源码、内置 libspconv 二进制及 Xtreme1 测试数据的公开再分发权限；确认维护者信息、发行包哈希和版本来源。授权不明确前，不应直接公开发布二进制或测试数据。
+5. PR 经审查并合并到 `main` 后，再由发行提交创建 `v0.3.0` Tag 与 Release；本次版本准备不提前打 Tag。
 
-## 如何复验
-
-~~~bash
-# 先在目标平台配置完整真实后端，获取脚本输出的 BUILD_DIR
-bash install_orin.sh --check-only
-bash install_orin.sh
-ctest --test-dir /absolute/path/to/build-directory --output-on-failure
-
-# Python 离线单元测试，无真实 GPU 依赖
-python3 -B -m unittest discover -s tests -p 'test_*.py' -v
-
-# 真正的 Xtreme1 推理及性能工具见算法与 Benchmark 文档
-~~~
-
-安装及独立消费见 [构建](BUILD_AND_RUN.md)、[打包](PACKAGING.md)；输入/数值边界见 [CenterPoint](CENTERPOINT_VOXEL.md) 与 [BEVFusionDet](BEVFUSION_DET.md)。
+具体命令参见 [构建](BUILD_AND_RUN.md)、[打包](PACKAGING.md)、[Benchmark](BENCHMARK.md)。
