@@ -1,4 +1,4 @@
-// CPU regression tests for stage-1 caches/scratch against the pre-cache rules.
+// Independent CPU references for fixed camera plans, voxel semantics and capacity checks.
 #include "algorithms/bevfusion_det/static_plan.hpp"
 #include <algorithm>
 #include <cmath>
@@ -20,7 +20,7 @@ template<class F> bool Fails(F f,ErrorCode code=ErrorCode::InvalidArgument) {
 template<class T> bool Same(const std::vector<T>& a,const std::vector<T>& b) {
     return a.size()==b.size() && (a.empty() || std::memcmp(a.data(),b.data(),a.size()*sizeof(T))==0);
 }
-// Original first-occurrence unordered_map implementation, retained only here.
+// Independent first-occurrence voxel reference, retained for numerical regression.
 Voxels ReferenceVoxels(const PointCloudView& cloud) {
     Voxels out;std::unordered_map<int,int> ids;std::vector<std::array<float,20>> sums;
     const char* names[]={"x","y","z","intensity","has_intensity"};
@@ -91,7 +91,7 @@ void TestVoxelWorkspace() {
     CheckVoxels(Cloud(padded,7,1),work);
     points[3]=std::numeric_limits<float>::quiet_NaN();CHECK(Fails([&]{Voxelize(Cloud(points),work);}));
     points[3]=0;points[4]=2;CHECK(Fails([&]{Voxelize(Cloud(points),work);}));points[4]=1;
-    CheckVoxels(Cloud(points),work); // A pre-GPU failure must not leave stale scratch.
+    CheckVoxels(Cloud(points),work); // A rejected input must not leave stale scratch.
     std::vector<float> large;
     for(int i=0;i<160010;++i) {
         const int x=i%480,y=(i/480)%320,z=i/(480*320);
@@ -125,7 +125,7 @@ void TestCapacity() {
     }
     CheckSparseCapacity(dense,work); // Reset the bitmap after a rejecting frame.
 }
-// Independent pre-cache coefficient and two-pass UInt8 reference.
+// Independent coefficient and two-pass UInt8 bicubic reference.
 struct Weight {int start;std::vector<int> values;};
 std::vector<Weight> ReferenceWeights(int in,int out) {
     auto cubic=[](double x){x=std::abs(x);return x<1?((1.5*x-2.5)*x)*x+1:x<2?(((-.5*x+2.5)*x-4)*x)+2:0;};
@@ -221,7 +221,7 @@ void TestQueryReuse() {
 int main() {
     try {
         TestVoxelWorkspace();TestCapacity();TestImagePlans();TestStaticCameras();TestQueryReuse();
-        std::cout<<"BEVFusionDet stage1: static plans, capacity bounds, scratch reuse and reference parity passed\n";
+        std::cout<<"BEVFusionDet CPU references: camera plans, capacity, buffer reuse and numerical rules passed\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

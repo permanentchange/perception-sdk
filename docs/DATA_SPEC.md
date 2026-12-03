@@ -24,7 +24,7 @@ Detection/Tracking 的可选 `Vector2f velocity` 是相对连续固定参考系�
 
 ## 3. 点云
 
-一帧只接收上游完成拼接、去畸变和运动补偿的 Ego(t0) 点云。`PointCloudView` 包含 BufferView、point_count、point_stride、fields、FrameHeader。连续交错 AoS、允许填充和字段重排。字段为 name/scalar_type/offset_bytes；ASCII小写标识符 `[a-z][a-z0-9_]*`，名称唯一，字节区间不重叠。
+上游负责点云拼接、去畸变与运动补偿。CenterPointVoxel 使用 Ego(t0) 点云；BEVFusionDet 的点云须位于配置的 `model_frame_id`（默认 lidar），其 Context 位于 `ego_frame_id`。`PointCloudView` 包含 BufferView、point_count、point_stride、fields、FrameHeader。连续交错 AoS、允许填充和字段重排。字段为 name/scalar_type/offset_bytes；ASCII小写标识符 `[a-z][a-z0-9_]*`，名称唯一，字节区间不重叠。
 
 XYZ 必需且为 Float32/m。Intensity、Time、Ring、has_intensity 等由模型明确要求，不根据通道数猜测。若使用 time，表示相对 t0 的秒偏移，不触发再次补偿。不同模型的强度范围及预处理约定必须单独确认。
 
@@ -38,11 +38,11 @@ ImageView：camera_id、实际采集 timestamp_ns、width/height、pixel_format�
 
 NV12 必须明确 BT601/BT709 和 Limited/Full；YuvColorInfo 默认 Unspecified，不作为有效颜色描述。是否支持由具体算法决定，Mock 仅支持 RGB8/BGR8。
 
-CameraCalibration 在创建BEVFusion时提供：camera_id、校准图像尺寸、fx/fy/cx/cy、T_ego_from_camera。首版以校正针孔图像为基线；图像几何必须对应内参，Resize/Crop等模型预处理由算法更新投影参数。畸变图像支持及校正责任须在实际接入前确认，不能静默当针孔。标定改变重新创建实例。
+CameraCalibration 在创建使用该数据类型的融合检测器时提供：camera_id、校准图像尺寸、fx/fy/cx/cy、T_ego_from_camera。首版以校正针孔图像为基线；图像几何必须对应内参，Resize/Crop等模型预处理由算法更新投影参数。畸变图像支持及校正责任须在实际接入前确认，不能静默当针孔。标定改变重新创建实例。
 
 FrameContext 包含 FrameHeader、可选 EgoPose、camera_alignments。EgoPose 为参考时刻的 T_reference_from_ego 与 reference_frame_id；缺失不用单位变换冒充静止。CameraAlignment 按camera_id映射，源时刻取图像曝光时刻，目标时刻取context参考时刻。没有时序对齐变换时，只允许在模型接受的同步误差内使用静态外参。上游负责同步/插值/定位，SDK不提供位姿服务。
 
-FrameBundle 为context、一份点云、多路图像；点云header与context一致，图像保留真实曝光时刻。CenterPoint 的 ILidarDetector 只接受 PointCloudView，不要求构造FrameBundle。
+FrameBundle 由 Context、一份点云和多路图像构成；各 header 使用自身真实 frame_id 与 timestamp，允许点云模型参考系不同于输出 Ego 参考系，具体限制由算法配置定义。图像保留真实曝光时刻。CenterPoint 的 ILidarDetector 只接受 PointCloudView，不要求构造FrameBundle。
 
 ## 5. 类别
 
@@ -71,4 +71,4 @@ BEVFusionResult 包含 DetectionResult 和 OccupancyResult。两项header与Fram
 
 CenterPoint 输出header等于点云header；GRAE输入Detection与Context的header须一致。Tracking不依赖OCC；不自动在CenterPoint与BEVFusion之间切换。更换类别绑定或真正改变参考系时按API重建/Reset。
 
-具体模型约束见 [CenterPoint 模型契约](algorithms/CENTERPOINT_VOXEL.md)，实测范围见 [验证记录](VALIDATION.md)。
+具体模型约束见 [CenterPoint 模型契约](CENTERPOINT_VOXEL.md)，实测范围见 [验证记录](VALIDATION.md)。

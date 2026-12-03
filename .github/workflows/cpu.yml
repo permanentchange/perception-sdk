@@ -1,7 +1,7 @@
 name: CPU contracts
 on:
   push:
-    branches: [main, 'migration/**']
+    branches: [main, 'feat/**']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install YAML development dependency
-        run: sudo apt-get update && sudo apt-get install -y libyaml-cpp-dev clang python3-yaml
+        run: sudo apt-get update && sudo apt-get install -y libyaml-cpp-dev clang python3-yaml python3-numpy python3-pil
       - name: Build and test Mock plus YAML contracts
         run: |
           cmake -S . -B build-mock -DPERCEPTION_BUILD_MOCK=ON -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
@@ -46,6 +46,10 @@ jobs:
             cat "reject-$kind.log"
             grep 'does not contain the real CenterPoint-Voxel backend' "reject-$kind.log"
           done
+      - name: Python unit contracts (no GPU or TensorRT required)
+        run: python3 -B -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Offline TensorRT tooling contracts
+        run: python3 -B tests/tensorrt_tools_test.py
       - name: Offline result comparison tests
         run: python3 tests/compare_detections_test.py
       - name: Standalone model package conversion tests
@@ -100,7 +104,7 @@ jobs:
               cat "deb-reject-$kind.log"
               exit 1
             fi
-            grep 'DEB packaging requires the real CenterPoint-Voxel backend' "deb-reject-$kind.log"
+            grep 'DEB packaging requires at least one real detector backend' "deb-reject-$kind.log"
           done
       - name: DEB libspconv ELF relocation regression (CPU fixtures)
         run: python3 tests/deb_spconv_test.py

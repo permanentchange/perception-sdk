@@ -1,6 +1,6 @@
 # 公共 C++ API 与行为
 
-源码项目版本仍为 0.2.0（分支开发版本，新增 API 的正式发布版本尚未确定）。以 `include/perception/` 的声明为准；数据含义见 [数据标准](DATA_SPEC.md)。真实 Detection-only 的 BEVFusionDet 已接入，联合 Detection+OCC 的 BEVFusion 和 GRAE 仍未实现正式后端。
+源码项目版本为 0.2.0；发布版本以实际 Tag/包版本为准。以 `include/perception/` 的声明为准；数据含义见 [数据标准](DATA_SPEC.md)。真实 Detection-only 的 BEVFusionDet 已接入，联合 Detection+OCC 的 BEVFusion 和 GRAE 仍未实现正式后端。
 
 ## 1. 独立执行边界
 
@@ -94,7 +94,7 @@ if (!status.ok()) return status;
 
 ```
 
-数据输入由上游准备，不需要暴露 CUDA/TensorRT 头文件给调用者。BEVFusionDet 以 `CreateBEVFusionDet(config, detector)` 创建，`Infer(FrameBundle, DetectionResult)` 返回，仅接受其模型支持的五相机标定与数据布局。完整调用见 [BEVFusionDet](BEVFUSION_DET.md)、[CenterPoint 使用指南](usage/CENTERPOINT_VOXEL.md) 与 [最小 C++ 示例](../examples/minimal_centerpoint/README.md)。
+数据输入由上游准备，不需要暴露 CUDA/TensorRT 头文件给调用者。BEVFusionDet 以 `CreateBEVFusionDet(config, detector)` 创建，`Infer(FrameBundle, DetectionResult)` 返回，仅接受其模型支持的五相机标定与数据布局。完整调用见 [BEVFusionDet](BEVFUSION_DET.md)、[CenterPoint 使用指南](CENTERPOINT_VOXEL.md) 与 [最小 C++ 示例](../examples/minimal_centerpoint/README.md)。
 
 ## 8. 版本查询
 
@@ -107,4 +107,4 @@ const char* build = perception::GetBuildInfo();
 
 两个接口均为 noexcept，返回实际加载共享库中的只读字符串，有效至该库卸载。GetVersion 返回 SDK 版本（如 0.2.0），GetBuildInfo 返回构建时元数据。字段与命令行查询见 [DEB 打包与版本](PACKAGING.md)。
 
-真实算法接入门槛见 [路线图](ROADMAP.md)，CenterPoint 模型行为见 [模型契约](algorithms/CENTERPOINT_VOXEL.md)。
+真实算法的模型契约及使用方法见 [CenterPoint](CENTERPOINT_VOXEL.md) 与 [BEVFusionDet](BEVFUSION_DET.md)。发布范围见 [验证状态](VALIDATION.md)。
