@@ -66,6 +66,9 @@ GPU 点云过滤与 Voxelization/VFE ───→ LiDAR SparseEncoder ───�
 
 ## 外部 C++ 消费者与持续推理
 
+建议先阅读 [Examples：SDK 公共 API 与示例辅助代码的边界](../examples/README.md)，然后阅读对应的最小或流式示例。示例里的 `LoadPreparedFrame` / `OwnedFrame::View` / `PrintDetections` 都不是 SDK 公共 API；`FrameBundle` / `IBEVFusionDet::Infer` 才是公开接口。
+
+
 独立工程应只依赖已安装 SDK 的 `Perception::perception` 和公共头文件 `<perception/bevfusion_det.hpp>`。
 新示例不引用算法私有 CUDA/TensorRT 源码：
 

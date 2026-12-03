@@ -1,4 +1,8 @@
-// Public-interface consumer. Frame YAML contains raw files, not network tensors.
+// [SDK API] BEVFusionDet is called through <perception/bevfusion_det.hpp>.
+// [EXAMPLE ONLY] ReadImage, LoadFrame, Check, Batch, Benchmark and JSON/YAML
+// output are offline test utilities, NOT installed SDK methods.
+// [APP INTEGRATION] Replace disk input/output with live sensor/publisher code.
+// Frame YAML contains raw files, not network tensors.
 #include <perception/bevfusion_det.hpp>
 #include "../benchmark.hpp"
 #include <yaml-cpp/yaml.h>
@@ -31,6 +35,7 @@ std::vector<unsigned char> ReadImage(const fs::path& path,unsigned& w,unsigned& 
     jpeg_finish_decompress(&c);jpeg_destroy_decompress(&c);std::fclose(f);return out;
 }
 
+// [EXAMPLE ONLY] Holds file-loaded host input bytes for SDK input views.
 struct LoadedFrame {
     perception::FrameBundle frame;
     std::vector<float> points;
@@ -57,6 +62,7 @@ LoadedFrame LoadFrame(const std::string& path,const perception::BEVFusionDetConf
         }
     return loaded;
 }
+// [EXAMPLE ONLY] Status-to-exception wrapper, not an SDK error API.
 void Check(perception::Status s){if(!s.ok())throw std::runtime_error("Status "+std::to_string(int(s.code))+": "+s.message);}
 std::string Json(const std::string& text) {
     std::ostringstream out;out<<'"';
@@ -67,6 +73,7 @@ std::string Json(const std::string& text) {
     }out<<'"';return out.str();
 }
 void Number(std::ostream& out,float value){if(std::isfinite(value))out<<value;else out<<"null";}
+// [EXAMPLE ONLY] Timing/report mode, not a public SDK benchmarking API.
 int Benchmark(int argc,char** argv) {
     using namespace perception;
     using namespace perception::example;
@@ -88,6 +95,7 @@ int Benchmark(int argc,char** argv) {
     return RunBenchmark(argv[4],"BEVFusionDet",init,config.device_id,warmup,iterations,profile,frames,
                         [&](std::size_t i,DetectionResult& r){return detector->Infer(loaded[i].frame,r);});
 }
+// [EXAMPLE ONLY] Disk jobs.yaml batch runner, not an SDK batch method.
 int Batch(const char* config_path,const char* jobs_path,const char* output_path) {
     using namespace perception;
     if(fs::exists(output_path)||fs::exists(std::string(output_path)+".summary.yaml"))throw std::runtime_error("Refusing to overwrite batch output");

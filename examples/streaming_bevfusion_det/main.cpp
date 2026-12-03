@@ -1,7 +1,10 @@
-// Streaming lifecycle example: serial real Infer calls on successive frames.
-// Prepared YAML frames simulate an upstream sensor source; no SDK capture API.
-#include <perception/bevfusion_det.hpp>
-#include "prepared_frame.hpp"
+// Streaming example: repeated, serial calls to the real BEVFusionDet engine.
+// [SDK API]      Public config, FrameBundle, Status, factory and Infer.
+// [EXAMPLE ONLY] YAML/BIN/JPEG source, CLI cycles, stop policy and console sink.
+// [APP INTEGRATION] Replace file source/sink with real sensor/publisher adapters.
+// There is no SDK stream scheduler, file reader, or automatic retry API here.
+#include <perception/bevfusion_det.hpp> // [SDK API]
+#include "prepared_frame.hpp"           // [EXAMPLE ONLY]
 
 #include <charconv>
 #include <csignal>
@@ -15,6 +18,7 @@
 #include <system_error>
 
 namespace {
+// [EXAMPLE ONLY] Command-line loop control and process signal handling.
 volatile std::sig_atomic_t stop_requested = 0;
 void Stop(int) { stop_requested = 1; }
 
@@ -40,12 +44,15 @@ int main(int argc, char** argv) {
         std::signal(SIGINT, Stop);
         std::signal(SIGTERM, Stop);
 
+        // [SDK API] The SDK parses runtime.yaml and returns Status.
+        // [EXAMPLE ONLY] Require translates Status into an exception for this CLI.
         perception::BEVFusionDetConfig config;
         bevfusion_example::Require(
             perception::LoadBEVFusionDetConfig(argv[1], config), "Load config");
+        // [EXAMPLE ONLY] jobs.yaml is an offline frame list, NOT an SDK format.
         const auto jobs = bevfusion_example::LoadPreparedJobs(argv[2]);
 
-        // One detector for the entire stream; do NOT recreate it per frame.
+        // [SDK API] Create once and reuse; do NOT recreate per frame.
         std::unique_ptr<perception::IBEVFusionDet> detector;
         bevfusion_example::Require(
             perception::CreateBEVFusionDet(config, detector), "Create detector");
@@ -60,8 +67,9 @@ int main(int argc, char** argv) {
                     throw std::runtime_error("Sequence ID overflow");
                 const auto current_sequence = sequence++;
 
-                // Replace this example's file loader with a real synchronized
-                // sensor dequeue. Keep the owner unchanged until Infer returns.
+                // [EXAMPLE ONLY / APP INTEGRATION] Replace LoadPreparedFrame
+                // with a real synchronized sensor queue. Keep the backing
+                // storage alive and unchanged until the SDK call returns.
                 std::optional<bevfusion_example::OwnedFrame> owned;
                 try {
                     owned.emplace(
@@ -72,10 +80,15 @@ int main(int argc, char** argv) {
                               << " error=" << error.what() << '\n';
                     continue;
                 }
+                // [EXAMPLE ONLY] OwnedFrame::View adapts the owned data to
+                // a public [SDK API] FrameBundle (borrowed memory).
                 const auto frame = owned->View(config, current_sequence);
+                // [SDK API] Synchronous Infer returning Status and DetectionResult.
                 perception::DetectionResult result;
                 const auto status = detector->Infer(frame, result);
                 if (status.ok()) {
+                    // [EXAMPLE ONLY / APP INTEGRATION] Console printing
+                    // stands in for your publisher; NOT a library API.
                     bevfusion_example::PrintDetections(job.first, result);
                     ++succeeded;
                     continue;
@@ -84,12 +97,17 @@ int main(int argc, char** argv) {
                 std::cerr << "Infer frame=" << job.first
                           << " code=" << static_cast<int>(status.code)
                           << " error=" << status.message << '\n';
+                // [SDK API] ErrorCode values are public; the action of
+                // dropping the bad frame is an [EXAMPLE ONLY] app policy.
                 if (status.code == perception::ErrorCode::InvalidArgument ||
                     status.code == perception::ErrorCode::UnsupportedFormat) {
                     // Reject bad input; the instance remains usable.
                     ++dropped;
                     continue;
                 }
+                // [SDK API] InvalidState requires discarding this instance.
+                // [EXAMPLE ONLY] This example tries to recreate and drops
+                // the failed frame; your process supervisor chooses policy.
                 if (status.code == perception::ErrorCode::InvalidState) {
                     // Never reuse a poisoned GPU execution context.
                     detector.reset();

@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(PerceptionConsumer LANGUAGES CXX)
+# [EXAMPLE ONLY] CMake package/Mock/no-backend contract harness.
+# Not a production sensor-input adapter; see examples/README.md.
 option(PERCEPTION_REQUIRE_CENTERPOINT "Require the installed real CenterPoint backend" OFF)
 if(PERCEPTION_REQUIRE_CENTERPOINT)
     find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)

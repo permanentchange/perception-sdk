@@ -2,13 +2,16 @@ cmake_minimum_required(VERSION 3.22)
 project(MinimalBEVFusionDet LANGUAGES CXX)
 
 # Resolve only the installed public SDK, not source-tree/private GPU headers.
+# [SDK API] Require an installed real BEVFusionDet public component.
 find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS BEVFusionDet)
+# [EXAMPLE ONLY] YAML/JPEG are needed by our prepared-frame file reader,
+# not by the public BEVFusionDet C++ API.
 find_package(yaml-cpp CONFIG REQUIRED)
 find_package(JPEG REQUIRED)
 
 add_executable(minimal_bevfusion_det
     main.cpp
-    ../bevfusion_det_support/prepared_frame.cpp)
+    ../bevfusion_det_support/prepared_frame.cpp) # [EXAMPLE ONLY]
 target_compile_features(minimal_bevfusion_det PRIVATE cxx_std_17)
 set_target_properties(minimal_bevfusion_det PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(minimal_bevfusion_det PRIVATE ../bevfusion_det_support)

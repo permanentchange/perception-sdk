@@ -1,3 +1,4 @@
+// [EXAMPLE ONLY] File readers and borrowed-view adapter; NO inference logic.
 #include "prepared_frame.hpp"
 
 #include <yaml-cpp/yaml.h>
@@ -130,6 +131,8 @@ OwnedFrame LoadPreparedFrame(const fs::path& frame_yaml,
     return frame;
 }
 
+// [EXAMPLE ONLY] Constructs the public [SDK API] FrameBundle from
+// borrowed host addresses; this does not transfer ownership or copy pixels.
 perception::FrameBundle OwnedFrame::View(
     const perception::BEVFusionDetConfig& config, std::uint64_t sequence) const {
     using namespace perception;

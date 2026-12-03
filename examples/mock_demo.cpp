@@ -1,3 +1,6 @@
+// [EXAMPLE ONLY] Synthetic mock contract test, NOT real BEVFusionDet.
+// [SDK API] IBEVFusion/ITracker and factories are declared publicly, but
+// production Detection+OCC/Tracker implementations are not yet available.
 #include "mock_fixture.hpp"
 #include <iostream>
 

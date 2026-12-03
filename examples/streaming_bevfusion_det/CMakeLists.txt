@@ -2,13 +2,16 @@ cmake_minimum_required(VERSION 3.22)
 project(StreamingBEVFusionDet LANGUAGES CXX)
 
 # Independent external consumer of an installed real BEVFusionDet component.
+# [SDK API] Require an installed real BEVFusionDet public component.
 find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS BEVFusionDet)
+# [EXAMPLE ONLY] YAML/JPEG are needed by our prepared-frame file reader,
+# not by the public BEVFusionDet C++ API.
 find_package(yaml-cpp CONFIG REQUIRED)
 find_package(JPEG REQUIRED)
 
 add_executable(streaming_bevfusion_det
     main.cpp
-    ../bevfusion_det_support/prepared_frame.cpp)
+    ../bevfusion_det_support/prepared_frame.cpp) # [EXAMPLE ONLY]
 target_compile_features(streaming_bevfusion_det PRIVATE cxx_std_17)
 set_target_properties(streaming_bevfusion_det PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(streaming_bevfusion_det PRIVATE ../bevfusion_det_support)

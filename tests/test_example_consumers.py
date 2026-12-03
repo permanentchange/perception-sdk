@@ -52,6 +52,50 @@ class InstalledConsumerExampleTest(unittest.TestCase):
         self.assertIn("Perception 0.3.0 EXACT CONFIG REQUIRED", cmake)
         self.assertNotIn("Perception 0.2.0", cmake)
 
+    def test_example_api_boundaries_are_documented(self):
+        index = self.read("examples/README.md")
+        for marker in ("[SDK API]", "[EXAMPLE ONLY]", "[APP INTEGRATION]"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, index)
+        for symbol in ("LoadPreparedFrame", "OwnedFrame::View",
+                       "Require", "PrintDetections", "FrameBundle",
+                       "CreateBEVFusionDet", "CreateCenterPointVoxel"):
+            self.assertIn(symbol, index)
+
+        # Source files make the SDK versus application/example distinction
+        # visible at the call sites, not just in separate documentation.
+        paths = (
+            "examples/minimal_bevfusion_det/main.cpp",
+            "examples/streaming_bevfusion_det/main.cpp",
+            "examples/minimal_centerpoint/main.cpp",
+            "examples/bevfusion_det/main.cpp",
+            "examples/centerpoint_voxel/main.cpp",
+            "examples/centerpoint_voxel/pcd_batch.cpp",
+        )
+        for path in paths:
+            with self.subTest(path=path):
+                source = self.read(path)
+                for marker in ("[SDK API]", "[EXAMPLE ONLY]", "[APP INTEGRATION]"):
+                    self.assertIn(marker, source)
+
+        for path in ("examples/minimal_bevfusion_det/README.md",
+                     "examples/streaming_bevfusion_det/README.md",
+                     "examples/minimal_centerpoint/README.md",
+                     "examples/bevfusion_det_support/README.md"):
+            with self.subTest(readme=path):
+                contents = self.read(path)
+                self.assertIn("[SDK API]", contents)
+                self.assertIn("[EXAMPLE ONLY]", contents)
+
+        support = self.read("examples/bevfusion_det_support/prepared_frame.hpp")
+        self.assertIn("not installed SDK API", support)
+        self.assertIn("[EXAMPLE ONLY]", support)
+        sdk = self.read("include/perception/bevfusion_det.hpp")
+        # The example-only helpers must never be mistaken for public symbols.
+        for helper in ("OwnedFrame", "LoadPreparedFrame", "LoadPreparedJobs",
+                       "PrintDetections", "Require("):
+            self.assertNotIn(helper, sdk)
+
     def test_deb_consumer_verifies_real_inference_and_library_origin(self):
         script = self.read("tests/installed_bevfusion_det_consumer.py")
         for field in ('"--deb"', '"--prefix"', '"--prepared-dir"',

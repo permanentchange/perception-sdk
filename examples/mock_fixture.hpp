@@ -1,4 +1,6 @@
 #pragma once
+// [EXAMPLE ONLY] Synthetic input/config and mock:// URLs used for mock tests.
+// NOT part of installed SDK, and NOT genuine BEVFusionDet assets.
 #include <perception/bevfusion.hpp>
 #include <perception/grae_3dmot.hpp>
 #include <array>

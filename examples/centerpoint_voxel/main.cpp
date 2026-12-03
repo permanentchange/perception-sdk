@@ -1,3 +1,7 @@
+// [SDK API] Public CenterPoint config, factory, Status, data types and Infer.
+// [EXAMPLE ONLY] BIN/PCD reading, CUDA DeviceInput test helper, timing,
+// JSON output and Host/Device comparisons are NOT installed SDK functions.
+// [APP INTEGRATION] Replace offline IO with real sensor/output adapters.
 #include <perception/centerpoint_voxel.hpp>
 #include "../benchmark.hpp"
 #include "pcd_reader.hpp"
@@ -21,6 +25,7 @@ using namespace perception;
 using Clock=std::chrono::steady_clock;
 double milliseconds(Clock::time_point t){return std::chrono::duration<double,std::milli>(Clock::now()-t).count();}
 void require(Status s){if(!s.ok())throw std::runtime_error(std::to_string(static_cast<int>(s.code))+": "+s.message);}
+// [EXAMPLE ONLY] CUDA buffer uploader for demo validation, NOT SDK API.
 struct DeviceInput {
     void* p{nullptr};
     ~DeviceInput(){

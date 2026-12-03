@@ -2,6 +2,18 @@
 
 独立 CMake 工程，仅依赖已安装的真实 SDK 公共 API。可将 `CMakeLists.txt` 与 `main.cpp` 复制至业务项目。
 
+## 代码边界：哪些是 SDK？
+
+各源码使用 `[SDK API]`、`[EXAMPLE ONLY]`、`[APP INTEGRATION]` 标记，统一约定见 [Examples 总览](../README.md)。
+
+| 归属 | 调用/函数 | 说明 |
+|---|---|---|
+| **[SDK API]** | `LoadCenterPointVoxelConfig`、`CreateCenterPointVoxel`、`ILidarDetector::Infer(PointCloudView, DetectionResult)`、`Status` | 安装的真实 SDK 公共接口 |
+| **[EXAMPLE ONLY]** | `read_xyzih`、`parse_timestamp`、`require`、`make_cloud` | 此 main.cpp 自己实现的 BIN 读取、参数检查、错误包装和输入视图适配 |
+| **[APP INTEGRATION]** | 点云采集/坐标准备、外部数据发布、故障恢复 | 业务自己实现；`make_cloud` 只是构造 SDK 公开的 `PointCloudView` |
+
+`make_cloud()` **不是** `ILidarDetector` 的成员函数；`PointCloudView` 才是 SDK 公共数据类型。和 BEVFusionDet 一样，示例的输入读取器、控制台打印并不属于推理库本身。
+
 ## 构建
 
 准备匹配的 GPU 依赖和模型包：[构建与模型准备](../../docs/BUILD_AND_RUN.md)、[DEB 安装](../../docs/PACKAGING.md)。

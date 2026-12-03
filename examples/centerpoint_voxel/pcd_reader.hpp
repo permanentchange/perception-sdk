@@ -1,5 +1,6 @@
 #pragma once
-// Example-layer PCD reader. Output is always interleaved Float32 XYZIH.
+// [EXAMPLE ONLY] PCD reader, NOT included in the installed SDK.
+// Output is always interleaved Float32 XYZIH.
 // Deliberately limited to the supported model's five scalar fields.
 #include <algorithm>
 #include <array>

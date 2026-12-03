@@ -1,5 +1,8 @@
 #pragma once
-// Shared demo output/measurement only; inference stays in the public SDK API.
+// [EXAMPLE ONLY] Shared demo reporting, timing, and profiling helpers.
+// Namespace perception::example is NOT an installed SDK API namespace;
+// the imported profiling types/functions in <perception/...> ARE public.
+// Inference itself is always invoked through a public detector interface.
 #include <perception/profiling.hpp>
 #include <perception/version.hpp>
 #include <perception/types/results.hpp>

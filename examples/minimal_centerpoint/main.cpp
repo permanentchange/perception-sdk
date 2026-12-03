@@ -1,4 +1,8 @@
-#include <perception/centerpoint_voxel.hpp>
+// Minimal CenterPoint consumer: separate the API boundary from CLI helpers.
+// [SDK API]      <perception/...>, config/factory, PointCloudView, Infer.
+// [EXAMPLE ONLY] read_xyzih, parse_timestamp, require, make_cloud.
+// [APP INTEGRATION] Replace BIN input/console output with real data pipeline.
+#include <perception/centerpoint_voxel.hpp> // [SDK API]
 
 #include <charconv>
 #include <cstdint>
@@ -18,6 +22,7 @@ static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
 
 // This example accepts only interleaved Float32 XYZIH, not arbitrary BIN/PCD.
 // On the supported x86_64/aarch64 Linux targets, the file is little-endian.
+// [EXAMPLE ONLY / APP INTEGRATION] File loader, not an SDK operation.
 std::vector<float> read_xyzih(const char* path) {
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     if (!input) throw std::runtime_error(std::string("Cannot open BIN: ") + path);
@@ -46,12 +51,14 @@ std::int64_t parse_timestamp(const char* argument) {
     return timestamp;
 }
 
+// [EXAMPLE ONLY] Convert public SDK Status to a CLI exception.
 void require(const perception::Status& status, const char* operation) {
     if (!status.ok())
         throw std::runtime_error(std::string(operation) + ": code=" +
             std::to_string(static_cast<int>(status.code)) + " " + status.message);
 }
 
+// [EXAMPLE ONLY] Build a public [SDK API] PointCloudView borrowing points.
 perception::PointCloudView make_cloud(const std::vector<float>& points,
                                       const std::string& ego_frame,
                                       std::int64_t timestamp_ns) {
@@ -86,7 +93,7 @@ int main(int argc, char** argv) {
         const auto timestamp = argc == 4 ? parse_timestamp(argv[3]) : std::int64_t{0};
         const auto points = read_xyzih(argv[2]);
 
-        // Application startup: load the deployment, then create one detector.
+        // [SDK API] Startup: parse deployment, then create one detector.
         perception::CenterPointVoxelConfig config;
         require(perception::LoadCenterPointVoxelConfig(argv[1], config), "Load config");
         std::unique_ptr<perception::ILidarDetector> detector;
@@ -94,13 +101,15 @@ int main(int argc, char** argv) {
         for (const auto& cls : detector->object_classes())
             std::cout << "class_id=" << cls.id << " name=" << cls.name << '\n';
 
-        // Per frame: borrow the upstream data until synchronous Infer returns.
+        // [EXAMPLE ONLY] make_cloud wraps borrowed storage; [SDK API]
+        // detector->Infer is synchronous and returns Status.
         // In a streaming application, reuse detector and update the frame header.
         const auto cloud = make_cloud(points, config.ego_frame_id, timestamp);
         perception::DetectionResult result;
         require(detector->Infer(cloud, result), "Infer");
 
-        // Read output only after a successful Status. No tracking IDs are produced.
+        // [SDK API] DetectionResult has the same public layout as BEVFusionDet.
+        // [EXAMPLE ONLY / APP INTEGRATION] Console printing is our sink.
         std::cout << std::setprecision(9)
                   << "timestamp_ns=" << result.header.timestamp_ns
                   << " frame_id=" << result.header.frame_id

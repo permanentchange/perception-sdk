@@ -3,6 +3,18 @@
 这个示例与 `minimal_bevfusion_det` 一样只链接**已安装**的 Perception SDK。
 区别是一次创建检测器后，从 `jobs.yaml` 依次读取多帧，反复调用 `Infer`，并展示正常停止和 GPU 实例损坏后的恢复边界。使用相邻的 `../bevfusion_det_support/` 示例专属 YAML/JPEG 输入模块；不是实时相机驱动或 ROS 节点。
 
+## 代码边界：SDK 与流式示例
+
+完整的标记规范见 [Examples 总览](../README.md)，自定义输入类型说明见 [bevfusion_det_support](../bevfusion_det_support/README.md)。
+
+| 归属 | 主要代码 | 外部移植建议 |
+|---|---|---|
+| **[SDK API]** | `LoadBEVFusionDetConfig`、`CreateBEVFusionDet`、`IBEVFusionDet::Infer`、`Status`、`ErrorCode`、`FrameBundle`、`DetectionResult` | 直接复用 SDK 接口及其契约 |
+| **[EXAMPLE ONLY]** | `LoadPreparedJobs`、`LoadPreparedFrame`、`OwnedFrame::View`、`Require`、`PrintDetections`、`Cycles`、`Stop` | 测试文件输入、命令行周期、打印和 signal 处理不属于 SDK |
+| **[APP INTEGRATION]** | 多传感器时间同步队列、内存缓冲区、检测结果发布、故障监管/重启、背压处理 | 在实际业务系统中自行实现并替换示例逻辑 |
+
+`--cycles 0` 是**示例程序**轮转已有文件，不是 SDK 提供的实时订阅或异步推理模式。检测器在循环外创建一次，循环中真正的 SDK 操作是 `detector->Infer(frame, result)`；示例自行决定坏帧丢弃、重建后跳过失败帧及退出码，不代表 SDK 自动处理了这些行为。
+
 ## 构建及运行
 
 ~~~bash

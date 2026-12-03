@@ -4,6 +4,21 @@
 一个进程创建一个检测器，读取一帧已准备好的 BF1111 点云和 RGB 图像，调用一次同步 Infer，打印全部 3D 检测。
 此示例使用相邻的 `../bevfusion_det_support/` 作为**仅供示例使用**的 YAML/JPEG 文件读取器；复制到外部工程时应一并复制该目录，SDK 本身不依赖 YAML/JPEG 文件输入。
 
+## 代码边界：哪些来自 SDK？
+
+源码按照 [Examples 总览](../README.md) 约定，以 `[SDK API]`、`[EXAMPLE ONLY]`、`[APP INTEGRATION]` 标注。
+
+| 调用/类型 | 归属 | 解释 |
+|---|---|---|
+| `<perception/bevfusion_det.hpp>`、`BEVFusionDetConfig`、`LoadBEVFusionDetConfig` | **[SDK API]** | SDK 安装的公开头文件、配置类型和部署 YAML 加载器 |
+| `CreateBEVFusionDet`、`IBEVFusionDet::object_classes()`、`Infer(FrameBundle, DetectionResult)` | **[SDK API]** | 真正创建和运行模型的公开接口 |
+| `Status`、`FrameBundle`、`DetectionResult` | **[SDK API]** | SDK 的错误、输入和输出类型 |
+| `bevfusion_example::OwnedFrame`、`LoadPreparedFrame`、`OwnedFrame::View` | **[EXAMPLE ONLY]** | 读测试文件并构造 SDK 输入视图；不是 SDK 提供的采集或转换功能 |
+| `bevfusion_example::Require` / `PrintDetections`、文件名截取 | **[EXAMPLE ONLY]** | CLI 异常处理、结果打印和输出文件 ID 处理 |
+| 同步传感器输入、下游发布 | **[APP INTEGRATION]** | 生产程序自行实现，替换示例的文件读取和控制台打印 |
+
+特别注意，`OwnedFrame::View(config, 0)` 是**我们写的示例方法**，返回值 `perception::FrameBundle` 才是 SDK 公开类型。`Require` 只是把 SDK 返回的 `Status` 转成异常。`PrintDetections` 只写控制台；真正的推理接口只有 `detector->Infer(frame, result)`。
+
 ## 构建
 
 要求安装包含真实 **BEVFusionDet** 后端的 SDK，以及 `yaml-cpp` 和 `libjpeg` 开发包。
