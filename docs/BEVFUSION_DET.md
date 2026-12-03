@@ -64,6 +64,21 @@ GPU 点云过滤与 Voxelization/VFE ───→ LiDAR SparseEncoder ───�
 
 相机几何、Resize 系数和 Pooling 计划按实例缓存。Voxelization 保留点序与每体素前十点规则；图像 Bicubic 保留两次滤波间的 UInt8 舍入。Sparse Depth 对重复像素使用覆盖写，不保证固定仲裁。每次 `Infer` 同步完成，不进行跨帧流水线调度。
 
+## 外部 C++ 消费者与持续推理
+
+独立工程应只依赖已安装 SDK 的 `Perception::perception` 和公共头文件 `<perception/bevfusion_det.hpp>`。
+新示例不引用算法私有 CUDA/TensorRT 源码：
+
+- `examples/minimal_bevfusion_det/`：真实 prepared 帧的单次 `Infer(FrameBundle, DetectionResult)`，打印全部检测
+- `examples/streaming_bevfusion_det/`：一次创建 `IBEVFusionDet` 后按 `jobs.yaml` 轮转、串行持续调用 `Infer`，展示借用输入生命周期、失败帧处理、`InvalidState` 重建与 SIGINT 停止
+- 两者共用 `examples/bevfusion_det_support/` 的**示例专属** YAML/JPEG 输入读取器；真实传感器应用应换成自己的采集和同步队列，不将此文件协议当作 SDK API
+
+独立 CMake 须通过 `find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS BEVFusionDet)` 请求真实后端。
+读取配置/实例创建只做一次；每个已同步帧构造借用 `FrameBundle`，Infer 成功后消费拥有式检测输出。
+上游必须保证点云和图像在调用期间有效且不可变；失败时不能发布保留的旧结果。
+
+安装包本机验证请使用 `tests/installed_bevfusion_det_consumer.py`：从真实 DEB 解包到全新目录、独立编译这两个消费者、确认动态库来自该包，然后对目标设备 Engine 和真实 Xtreme1 帧执行单帧与两轮流式推理。命令见 [DEB 打包](PACKAGING.md)。
+
 ## 两帧真实数据烟测
 
 仓库的 `tests/data/bevfusion/` 包含点云、图像和标定测试输入；准备过程只转换为 demo 格式，不修改源文件。需要 Python 3、NumPy、Pillow、PyYAML：

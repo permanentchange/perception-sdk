@@ -1,0 +1,32 @@
+# BEVFusionDet 持续推理 / Stream Lifecycle
+
+这个示例与 `minimal_bevfusion_det` 一样只链接**已安装**的 Perception SDK。
+区别是一次创建检测器后，从 `jobs.yaml` 依次读取多帧，反复调用 `Infer`，并展示正常停止和 GPU 实例损坏后的恢复边界。使用相邻的 `../bevfusion_det_support/` 示例专属 YAML/JPEG 输入模块；不是实时相机驱动或 ROS 节点。
+
+## 构建及运行
+
+~~~bash
+PERCEPTION_DIR="$HOME/.local/perception-sdk/lib/cmake/Perception"
+cmake -S examples/streaming_bevfusion_det -B build/streaming-bevfusion-consumer \
+  -DCMAKE_BUILD_TYPE=Release -DPerception_DIR="$PERCEPTION_DIR"
+cmake --build build/streaming-bevfusion-consumer -j4
+
+PREPARED=/absolute/path/to/prepared
+./build/streaming-bevfusion-consumer/streaming_bevfusion_det \
+  "$PREPARED/runtime.yaml" "$PREPARED/jobs.yaml" --cycles 2
+~~~
+
+不指定 `--cycles` 时每个 job 推理一次；`--cycles 0` 反复轮转，按 Ctrl-C/Ctrl-TERM 后在两帧之间停止。
+这只演示流式**生命周期**；重复文件输入不会产生新的实际传感器采样或实时同步。生产应用应把 `LoadPreparedFrame` 换成真正的多传感器时间同步队列，并处理摄像头丢帧、背压、设备故障和进程重启。
+
+## 调用契约
+
+- `LoadBEVFusionDetConfig` 和 `CreateBEVFusionDet` 只在启动时做一次；模型、静态标定改变时重新创建
+- `FrameBundle` 包含 Context、模型系 Float32 点云、启用的各路 Host RGB8 图像；真实每路时间戳来自上游，不强行覆盖
+- 同一 detector **串行**调用 `Infer`，成功返回才发布 `DetectionResult`；结果为拥有式数据，且 GPU 工作已同步
+- 无效输入 / 不支持格式：跳过坏帧、记录错误；`InvalidState`：销毁并重建实例，仍丢弃失败帧
+- `DeviceLost` 或其他 GPU 错误：停止、由宿主或进程监管处理，不能假设任何 GPU 错误都能就地恢复
+- 不在帧循环中构建模型或读取模型配置
+- 示范程序如果丢弃任何帧则最终返回非零，便于自动化验收发现问题；Ctrl-C 正常退出
+
+详细数据内存和坐标约定见 `docs/DATA_SPEC.md`、`docs/API_SPEC.md`。

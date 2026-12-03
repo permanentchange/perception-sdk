@@ -94,7 +94,7 @@ if (!status.ok()) return status;
 
 ```
 
-数据输入由上游准备，不需要暴露 CUDA/TensorRT 头文件给调用者。BEVFusionDet 以 `CreateBEVFusionDet(config, detector)` 创建，`Infer(FrameBundle, DetectionResult)` 返回，仅接受其模型支持的五相机标定与数据布局。完整调用见 [BEVFusionDet](BEVFUSION_DET.md)、[CenterPoint 使用指南](CENTERPOINT_VOXEL.md) 与 [最小 C++ 示例](../examples/minimal_centerpoint/README.md)。
+数据输入由上游准备，不需要暴露 CUDA/TensorRT 头文件给调用者。BEVFusionDet 以 `CreateBEVFusionDet(config, detector)` 创建，`Infer(FrameBundle, DetectionResult)` 返回，仅接受其模型支持的五相机标定与数据布局。完整调用见 [BEVFusionDet](BEVFUSION_DET.md)、[BEVFusionDet 最小示例](../examples/minimal_bevfusion_det/README.md)、[BEVFusionDet 持续推理示例](../examples/streaming_bevfusion_det/README.md)、[CenterPoint 使用指南](CENTERPOINT_VOXEL.md) 与 [最小 C++ 示例](../examples/minimal_centerpoint/README.md)。
 
 ## 8. 版本查询
 

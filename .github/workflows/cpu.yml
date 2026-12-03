@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install YAML development dependency
-        run: sudo apt-get update && sudo apt-get install -y libyaml-cpp-dev clang python3-yaml python3-numpy python3-pil
+        run: sudo apt-get update && sudo apt-get install -y libyaml-cpp-dev libjpeg-dev clang python3-yaml python3-numpy python3-pil
       - name: Build and test Mock plus YAML contracts
         run: |
           cmake -S . -B build-mock -DPERCEPTION_BUILD_MOCK=ON -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
@@ -88,6 +88,31 @@ jobs:
             fi
             grep 'does not contain the real CenterPoint-Voxel backend' "minimal-reject-$kind.log"
           done
+      - name: BEVFusionDet public-API examples compile and installed-component rejection
+        run: |
+          # Compile only against installed public headers; GPU/model assets not needed.
+          for source in examples/bevfusion_det_support/prepared_frame.cpp \
+                        examples/minimal_bevfusion_det/main.cpp \
+                        examples/streaming_bevfusion_det/main.cpp; do
+            output="build-empty/$(basename "$(dirname "$source")")-$(basename "$source").o"
+            ${{ matrix.compiler }} -std=c++17 -Wall -Wextra -Wpedantic -Werror \
+              -I "$PWD/install-empty/include" \
+              -I "$PWD/examples/bevfusion_det_support" \
+              -c "$source" -o "$output"
+          done
+          for kind in mock empty; do
+            for example in minimal_bevfusion_det streaming_bevfusion_det; do
+              log="reject-$example-$kind.log"
+              if cmake -S "examples/$example" -B "build-reject-$example-$kind" \
+                -DCMAKE_PREFIX_PATH="$PWD/install-$kind" \
+                -DPERCEPTION_ACCEPT_MOCK=ON > "$log" 2>&1; then
+                cat "$log"
+                exit 1
+              fi
+              grep 'does not contain the real BEVFusionDet backend' "$log"
+            done
+          done
+          python3 -B tests/installed_bevfusion_det_consumer.py --help >/dev/null
       - name: Version metadata and rejection of CPU-only DEB builds
         run: |
           for kind in mock empty; do

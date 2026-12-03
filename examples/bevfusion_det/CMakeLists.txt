@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 project(BEVFusionDetConsumer LANGUAGES CXX)
-find_package(Perception 0.2.0 EXACT REQUIRED COMPONENTS BEVFusionDet)
+find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS BEVFusionDet)
 find_package(yaml-cpp CONFIG REQUIRED)
 find_package(JPEG REQUIRED)
 add_executable(bevfusion_det_consumer main.cpp)

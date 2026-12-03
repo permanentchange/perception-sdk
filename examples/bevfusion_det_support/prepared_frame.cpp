@@ -1,0 +1,218 @@
+#include "prepared_frame.hpp"
+
+#include <yaml-cpp/yaml.h>
+#include <jpeglib.h>
+
+#include <algorithm>
+#include <csetjmp>
+#include <cstdio>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <set>
+#include <stdexcept>
+#include <utility>
+
+namespace fs = std::filesystem;
+
+namespace bevfusion_example {
+namespace {
+
+struct JpegError {
+    jpeg_error_mgr base{};
+    jmp_buf jump{};
+    char message[JMSG_LENGTH_MAX]{};
+};
+
+void JpegFail(j_common_ptr info) {
+    auto* error = reinterpret_cast<JpegError*>(info->err);
+    info->err->format_message(info, error->message);
+    longjmp(error->jump, 1);
+}
+
+fs::path Resolve(const fs::path& base, const std::string& name) {
+    if (name.empty()) throw std::runtime_error("Empty prepared input path");
+    const fs::path path(name);
+    return fs::absolute(path.is_absolute() ? path : base / path);
+}
+
+CameraFrame ReadJpeg(const std::string& id, const fs::path& path,
+                     std::int64_t timestamp_ns) {
+    FILE* file = std::fopen(path.string().c_str(), "rb");
+    if (!file) throw std::runtime_error("Cannot open JPEG: " + path.string());
+
+    jpeg_decompress_struct decoder{};
+    JpegError error{};
+    decoder.err = jpeg_std_error(&error.base);
+    error.base.error_exit = JpegFail;
+
+    CameraFrame image;
+    image.id = id;
+    image.timestamp_ns = timestamp_ns;
+    if (setjmp(error.jump)) {
+        jpeg_destroy_decompress(&decoder);
+        std::fclose(file);
+        throw std::runtime_error(std::string("JPEG decode error: ") + error.message);
+    }
+    jpeg_create_decompress(&decoder);
+    jpeg_stdio_src(&decoder, file);
+    jpeg_read_header(&decoder, TRUE);
+    decoder.out_color_space = JCS_RGB;
+    jpeg_start_decompress(&decoder);
+    image.width = decoder.output_width;
+    image.height = decoder.output_height;
+    if (!image.width || !image.height || image.width > 16384 ||
+        image.height > 16384 || decoder.output_components != 3) {
+        jpeg_destroy_decompress(&decoder);
+        std::fclose(file);
+        throw std::runtime_error("Unexpected RGB JPEG dimensions: " + path.string());
+    }
+    const auto row_bytes = std::size_t(image.width) * 3;
+    image.rgb.resize(row_bytes * image.height);
+    while (decoder.output_scanline < image.height) {
+        JSAMPROW row = image.rgb.data() +
+                       std::size_t(decoder.output_scanline) * row_bytes;
+        jpeg_read_scanlines(&decoder, &row, 1);
+    }
+    jpeg_finish_decompress(&decoder);
+    jpeg_destroy_decompress(&decoder);
+    std::fclose(file);
+    return image;
+}
+
+std::vector<float> ReadPoints(const fs::path& path) {
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    if (!input) throw std::runtime_error("Cannot open points: " + path.string());
+    const auto bytes = input.tellg();
+    // The prepared format is interleaved little-endian Float32 XYZIH (20 bytes).
+    if (bytes <= 0 || bytes > 200000000 || bytes % 20 != 0)
+        throw std::runtime_error("Expected nonempty Float32 [N,5] points: " +
+                                 path.string());
+    std::vector<float> points(std::size_t(bytes) / sizeof(float));
+    input.seekg(0);
+    if (!input.read(reinterpret_cast<char*>(points.data()),
+                    static_cast<std::streamsize>(bytes)))
+        throw std::runtime_error("Truncated points: " + path.string());
+    return points;
+}
+
+} // namespace
+
+OwnedFrame LoadPreparedFrame(const fs::path& frame_yaml,
+                              const perception::BEVFusionDetConfig& config) {
+    const auto data = YAML::LoadFile(frame_yaml.string());
+    if (!data.IsMap() || !data["timestamp_ns"] || !data["points"] ||
+        !data["images"].IsSequence())
+        throw std::runtime_error("Invalid prepared frame YAML: " + frame_yaml.string());
+
+    OwnedFrame frame;
+    frame.timestamp_ns = data["timestamp_ns"].as<std::int64_t>();
+    frame.lidar_timestamp_ns = data["lidar_timestamp_ns"]
+        ? data["lidar_timestamp_ns"].as<std::int64_t>() : frame.timestamp_ns;
+    const auto root = fs::absolute(frame_yaml).parent_path();
+    frame.xyzih = ReadPoints(Resolve(root, data["points"].as<std::string>()));
+
+    std::set<std::string> seen;
+    for (const auto& camera : data["images"]) {
+        const auto id = camera["id"].as<std::string>();
+        if (!seen.insert(id).second)
+            throw std::runtime_error("Duplicate camera ID in frame: " + id);
+        if (std::find(config.disabled_camera_ids.begin(),
+                      config.disabled_camera_ids.end(), id) !=
+            config.disabled_camera_ids.end())
+            continue;
+        const auto timestamp = camera["timestamp_ns"]
+            ? camera["timestamp_ns"].as<std::int64_t>() : frame.timestamp_ns;
+        frame.cameras.push_back(ReadJpeg(
+            id, Resolve(root, camera["file"].as<std::string>()), timestamp));
+    }
+    return frame;
+}
+
+perception::FrameBundle OwnedFrame::View(
+    const perception::BEVFusionDetConfig& config, std::uint64_t sequence) const {
+    using namespace perception;
+    FrameBundle frame;
+    frame.context.header = {timestamp_ns, sequence, config.ego_frame_id};
+    auto& cloud = frame.point_cloud;
+    cloud.header = {lidar_timestamp_ns, sequence, config.model_frame_id};
+    cloud.buffer = {xyzih.data(), xyzih.size() * sizeof(float),
+                    MemoryType::Host, -1};
+    cloud.point_count = xyzih.size() / 5;
+    cloud.point_stride = 5 * sizeof(float);
+    cloud.fields = {
+        {"x", ScalarType::Float32, 0},
+        {"y", ScalarType::Float32, 4},
+        {"z", ScalarType::Float32, 8},
+        {"intensity", ScalarType::Float32, 12},
+        {"has_intensity", ScalarType::Float32, 16}
+    };
+    frame.images.reserve(cameras.size());
+    for (const auto& camera : cameras) {
+        ImageView image;
+        image.camera_id = camera.id;
+        image.timestamp_ns = camera.timestamp_ns;
+        image.width = camera.width;
+        image.height = camera.height;
+        image.pixel_format = PixelFormat::RGB8;
+        image.planes.push_back({
+            {camera.rgb.data(), camera.rgb.size(), MemoryType::Host, -1},
+            std::size_t(camera.width) * 3
+        });
+        frame.images.push_back(std::move(image));
+    }
+    return frame;
+}
+
+std::vector<std::pair<std::string, fs::path>>
+LoadPreparedJobs(const fs::path& jobs_yaml) {
+    const auto data = YAML::LoadFile(jobs_yaml.string());
+    if (!data.IsSequence() || data.size() == 0)
+        throw std::runtime_error("Expected nonempty prepared jobs sequence");
+    std::set<std::string> seen;
+    std::vector<std::pair<std::string, fs::path>> jobs;
+    jobs.reserve(data.size());
+    const auto root = fs::absolute(jobs_yaml).parent_path();
+    for (const auto& job : data) {
+        const auto id = job["id"].as<std::string>();
+        if (id.empty() || !seen.insert(id).second)
+            throw std::runtime_error("Empty or duplicate frame ID in jobs");
+        jobs.emplace_back(id, Resolve(root, job["frame"].as<std::string>()));
+    }
+    return jobs;
+}
+
+void Require(const perception::Status& status, const char* operation) {
+    if (!status.ok())
+        throw std::runtime_error(std::string(operation) + ": code=" +
+            std::to_string(static_cast<int>(status.code)) + " " + status.message);
+}
+
+void PrintDetections(const std::string& id,
+                     const perception::DetectionResult& result) {
+    std::cout << "frame=" << id
+              << " timestamp_ns=" << result.header.timestamp_ns
+              << " sequence_id=" << result.header.sequence_id
+              << " detections=" << result.objects.size() << '\n';
+    std::cout << std::setprecision(8);
+    for (const auto& detection : result.objects) {
+        const auto& box = detection.box;
+        std::cout << "  class_id=" << detection.class_id
+                  << " score=" << detection.score
+                  << " center_m=" << box.center.x << ',' << box.center.y
+                  << ',' << box.center.z
+                  << " size_m=" << box.length << ',' << box.width
+                  << ',' << box.height
+                  << " yaw_rad=" << box.yaw;
+        if (detection.velocity)
+            std::cout << " velocity=" << detection.velocity->x
+                      << ',' << detection.velocity->y;
+        else
+            std::cout << " velocity=unavailable";
+        std::cout << '\n';
+    }
+    if (!std::cout) throw std::runtime_error("Failed to write detections");
+}
+
+} // namespace bevfusion_example
