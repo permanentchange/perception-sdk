@@ -24,14 +24,37 @@ struct Voxels {
     std::vector<float> points,means;
     std::vector<std::int32_t> coors,counts;
 };
+// Private, instance-owned scratch. The flat lookup is reset every frame; no
+// point-dependent data is cached between frames. Capacity grows on demand.
+struct VoxelWorkspace {
+    Voxels voxels;
+    std::vector<int> keys,ids;
+    std::vector<std::array<float,20>> sums;
+};
 Voxels Voxelize(const PointCloudView&);
+const Voxels& Voxelize(const PointCloudView&,VoxelWorkspace&);
+struct SparseCapacityWorkspace {std::vector<std::uint64_t> occupied;};
+// Consumes the in-range BZYX coordinates produced by Voxelize.
 void CheckSparseCapacity(const Voxels&);
-// Returns normalized planar RGB, and image augmentation matrix.
+void CheckSparseCapacity(const Voxels&,SparseCapacityWorkspace&);
+struct ResizeCoefficient {int start;std::vector<int> weights;};
+struct PreprocessPlan {
+    unsigned width{0},height{0};
+    int crop_width{0},crop_height{0},left{0},top{0};
+    Mat4 augmentation=Mat4::Identity();
+    std::vector<ResizeCoefficient> horizontal,vertical;
+};
+struct ImageWorkspace {std::vector<unsigned char> horizontal,rgb;};
+PreprocessPlan MakePreprocessPlan(unsigned width,unsigned height);
+// Writes one planar RGB slot (3*224*384 floats); validates the current image.
+void Preprocess(const ImageView&,const PreprocessPlan&,ImageWorkspace&,float*,std::size_t);
+// Convenience/reference entry; the runtime uses the cached plan overload.
 std::vector<float> Preprocess(const ImageView&,Mat4& augmentation);
 std::vector<float> Geometry(const std::array<Camera,5>&);
 struct PoolPlan {std::vector<int> order,starts,ranks;};
 PoolPlan MakePoolPlan(const std::vector<float>&,const std::vector<float>& mask);
 std::vector<std::int64_t> Queries(const std::vector<float>&);
+void Queries(const std::vector<float>&,std::vector<std::int64_t>&);
 DetectionResult Decode(const std::map<std::string,std::vector<float>>&,const BEVFusionDetConfig&,const FrameHeader&);
 void SaveNpy(const std::filesystem::path&,const void*,const std::vector<std::int64_t>&,const std::string&);
 } // namespace perception::bevfusion_det
