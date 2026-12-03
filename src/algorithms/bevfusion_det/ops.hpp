@@ -48,7 +48,7 @@ struct ImageWorkspace {std::vector<unsigned char> horizontal,rgb;};
 PreprocessPlan MakePreprocessPlan(unsigned width,unsigned height);
 // Writes one planar RGB slot (3*224*384 floats); validates the current image.
 void Preprocess(const ImageView&,const PreprocessPlan&,ImageWorkspace&,float*,std::size_t);
-// Convenience/reference entry; the runtime uses the cached plan overload.
+// CPU reference-only entry; production image processing runs on CUDA.
 std::vector<float> Preprocess(const ImageView&,Mat4& augmentation);
 std::vector<float> Geometry(const std::array<Camera,5>&);
 struct PoolPlan {std::vector<int> order,starts,ranks;};
