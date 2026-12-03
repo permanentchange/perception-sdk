@@ -1,0 +1,160 @@
+// Target-device regression test; no model assets or TensorRT Engines required.
+#include "algorithms/bevfusion_det/image_preprocess.hpp"
+#include "algorithms/bevfusion_det/image_preprocess_kernels.hpp"
+#include "algorithms/bevfusion_det/static_plan.hpp"
+#include "algorithms/centerpoint_voxel/gpu.hpp"
+#include "gpu_profiling.hpp"
+#include <algorithm>
+#include <cstring>
+#include <iostream>
+#include <memory>
+
+#define CHECK(x) do {if(!(x))throw std::runtime_error(#x);}while(false)
+namespace {
+using namespace perception;
+using namespace perception::bevfusion_det;
+using centerpoint::DeviceBytes;
+using centerpoint::PinnedBytes;
+constexpr std::size_t kSlot=3*224*384,kTotal=5*kSlot,kGuard=32;
+struct Stream {
+    cudaStream_t value{nullptr};
+    Stream(){CP_CUDA(cudaStreamCreateWithFlags(&value,cudaStreamNonBlocking));}
+    ~Stream(){if(value){(void)cudaStreamSynchronize(value);(void)cudaStreamDestroy(value);}}
+};
+struct Drain {cudaStream_t stream;~Drain(){(void)cudaStreamSynchronize(stream);}};
+template<class F> void ExpectFailure(F f) {
+    bool failed=false;try{f();}catch(const Failure&){failed=true;}CHECK(failed);
+}
+// Also compare the intermediate UInt8 pass, not only normalized output.
+void CheckHorizontal(const ImageView& image,const PreprocessPlan& plan,
+                     const ImageWorkspace& reference,cudaStream_t stream) {
+    std::vector<unsigned char> crop(std::size_t(plan.crop_width)*plan.crop_height*3);
+    const auto& plane=image.planes[0];const auto row=std::size_t(plan.crop_width)*3;
+    const auto* src=static_cast<const unsigned char*>(plane.buffer.data)+
+                    std::size_t(plan.top)*plane.row_stride_bytes+std::size_t(plan.left)*3;
+    for(int y=0;y<plan.crop_height;++y)
+        std::memcpy(crop.data()+std::size_t(y)*row,src+std::size_t(y)*plane.row_stride_bytes,row);
+    std::vector<ImageResizeSpan> spans;std::vector<int> weights;
+    for(const auto& c:plan.horizontal) {
+        spans.push_back({c.start,static_cast<int>(weights.size()),static_cast<int>(c.weights.size())});
+        weights.insert(weights.end(),c.weights.begin(),c.weights.end());
+    }
+    DeviceBytes in,out,ds,dw;std::vector<unsigned char> actual(reference.horizontal.size());
+    Drain drain{stream};
+    in.Reserve(crop.size());out.Reserve(actual.size());
+    ds.Reserve(spans.size()*sizeof(ImageResizeSpan));dw.Reserve(weights.size()*sizeof(int));
+    CP_CUDA(cudaMemcpyAsync(in.data(),crop.data(),crop.size(),cudaMemcpyHostToDevice,stream));
+    CP_CUDA(cudaMemcpyAsync(ds.data(),spans.data(),spans.size()*sizeof(ImageResizeSpan),cudaMemcpyHostToDevice,stream));
+    CP_CUDA(cudaMemcpyAsync(dw.data(),weights.data(),weights.size()*sizeof(int),cudaMemcpyHostToDevice,stream));
+    ResizeImageHorizontal(in.as<unsigned char>(),plan.crop_width,plan.crop_height,
+                          ds.as<ImageResizeSpan>(),dw.as<int>(),out.as<unsigned char>(),stream);
+    CP_CUDA(cudaGetLastError());
+    CP_CUDA(cudaMemcpyAsync(actual.data(),out.data(),actual.size(),cudaMemcpyDeviceToHost,stream));
+    CP_CUDA(cudaStreamSynchronize(stream));CHECK(actual==reference.horizontal);
+}
+void Test(unsigned width,unsigned height,unsigned disabled_mask) {
+    Stream stream;
+    StaticCameraPlan plan;
+    for(std::size_t n=0;n<5;++n) {
+        plan.cameras[n].valid=(disabled_mask&(1u<<n))==0;
+        if(plan.cameras[n].valid)plan.preprocess[n]=MakePreprocessPlan(width,height);
+    }
+    std::array<std::vector<unsigned char>,5> source;
+    std::array<PinnedBytes,5> pinned;
+    std::array<ImageView,5> views;
+    std::array<const ImageView*,5> images{};
+    DeviceBytes output;
+    std::unique_ptr<CudaImagePreprocessor> gpu;
+    profiling::GpuProfiler profiler;
+    std::vector<float> expected(kTotal+kGuard),actual(kTotal+kGuard),sentinel(kTotal+kGuard,123.f);
+    ImageWorkspace reference;
+    Drain drain{stream.value}; // Drains before every async source/destination is destroyed.
+    gpu=std::make_unique<CudaImagePreprocessor>(plan,stream.value);
+    output.Reserve((kTotal+kGuard)*sizeof(float));
+    const auto stride=std::size_t(width)*3+19;
+    for(int frame=0;frame<4;++frame) {
+        std::fill(expected.begin(),expected.end(),0.f);
+        std::fill(expected.begin()+kTotal,expected.end(),123.f);
+        for(std::size_t n=0;n<5;++n) {
+            if(!plan.cameras[n].valid)continue;
+            source[n].assign(stride*height+13,0xa5);
+            auto* data=source[n].data()+13;
+            for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x)for(unsigned c=0;c<3;++c) {
+                unsigned value=(17*x+31*y+67*n+53*c)%256;
+                if(frame==1)value=((x+y+c)%2)?255:0;
+                if(frame==2)value=(x==width/2 || y==height/2)?255:0;
+                if(frame==3)value=c==1?255:0;
+                data[std::size_t(y)*stride+x*3+c]=static_cast<unsigned char>(value);
+            }
+            auto& im=views[n];im.width=width;im.height=height;im.pixel_format=PixelFormat::RGB8;
+            const bool use_pinned=(frame+n)%2!=0;
+            if(use_pinned) {
+                pinned[n].Reserve(source[n].size());
+                std::memcpy(pinned[n].data(),source[n].data(),source[n].size());
+                data=pinned[n].as<unsigned char>()+13;
+            }
+            im.planes={{{data,stride*height,use_pinned?MemoryType::HostPinned:MemoryType::Host,-1},stride}};
+            images[n]=&im;
+            Preprocess(im,plan.preprocess[n],reference,expected.data()+n*kSlot,kSlot);
+            if(frame==1)CheckHorizontal(im,plan.preprocess[n],reference,stream.value);
+        }
+        // Poison every slot and trailing guard, including disabled slots.
+        CP_CUDA(cudaMemcpyAsync(output.data(),sentinel.data(),sentinel.size()*sizeof(float),cudaMemcpyHostToDevice,stream.value));
+        SetInferenceProfilingEnabled(frame%2!=0);
+        {
+            profiling::InferenceScope scope("BEVFusionDetImagePreprocess");
+            profiler.Begin();gpu->Forward(images,output.as<float>(),kTotal,stream.value,&profiler);
+            CP_CUDA(cudaMemcpyAsync(actual.data(),output.data(),actual.size()*sizeof(float),cudaMemcpyDeviceToHost,stream.value));
+            CP_CUDA(cudaStreamSynchronize(stream.value));profiler.Collect();scope.Success();
+        }
+        CHECK(std::memcmp(actual.data(),expected.data(),expected.size()*sizeof(float))==0);
+        if(frame%2) {
+            const auto profile=GetLastInferenceProfile();
+            CHECK(profile.success && profile.complete && !profile.stages.empty());
+        }
+        SetInferenceProfilingEnabled(false);
+    }
+    // All validation occurs before enqueue; invalid calls leave the previous
+    // output untouched and the instance can be used again.
+    const auto it=std::find_if(images.begin(),images.end(),[](auto* p){return p!=nullptr;});
+    if(it!=images.end()) {
+        const auto n=static_cast<std::size_t>(it-images.begin());
+        const auto good=views[n];
+        auto reject=[&] {ExpectFailure([&]{gpu->Forward(images,output.as<float>(),kTotal,stream.value);});};
+        images[n]=nullptr;reject();images[n]=&views[n];
+        views[n].pixel_format=PixelFormat::BGR8;reject();views[n]=good;
+        views[n].width++;reject();views[n]=good;
+        views[n].planes.clear();reject();views[n]=good;
+        views[n].planes[0].row_stride_bytes=1;reject();views[n]=good;
+        views[n].planes[0].buffer.size_bytes=1;reject();views[n]=good;
+        views[n].planes[0].buffer.data=nullptr;reject();views[n]=good;
+        views[n].planes[0].buffer.memory_type=MemoryType::CudaDevice;reject();views[n]=good;
+        views[n].planes[0].buffer.device_id=0;reject();views[n]=good;
+    }
+    ExpectFailure([&]{gpu->Forward(images,nullptr,kTotal,stream.value);});
+    ExpectFailure([&]{gpu->Forward(images,output.as<float>(),kTotal-1,stream.value);});
+    CP_CUDA(cudaMemcpyAsync(actual.data(),output.data(),actual.size()*sizeof(float),cudaMemcpyDeviceToHost,stream.value));
+    CP_CUDA(cudaStreamSynchronize(stream.value));
+    CHECK(std::memcmp(actual.data(),expected.data(),expected.size()*sizeof(float))==0);
+    gpu->Forward(images,output.as<float>(),kTotal,stream.value);
+    CP_CUDA(cudaMemcpyAsync(actual.data(),output.data(),actual.size()*sizeof(float),cudaMemcpyDeviceToHost,stream.value));
+    CP_CUDA(cudaStreamSynchronize(stream.value));
+    CHECK(std::memcmp(actual.data(),expected.data(),expected.size()*sizeof(float))==0);
+}
+} // namespace
+int main() {
+    int count=0;const auto status=cudaGetDeviceCount(&count);
+    if(status==cudaErrorNoDevice || status==cudaErrorInsufficientDriver || (status==cudaSuccess && !count)) {
+        std::cout<<"SKIP: CUDA device unavailable\n";return 77;
+    }
+    try {
+        CP_CUDA(status);perception::centerpoint::DeviceScope device(0);
+        Test(640,360,0);             // All five cameras, 16:9 crop and downsample.
+        Test(1280,1024,1u<<2);       // 5:4 crop, middle slot disabled.
+        Test(16,9,(1u<<0)|(1u<<4)); // Upsample, boundary slots disabled.
+        Test(20,16,0);              // 5:4 upsample.
+        Test(640,360,31);            // No enabled camera, no stale image data.
+        std::cout<<"CUDA Bicubic matches CPU: UInt8 intermediate, Float32 CHW, Host/HostPinned, stride, slots, reuse and validation\n";
+        return 0;
+    } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
+}
