@@ -1,7 +1,7 @@
 // Target-device tests: deterministic GPU voxels vs the retained CPU rules.
 #include "algorithms/bevfusion_det/voxelize.hpp"
 #include "algorithms/bevfusion_det/ops.hpp"
-#include "algorithms/centerpoint_voxel/gpu.hpp"
+#include "common/cuda.hpp"
 #include "gpu_profiling.hpp"
 #include <algorithm>
 #include <cmath>
@@ -16,7 +16,7 @@ using namespace perception;
 using namespace perception::bevfusion_det;
 struct Stream {
     cudaStream_t value{nullptr};
-    Stream(){CP_CUDA(cudaStreamCreateWithFlags(&value,cudaStreamNonBlocking));}
+    Stream(){PERCEPTION_CUDA(cudaStreamCreateWithFlags(&value,cudaStreamNonBlocking));}
     ~Stream(){if(value){(void)cudaStreamSynchronize(value);(void)cudaStreamDestroy(value);}}
 };
 PointCloudView View(const std::vector<float>& points) {
@@ -37,8 +37,8 @@ void Compare(CudaVoxelizer& gpu,const PointCloudView& p,cudaStream_t stream,bool
         const auto v=gpu.Forward(p,stream,&timer);timer.Collect();
         CHECK(v.voxel_count==int(expected.counts.size()) && v.point_count==int(expected.points.size()/5));
         gpu.Download(v,actual,stream);
-        CP_CUDA(cudaMemcpyAsync(actual_half.data(),v.features,actual_half.size()*2,cudaMemcpyDeviceToHost,stream));
-        CP_CUDA(cudaStreamSynchronize(stream));scope.Success();
+        PERCEPTION_CUDA(cudaMemcpyAsync(actual_half.data(),v.features,actual_half.size()*2,cudaMemcpyDeviceToHost,stream));
+        PERCEPTION_CUDA(cudaStreamSynchronize(stream));scope.Success();
     }
     CHECK(actual.points==expected.points);CHECK(actual.coors==expected.coors);CHECK(actual.counts==expected.counts);
     CHECK(actual.means.size()==expected.means.size());
@@ -81,7 +81,7 @@ void Test() {
     view.point_stride=37;view.buffer={padded.data()+3,view.point_count*37,MemoryType::Host,-1};
     for(int c=0;c<5;++c)view.fields[c].offset_bytes=offsets[c];
     Compare(gpu,view,stream.value);
-    centerpoint::PinnedBytes pinned;pinned.Reserve(p.size()*4);std::memcpy(pinned.data(),p.data(),p.size()*4);
+    gpu::PinnedBytes pinned;pinned.Reserve(p.size()*4);std::memcpy(pinned.data(),p.data(),p.size()*4);
     view=View(p);view.buffer={pinned.data(),p.size()*4,MemoryType::HostPinned,-1};Compare(gpu,view,stream.value,true);
     // Counts grow and shrink without retaining previous frame state.
     std::mt19937 random(17);std::uniform_real_distribution<float> xy(-7.f,7.f),z(-.9f,2.9f);
@@ -118,7 +118,7 @@ int main() {
     if(status==cudaErrorNoDevice || status==cudaErrorInsufficientDriver || (status==cudaSuccess&&!count)) {
         std::cout<<"SKIP: CUDA device unavailable\n";return 77;
     }
-    try {CP_CUDA(status);perception::centerpoint::DeviceScope device(0);Test();
+    try {PERCEPTION_CUDA(status);perception::gpu::DeviceScope device(0);Test();
         std::cout<<"GPU voxel order, first-ten VFE, full ROI points, capacity, layouts and reuse passed\n";return 0;
     } catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

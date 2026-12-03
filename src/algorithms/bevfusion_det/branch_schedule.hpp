@@ -1,5 +1,5 @@
 #pragma once
-#include "algorithms/centerpoint_voxel/gpu.hpp"
+#include "common/cuda.hpp"
 #include <stdexcept>
 
 namespace perception::bevfusion_det {
@@ -9,11 +9,11 @@ namespace perception::bevfusion_det {
 class BranchSchedule {
 public:
     BranchSchedule() {
-        CP_CUDA(cudaGetDevice(&device_));
+        PERCEPTION_CUDA(cudaGetDevice(&device_));
         try {
-            CP_CUDA(cudaStreamCreateWithFlags(&main_,cudaStreamNonBlocking));
-            CP_CUDA(cudaStreamCreateWithFlags(&camera_,cudaStreamNonBlocking));
-            CP_CUDA(cudaEventCreateWithFlags(&camera_ready_,cudaEventDisableTiming));
+            PERCEPTION_CUDA(cudaStreamCreateWithFlags(&main_,cudaStreamNonBlocking));
+            PERCEPTION_CUDA(cudaStreamCreateWithFlags(&camera_,cudaStreamNonBlocking));
+            PERCEPTION_CUDA(cudaEventCreateWithFlags(&camera_ready_,cudaEventDisableTiming));
         } catch(...) {Release();throw;}
     }
     ~BranchSchedule() {Release();}
@@ -24,12 +24,12 @@ public:
     // The previous call must have completed or been drained before reuse.
     void BeginFrame() noexcept {camera_recorded_=false;}
     void RecordCameraReady() {
-        CP_CUDA(cudaEventRecord(camera_ready_,camera_));
+        PERCEPTION_CUDA(cudaEventRecord(camera_ready_,camera_));
         camera_recorded_=true;
     }
     void JoinCamera() {
         if(!camera_recorded_)throw std::logic_error("Camera completion not recorded for this frame");
-        CP_CUDA(cudaStreamWaitEvent(main_,camera_ready_,0));
+        PERCEPTION_CUDA(cudaStreamWaitEvent(main_,camera_ready_,0));
         camera_recorded_=false;
     }
     // Also covers failures BEFORE recording/joining the camera event. Always try

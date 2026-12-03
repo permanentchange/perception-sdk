@@ -2,7 +2,7 @@
 #include "algorithms/bevfusion_det/image_preprocess.hpp"
 #include "algorithms/bevfusion_det/image_preprocess_kernels.hpp"
 #include "algorithms/bevfusion_det/static_plan.hpp"
-#include "algorithms/centerpoint_voxel/gpu.hpp"
+#include "common/cuda.hpp"
 #include "gpu_profiling.hpp"
 #include <algorithm>
 #include <cstring>
@@ -13,12 +13,12 @@
 namespace {
 using namespace perception;
 using namespace perception::bevfusion_det;
-using centerpoint::DeviceBytes;
-using centerpoint::PinnedBytes;
+using gpu::DeviceBytes;
+using gpu::PinnedBytes;
 constexpr std::size_t kSlot=3*224*384,kTotal=5*kSlot,kGuard=32;
 struct Stream {
     cudaStream_t value{nullptr};
-    Stream(){CP_CUDA(cudaStreamCreateWithFlags(&value,cudaStreamNonBlocking));}
+    Stream(){PERCEPTION_CUDA(cudaStreamCreateWithFlags(&value,cudaStreamNonBlocking));}
     ~Stream(){if(value){(void)cudaStreamSynchronize(value);(void)cudaStreamDestroy(value);}}
 };
 struct Drain {cudaStream_t stream;~Drain(){(void)cudaStreamSynchronize(stream);}};
@@ -43,14 +43,14 @@ void CheckHorizontal(const ImageView& image,const PreprocessPlan& plan,
     Drain drain{stream};
     in.Reserve(crop.size());out.Reserve(actual.size());
     ds.Reserve(spans.size()*sizeof(ImageResizeSpan));dw.Reserve(weights.size()*sizeof(int));
-    CP_CUDA(cudaMemcpyAsync(in.data(),crop.data(),crop.size(),cudaMemcpyHostToDevice,stream));
-    CP_CUDA(cudaMemcpyAsync(ds.data(),spans.data(),spans.size()*sizeof(ImageResizeSpan),cudaMemcpyHostToDevice,stream));
-    CP_CUDA(cudaMemcpyAsync(dw.data(),weights.data(),weights.size()*sizeof(int),cudaMemcpyHostToDevice,stream));
+    PERCEPTION_CUDA(cudaMemcpyAsync(in.data(),crop.data(),crop.size(),cudaMemcpyHostToDevice,stream));
+    PERCEPTION_CUDA(cudaMemcpyAsync(ds.data(),spans.data(),spans.size()*sizeof(ImageResizeSpan),cudaMemcpyHostToDevice,stream));
+    PERCEPTION_CUDA(cudaMemcpyAsync(dw.data(),weights.data(),weights.size()*sizeof(int),cudaMemcpyHostToDevice,stream));
     ResizeImageHorizontal(in.as<unsigned char>(),plan.crop_width,plan.crop_height,
                           ds.as<ImageResizeSpan>(),dw.as<int>(),out.as<unsigned char>(),stream);
-    CP_CUDA(cudaGetLastError());
-    CP_CUDA(cudaMemcpyAsync(actual.data(),out.data(),actual.size(),cudaMemcpyDeviceToHost,stream));
-    CP_CUDA(cudaStreamSynchronize(stream));CHECK(actual==reference.horizontal);
+    PERCEPTION_CUDA(cudaGetLastError());
+    PERCEPTION_CUDA(cudaMemcpyAsync(actual.data(),out.data(),actual.size(),cudaMemcpyDeviceToHost,stream));
+    PERCEPTION_CUDA(cudaStreamSynchronize(stream));CHECK(actual==reference.horizontal);
 }
 void Test(unsigned width,unsigned height,unsigned disabled_mask) {
     Stream stream;
@@ -99,13 +99,13 @@ void Test(unsigned width,unsigned height,unsigned disabled_mask) {
             if(frame==1)CheckHorizontal(im,plan.preprocess[n],reference,stream.value);
         }
         // Poison every slot and trailing guard, including disabled slots.
-        CP_CUDA(cudaMemcpyAsync(output.data(),sentinel.data(),sentinel.size()*sizeof(float),cudaMemcpyHostToDevice,stream.value));
+        PERCEPTION_CUDA(cudaMemcpyAsync(output.data(),sentinel.data(),sentinel.size()*sizeof(float),cudaMemcpyHostToDevice,stream.value));
         SetInferenceProfilingEnabled(frame%2!=0);
         {
             profiling::InferenceScope scope("BEVFusionDetImagePreprocess");
             profiler.Begin();gpu->Forward(images,output.as<float>(),kTotal,stream.value,&profiler);
-            CP_CUDA(cudaMemcpyAsync(actual.data(),output.data(),actual.size()*sizeof(float),cudaMemcpyDeviceToHost,stream.value));
-            CP_CUDA(cudaStreamSynchronize(stream.value));profiler.Collect();scope.Success();
+            PERCEPTION_CUDA(cudaMemcpyAsync(actual.data(),output.data(),actual.size()*sizeof(float),cudaMemcpyDeviceToHost,stream.value));
+            PERCEPTION_CUDA(cudaStreamSynchronize(stream.value));profiler.Collect();scope.Success();
         }
         CHECK(std::memcmp(actual.data(),expected.data(),expected.size()*sizeof(float))==0);
         if(frame%2) {
@@ -133,12 +133,12 @@ void Test(unsigned width,unsigned height,unsigned disabled_mask) {
     }
     ExpectFailure([&]{gpu->Forward(images,nullptr,kTotal,stream.value);});
     ExpectFailure([&]{gpu->Forward(images,output.as<float>(),kTotal-1,stream.value);});
-    CP_CUDA(cudaMemcpyAsync(actual.data(),output.data(),actual.size()*sizeof(float),cudaMemcpyDeviceToHost,stream.value));
-    CP_CUDA(cudaStreamSynchronize(stream.value));
+    PERCEPTION_CUDA(cudaMemcpyAsync(actual.data(),output.data(),actual.size()*sizeof(float),cudaMemcpyDeviceToHost,stream.value));
+    PERCEPTION_CUDA(cudaStreamSynchronize(stream.value));
     CHECK(std::memcmp(actual.data(),expected.data(),expected.size()*sizeof(float))==0);
     gpu->Forward(images,output.as<float>(),kTotal,stream.value);
-    CP_CUDA(cudaMemcpyAsync(actual.data(),output.data(),actual.size()*sizeof(float),cudaMemcpyDeviceToHost,stream.value));
-    CP_CUDA(cudaStreamSynchronize(stream.value));
+    PERCEPTION_CUDA(cudaMemcpyAsync(actual.data(),output.data(),actual.size()*sizeof(float),cudaMemcpyDeviceToHost,stream.value));
+    PERCEPTION_CUDA(cudaStreamSynchronize(stream.value));
     CHECK(std::memcmp(actual.data(),expected.data(),expected.size()*sizeof(float))==0);
 }
 } // namespace
@@ -148,7 +148,7 @@ int main() {
         std::cout<<"SKIP: CUDA device unavailable\n";return 77;
     }
     try {
-        CP_CUDA(status);perception::centerpoint::DeviceScope device(0);
+        PERCEPTION_CUDA(status);perception::gpu::DeviceScope device(0);
         Test(640,360,0);             // All five cameras, 16:9 crop and downsample.
         Test(1280,1024,1u<<2);       // 5:4 crop, middle slot disabled.
         Test(16,9,(1u<<0)|(1u<<4)); // Upsample, boundary slots disabled.

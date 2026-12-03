@@ -1,3 +1,4 @@
+include_guard(GLOBAL)
 # The supplied libspconv may have no ELF SONAME. Do not modify vendor bytes.
 # A no-SONAME imported target tells CMake to link by library name rather than
 # embedding an absolute DT_NEEDED path. The installed ELF is checked separately.

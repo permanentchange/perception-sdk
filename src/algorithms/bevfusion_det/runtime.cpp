@@ -1,4 +1,5 @@
 #include "model.hpp"
+#include "engine.hpp"
 #include "kernels.hpp"
 #include "static_plan.hpp"
 #include "workspace.hpp"
@@ -7,94 +8,21 @@
 #include "sparse_depth.hpp"
 #include "branch_schedule.hpp"
 #include "gpu_profiling.hpp"
-#include "algorithms/centerpoint_voxel/gpu.hpp"
+#include "common/cuda.hpp"
 #include <NvInfer.h>
-#include <NvInferPlugin.h>
 #include <onnx-parser.hpp>
 #include <algorithm>
 #include <chrono>
 #include <fstream>
-#include <mutex>
 #include <numeric>
 #include <set>
 
 namespace perception::bevfusion_det {
-using centerpoint::DeviceScope;
-using centerpoint::DeviceBytes;
-using centerpoint::CudaFailure;
+using gpu::DeviceScope;
+using gpu::DeviceBytes;
+using gpu::CudaFailure;
 namespace fs=std::filesystem;
 namespace {
-class Logger : public nvinfer1::ILogger {
-public:
-    void log(Severity s,const char* text) noexcept override {
-        if(s<=Severity::kERROR) {try{std::lock_guard<std::mutex> guard(mutex);error=text;}catch(...) {}}
-    }
-    std::string Error(){std::lock_guard<std::mutex> guard(mutex);return error;}
-private:
-    std::mutex mutex;std::string error;
-};
-Logger& PluginLogger(){static Logger logger;return logger;}
-void Plugins(){static std::once_flag flag;std::call_once(flag,[]{Require(initLibNvInferPlugins(&PluginLogger(),""),"TensorRT plugins failed",ErrorCode::ModelLoadFailed);});}
-struct Port {DeviceBytes storage;std::vector<std::int64_t> shape;std::string dtype;bool input;std::size_t bytes;};
-class Engine {
-    Logger logger;
-    std::unique_ptr<nvinfer1::IRuntime> runtime;
-    std::unique_ptr<nvinfer1::ICudaEngine> engine;
-    std::unique_ptr<nvinfer1::IExecutionContext> context;
-public:
-    std::map<std::string,Port> ports;
-    Engine(const std::string& file,const YAML::Node& graph) {
-        std::ifstream in(file,std::ios::binary|std::ios::ate);Require(bool(in),"Cannot read engine",ErrorCode::ModelLoadFailed);
-        auto bytes=in.tellg();Require(bytes>0 && bytes<1024LL*1024*1024,"Invalid engine size",ErrorCode::ModelLoadFailed);
-        std::vector<char> data(bytes);in.seekg(0);in.read(data.data(),bytes);Require(bool(in),"Truncated engine",ErrorCode::ModelLoadFailed);
-        runtime.reset(nvinfer1::createInferRuntime(logger));Require(bool(runtime),"TensorRT runtime failed",ErrorCode::ModelLoadFailed);
-        engine.reset(runtime->deserializeCudaEngine(data.data(),data.size()));Require(bool(engine),"Deserialize failed: "+logger.Error(),ErrorCode::ModelLoadFailed);
-        context.reset(engine->createExecutionContext());Require(bool(context),"Context failed",ErrorCode::ModelLoadFailed);
-        Require(engine->getNbOptimizationProfiles()==1 && engine->getNbIOTensors()==int(graph["inputs"].size()+graph["outputs"].size()),"Engine port/profile count mismatch",ErrorCode::ModelLoadFailed);
-        for(int i=0;i<engine->getNbIOTensors();++i) {
-            std::string name=engine->getIOTensorName(i);bool input=engine->getTensorIOMode(name.c_str())==nvinfer1::TensorIOMode::kINPUT;
-            auto spec=graph[input?"inputs":"outputs"][name];Require(bool(spec),"Unexpected engine port: "+name,ErrorCode::ModelLoadFailed);
-            const auto type=engine->getTensorDataType(name.c_str());std::string dtype=type==nvinfer1::DataType::kFLOAT?"float32":type==nvinfer1::DataType::kINT64?"int64":"unsupported";
-            Require(spec["dtype"].as<std::string>()==dtype,"Engine dtype mismatch: "+name,ErrorCode::ModelLoadFailed);
-            Require(dtype!="unsupported","Unsupported engine dtype: "+name,ErrorCode::ModelLoadFailed);
-            auto dims=engine->getTensorShape(name.c_str());std::vector<std::int64_t> shape;std::size_t size=1;
-            for(int k=0;k<dims.nbDims;++k){Require(dims.d[k]>0,"Dynamic engine unsupported for BEVFusionDet",ErrorCode::ModelLoadFailed);shape.push_back(dims.d[k]);size*=dims.d[k];}
-            Require(shape==spec["shape"].as<std::vector<std::int64_t>>() && engine->getTensorFormat(name.c_str())==nvinfer1::TensorFormat::kLINEAR && engine->getTensorLocation(name.c_str())==nvinfer1::TensorLocation::kDEVICE,"Engine shape/format mismatch: "+name,ErrorCode::ModelLoadFailed);
-            auto& p=ports[name];p.shape=shape;p.dtype=dtype;p.input=input;p.bytes=size*(dtype=="int64"?8:4);p.storage.Reserve(p.bytes);
-            Require(context->setTensorAddress(name.c_str(),p.storage.data()),"Bind failed",ErrorCode::ModelLoadFailed);
-        }
-    }
-    void Expect(const std::string& name,bool input,const std::string& dtype,std::size_t elements) const {
-        auto it=ports.find(name);
-        Require(it!=ports.end()&&it->second.input==input&&it->second.dtype==dtype&&
-                it->second.bytes==elements*(dtype=="int64"?8:4),
-                "Incompatible inference tensor: "+name,ErrorCode::ModelLoadFailed);
-    }
-    void Run(cudaStream_t stream){Require(context->enqueueV3(stream),"TensorRT execution failed: "+logger.Error(),ErrorCode::InferenceFailed);CP_CUDA(cudaPeekAtLastError());}
-    void Upload(const std::string& n,const void* data,cudaStream_t s) {auto& p=ports.at(n);CP_CUDA(cudaMemcpyAsync(p.storage.data(),data,p.bytes,cudaMemcpyHostToDevice,s));}
-    void Download(const std::string& n,std::vector<float>& out,cudaStream_t s,
-                  profiling::GpuProfiler* profile=nullptr,const char* stage="predictions_d2h") {
-        auto& p=ports.at(n);
-        Require(p.dtype=="float32","Download dtype mismatch",ErrorCode::InternalError);
-        out.resize(p.bytes/4);
-        const int token=profile?profile->Start(stage,s):-1;
-        CP_CUDA(cudaMemcpyAsync(out.data(),p.storage.data(),p.bytes,cudaMemcpyDeviceToHost,s));
-        if(profile)profile->Stop(token,s);
-        CP_CUDA(cudaStreamSynchronize(s));
-    }
-    std::vector<float> Download(const std::string& n,cudaStream_t s,
-                                profiling::GpuProfiler* profile=nullptr,const char* stage="predictions_d2h") {
-        std::vector<float> out;
-        // Diagnostic/probe callers own local storage; drain before unwinding it.
-        try {Download(n,out,s,profile,stage);}
-        catch(...) {(void)cudaStreamSynchronize(s);throw;}
-        return out;
-    }
-    void Connect(Engine& from,const std::string& source,const std::string& target,cudaStream_t s) {
-        auto& a=from.ports.at(source);auto& b=ports.at(target);Require(a.shape==b.shape&&a.dtype==b.dtype,"Connection mismatch",ErrorCode::InvalidState);
-        CP_CUDA(cudaMemcpyAsync(b.storage.data(),a.storage.data(),b.bytes,cudaMemcpyDeviceToDevice,s));
-    }
-};
 class Detector final : public IBEVFusionDet {
     profiling::GpuProfiler profile;
     BEVFusionDetConfig config;
@@ -134,14 +62,14 @@ public:
         camera_plan=BuildStaticCameraPlan(config,model.slots);
         workspace.local_scores.resize(21600);workspace.query_ids.reserve(21600);
         try {
-            int device_count=0;CP_CUDA(cudaGetDeviceCount(&device_count));Require(config.device_id<device_count,"Configured CUDA device does not exist",ErrorCode::InvalidConfig);
+            int device_count=0;PERCEPTION_CUDA(cudaGetDeviceCount(&device_count));Require(config.device_id<device_count,"Configured CUDA device does not exist",ErrorCode::InvalidConfig);
             DeviceScope selected(config.device_id);
             branches=std::make_unique<BranchSchedule>();stream=branches->Main();
             // The backend uses TensorRT 10.3+ APIs. Let CUDA, libspconv and
             // TensorRT deserialization determine device/Engine compatibility.
             Require(getInferLibMajorVersion()==10&&getInferLibMinorVersion()>=3,
                     "BEVFusionDet requires TensorRT 10.3 or later within major 10",ErrorCode::ModelLoadFailed);
-            Plugins();
+            EnsureTensorRTPlugins();
             camera=std::make_unique<Engine>(model.files.at("camera"),model.manifest["graphs"]["camera"]);
             bev=std::make_unique<Engine>(model.files.at("bev_features"),model.manifest["graphs"]["bev_features"]);
             query=std::make_unique<Engine>(model.files.at("query_decoder"),model.manifest["graphs"]["query_decoder"]);
@@ -181,12 +109,12 @@ public:
             const auto& plan=camera_plan.pool;
             if(!plan.order.empty()) {
                 pool_ids.Reserve(plan.order.size()*4);pool_starts.Reserve(plan.starts.size()*4);pool_ranks.Reserve(plan.ranks.size()*4);
-                CP_CUDA(cudaMemcpyAsync(pool_ids.data(),plan.order.data(),plan.order.size()*4,cudaMemcpyHostToDevice,stream));
-                CP_CUDA(cudaMemcpyAsync(pool_starts.data(),plan.starts.data(),plan.starts.size()*4,cudaMemcpyHostToDevice,stream));
-                CP_CUDA(cudaMemcpyAsync(pool_ranks.data(),plan.ranks.data(),plan.ranks.size()*4,cudaMemcpyHostToDevice,stream));
+                PERCEPTION_CUDA(cudaMemcpyAsync(pool_ids.data(),plan.order.data(),plan.order.size()*4,cudaMemcpyHostToDevice,stream));
+                PERCEPTION_CUDA(cudaMemcpyAsync(pool_starts.data(),plan.starts.data(),plan.starts.size()*4,cudaMemcpyHostToDevice,stream));
+                PERCEPTION_CUDA(cudaMemcpyAsync(pool_ranks.data(),plan.ranks.data(),plan.ranks.size()*4,cudaMemcpyHostToDevice,stream));
             }
             // Main() uploads are complete before Camera() can read static data.
-            CP_CUDA(cudaStreamSynchronize(stream));
+            PERCEPTION_CUDA(cudaStreamSynchronize(stream));
             Require(std::string(sparse->input(0)->name())=="0" && std::string(sparse->output(0)->name())=="39","Sparse port identity mismatch",ErrorCode::ModelLoadFailed);
         }catch(...){Clear();throw;}
     }
@@ -254,20 +182,20 @@ public:
             profile.Stop(gpu,camera_stream);
             cpu.Next("bev_pooling_submit");
             gpu=profile.Start("bev_pooling",camera_stream);
-            auto& pool=bev->ports.at("camera_bev");CP_CUDA(cudaMemsetAsync(pool.storage.data(),0,pool.bytes,camera_stream));
+            auto& pool=bev->ports.at("camera_bev");PERCEPTION_CUDA(cudaMemsetAsync(pool.storage.data(),0,pool.bytes,camera_stream));
             if(!camera_plan.pool.order.empty()) {
                 Pool(camera->ports.at("camera_features").storage.as<float>(),camera->ports.at("depth_probabilities").storage.as<float>(),pool_ids.as<int>(),pool_starts.as<int>(),pool_ranks.as<int>(),camera_plan.pool.ranks.size(),pool.storage.as<float>(),camera_stream);
             }
-            profile.Stop(gpu,camera_stream);CP_CUDA(cudaPeekAtLastError());
+            profile.Stop(gpu,camera_stream);PERCEPTION_CUDA(cudaPeekAtLastError());
             branches->RecordCameraReady();
 
             cpu.Next("lidar_sparse_encoder_submit");
             gpu=profile.Start("lidar_sparse_encoder",stream);
             auto* input=sparse->input(0);input->features().reference(const_cast<void*>(vox.features),{vox.voxel_count,5},spconv::DataType::Float16,true);
             input->indices().reference(const_cast<std::int32_t*>(vox.coors),{vox.voxel_count,4},spconv::DataType::Int32,true);input->set_grid_size({41,320,480});
-            sparse->forward(stream);CP_CUDA(cudaPeekAtLastError());auto& out=sparse->output(0)->features();
+            sparse->forward(stream);PERCEPTION_CUDA(cudaPeekAtLastError());auto& out=sparse->output(0)->features();
             Require(out.device()&&out.dtype()==spconv::DataType::Float16 && (out.shape==std::vector<std::int64_t>{1,256,40,60} || out.shape==std::vector<std::int64_t>{1,128,2,40,60}) && out.bytes()>=1*256*40*60*2,"Sparse output contract mismatch",ErrorCode::InferenceFailed);
-            HalfToFloat(out.ptr(),bev->ports.at("lidar_bev").storage.as<float>(),256*40*60,stream);CP_CUDA(cudaPeekAtLastError());
+            HalfToFloat(out.ptr(),bev->ports.at("lidar_bev").storage.as<float>(),256*40*60,stream);PERCEPTION_CUDA(cudaPeekAtLastError());
             profile.Stop(gpu,stream);
 
             cpu.Next("camera_branch_join_submit");
@@ -319,12 +247,12 @@ public:
             cpu.Next("box_decode_postprocess");
             auto next=Decode(predictions,config,frame.context.header);
             cpu.Next("final_gpu_wait");
-            CP_CUDA(cudaStreamSynchronize(stream));
+            PERCEPTION_CUDA(cudaStreamSynchronize(stream));
             cpu.Stop();
             profile.Collect();
             if(!diagnostic.empty()) {
-                int runtime_version=0,driver_version=0;CP_CUDA(cudaRuntimeGetVersion(&runtime_version));CP_CUDA(cudaDriverGetVersion(&driver_version));
-                std::size_t free_bytes=0,total_bytes=0;CP_CUDA(cudaMemGetInfo(&free_bytes,&total_bytes));
+                int runtime_version=0,driver_version=0;PERCEPTION_CUDA(cudaRuntimeGetVersion(&runtime_version));PERCEPTION_CUDA(cudaDriverGetVersion(&driver_version));
+                std::size_t free_bytes=0,total_bytes=0;PERCEPTION_CUDA(cudaMemGetInfo(&free_bytes,&total_bytes));
                 std::ofstream info(diagnostic/"run.yaml");info<<"cuda_runtime: "<<runtime_version<<"\ncuda_driver_api: "<<driver_version<<"\ntensorrt: "<<getInferLibMajorVersion()<<'.'<<getInferLibMinorVersion()<<'.'<<getInferLibPatchVersion()<<'.'<<getInferLibBuildVersion()<<"\ncuda_free_bytes_observed: "<<free_bytes<<"\ncuda_total_bytes: "<<total_bytes<<"\n";info<<"complete: true\ncount: "<<next.objects.size()<<"\nelapsed_ms: "<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()<<"\n";
                 Require(bool(info),"Diagnostic report failed",ErrorCode::InferenceFailed);
             }
@@ -337,42 +265,6 @@ public:
 };
 }
 
-// Private module diagnostic entry; hidden from the SDK public ABI;
-// not declared in public headers and never used by Infer.
-int ProbeModules(const std::string& package,const fs::path& reference,const fs::path& output,int device) {
-    auto model=LoadModel(package);Require(!fs::exists(output),"Probe output exists");fs::create_directories(output);
-    DeviceScope selected(device);cudaStream_t stream=nullptr;CP_CUDA(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking));
-    auto read=[&](const std::string& name,std::size_t bytes){std::vector<char> v(bytes);std::ifstream f(reference/(name+".bin"),std::ios::binary|std::ios::ate);Require(bool(f)&&f.tellg()==std::streampos(bytes),"Invalid probe input: "+name);f.seekg(0);f.read(v.data(),v.size());Require(bool(f),"Truncated probe input");return v;};
-    auto save=[&](const std::string& n,const std::vector<float>& a,const std::vector<std::int64_t>& shape){SaveNpy(output/(n+".npy"),a.data(),shape,"<f4");};
-    try {
-        Plugins();
-        auto sparse=spconv::load_engine_from_onnx(model.files.at("lidar_sparse"),spconv::Precision::Float16,false,false,false,10000,stream);Require(bool(sparse),"Sparse probe load failed");
-        auto size=fs::file_size(reference/"voxel_features.bin")/20;Require(size>0&&size<=160000,"Invalid probe voxel count");
-        auto means=read("voxel_features",size*20),coors=read("coors",size*16);std::vector<Eigen::half> half(size*5);
-        for(std::size_t i=0;i<half.size();++i){float v;std::memcpy(&v,means.data()+4*i,4);half[i]=Eigen::half(v);}
-        DeviceBytes input,indices,bev;input.Reserve(half.size()*2);indices.Reserve(coors.size());bev.Reserve(256*40*60*4);
-        CP_CUDA(cudaMemcpyAsync(input.data(),half.data(),half.size()*2,cudaMemcpyHostToDevice,stream));CP_CUDA(cudaMemcpyAsync(indices.data(),coors.data(),coors.size(),cudaMemcpyHostToDevice,stream));
-        sparse->input(0)->features().reference(input.data(),{static_cast<std::int64_t>(size),5},spconv::DataType::Float16,true);
-        sparse->input(0)->indices().reference(indices.data(),{static_cast<std::int64_t>(size),4},spconv::DataType::Int32,true);sparse->input(0)->set_grid_size({41,320,480});sparse->forward(stream);
-        auto& f=sparse->output(0)->features();Require(f.device()&&f.dtype()==spconv::DataType::Float16&&f.bytes()>=256*40*60*2,"Bad sparse probe output");
-        HalfToFloat(f.ptr(),bev.as<float>(),256*40*60,stream);std::vector<float> host(256*40*60);CP_CUDA(cudaMemcpyAsync(host.data(),bev.data(),host.size()*4,cudaMemcpyDeviceToHost,stream));CP_CUDA(cudaStreamSynchronize(stream));save("lidar_bev",host,{1,256,40,60});
-        for(const std::string id:{"camera","bev_features","query_decoder"}) {
-            Engine e(model.files.at(id),model.manifest["graphs"][id]);std::vector<std::vector<char>> storage;
-            for(auto& p:e.ports)if(p.second.input){storage.push_back(read(p.first,p.second.bytes));e.Upload(p.first,storage.back().data(),stream);}
-            e.Run(stream);for(auto& p:e.ports)if(!p.second.input){auto a=e.Download(p.first,stream);save(id+"."+p.first,a,p.second.shape);}
-        }
-        // Pooling in isolation uses ORIGINAL geometry, features and probabilities.
-        auto geo=read("geometry",5*58*28*48*3*4),mask=read("camera_mask",20);
-        std::vector<float> g(geo.size()/4),m(5);std::memcpy(g.data(),geo.data(),geo.size());std::memcpy(m.data(),mask.data(),20);auto plan=MakePoolPlan(g,m);
-        auto feature=read("camera_features",5*80*28*48*4),depth=read("depth_probabilities",5*58*28*48*4);
-        DeviceBytes pf,pd,pi,ps,pr,po;pf.Reserve(feature.size());pd.Reserve(depth.size());pi.Reserve(plan.order.size()*4);ps.Reserve(plan.starts.size()*4);pr.Reserve(plan.ranks.size()*4);po.Reserve(80*80*120*4);
-        CP_CUDA(cudaMemcpyAsync(pf.data(),feature.data(),feature.size(),cudaMemcpyHostToDevice,stream));CP_CUDA(cudaMemcpyAsync(pd.data(),depth.data(),depth.size(),cudaMemcpyHostToDevice,stream));
-        CP_CUDA(cudaMemcpyAsync(pi.data(),plan.order.data(),plan.order.size()*4,cudaMemcpyHostToDevice,stream));CP_CUDA(cudaMemcpyAsync(ps.data(),plan.starts.data(),plan.starts.size()*4,cudaMemcpyHostToDevice,stream));CP_CUDA(cudaMemcpyAsync(pr.data(),plan.ranks.data(),plan.ranks.size()*4,cudaMemcpyHostToDevice,stream));CP_CUDA(cudaMemsetAsync(po.data(),0,80*80*120*4,stream));
-        Pool(pf.as<float>(),pd.as<float>(),pi.as<int>(),ps.as<int>(),pr.as<int>(),plan.ranks.size(),po.as<float>(),stream);host.resize(80*80*120);CP_CUDA(cudaMemcpyAsync(host.data(),po.data(),host.size()*4,cudaMemcpyDeviceToHost,stream));CP_CUDA(cudaStreamSynchronize(stream));save("camera_bev",host,{1,80,80,120});
-        sparse.reset();CP_CUDA(cudaStreamSynchronize(stream));CP_CUDA(cudaStreamDestroy(stream));return 0;
-    }catch(...){(void)cudaStreamSynchronize(stream);(void)cudaStreamDestroy(stream);throw;}
-}
-
 } // namespace perception::bevfusion_det
 namespace perception {
 Status LoadBEVFusionDetConfig(const std::string& path,BEVFusionDetConfig& result) {
@@ -383,7 +275,7 @@ Status LoadBEVFusionDetConfig(const std::string& path,BEVFusionDetConfig& result
 Status CreateBEVFusionDet(const BEVFusionDetConfig& config,std::unique_ptr<IBEVFusionDet>& result) {
     try {auto model=bevfusion_det::LoadModel(config.model_config_path);auto next=std::make_unique<bevfusion_det::Detector>(config,std::move(model));result=std::move(next);return {};}
     catch(const bevfusion_det::Failure& e){return {e.code,e.what()};}
-    catch(const centerpoint::CudaFailure& e){return {e.code,e.what()};}
+    catch(const gpu::CudaFailure& e){return {e.code,e.what()};}
     catch(const YAML::Exception& e){return {ErrorCode::InvalidConfig,e.what()};}
     catch(const std::bad_alloc&){return {ErrorCode::OutOfMemory,"BEVFusionDet initialization allocation failed"};}
     catch(const std::exception& e){return {ErrorCode::ModelLoadFailed,e.what()};}

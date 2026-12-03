@@ -1,0 +1,56 @@
+"""Static module-boundary checks; no CUDA, TensorRT or model assets needed."""
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ArchitectureBoundaryTest(unittest.TestCase):
+    def read(self, path: str) -> str:
+        return (ROOT / path).read_text(encoding="utf-8")
+
+    def test_common_gpu_resources_are_private_and_shared(self) -> None:
+        common = self.read("src/common/cuda.hpp")
+        for symbol in ("namespace perception::gpu", "CudaFailure", "DeviceScope",
+                       "DeviceBytes", "PinnedBytes", "PERCEPTION_CUDA"):
+            self.assertIn(symbol, common)
+        center = self.read("src/algorithms/centerpoint_voxel/gpu.hpp")
+        self.assertIn('#include "common/cuda.hpp"', center)
+        self.assertIn("using ::perception::gpu::DeviceBytes", center)
+
+    def test_algorithm_sources_do_not_include_other_algorithm_gpu_impl(self) -> None:
+        root = ROOT / "src" / "algorithms" / "bevfusion_det"
+        for path in root.iterdir():
+            if path.suffix not in (".cpp", ".hpp", ".cu"):
+                continue
+            with self.subTest(path=path.name):
+                contents = path.read_text(encoding="utf-8")
+                self.assertNotIn("algorithms/centerpoint_voxel/", contents)
+                self.assertNotIn("centerpoint::DeviceBytes", contents)
+                self.assertNotIn("centerpoint::CudaFailure", contents)
+
+    def test_tensor_engine_and_probe_are_separate_from_runtime(self) -> None:
+        runtime = self.read("src/algorithms/bevfusion_det/runtime.cpp")
+        self.assertNotIn("class Engine {", runtime)
+        self.assertNotIn("int ProbeModules(", runtime)
+        self.assertIn('#include "engine.hpp"', runtime)
+        self.assertIn("int ProbeModules(", self.read("src/algorithms/bevfusion_det/module_probe.cpp"))
+        cmake = self.read("cmake/BEVFusionDet.cmake")
+        self.assertIn("src/algorithms/bevfusion_det/engine.cpp", cmake)
+        self.assertIn("src/algorithms/bevfusion_det/module_probe.cpp", cmake)
+
+    def test_single_backend_deb_is_not_centerpoint_only(self) -> None:
+        root_cmake = self.read("CMakeLists.txt")
+        deb_cmake = self.read("cmake/PerceptionDeb.cmake")
+        for content in (root_cmake, deb_cmake):
+            self.assertIn("NOT PERCEPTION_ENABLE_CENTERPOINT_VOXEL AND NOT PERCEPTION_ENABLE_BEVFUSION_DET", content)
+        self.assertIn("include_guard(GLOBAL)", self.read("cmake/DebSpconvLink.cmake"))
+        for script in ("install_orin.sh", "install_x86_64.sh"):
+            text = self.read(script)
+            self.assertIn('PERCEPTION_ENABLE_CENTERPOINT_VOXEL="${PERCEPTION_ENABLE_CENTERPOINT_VOXEL:-ON}"', text)
+            self.assertIn('-DPERCEPTION_ENABLE_CENTERPOINT_VOXEL="$PERCEPTION_ENABLE_CENTERPOINT_VOXEL"', text)
+
+
+if __name__ == "__main__":
+    unittest.main()

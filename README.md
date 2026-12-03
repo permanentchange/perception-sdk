@@ -2,12 +2,12 @@
 
 原生 C++17 感知 SDK，面向 Ubuntu 22.04、x86_64 NVIDIA GPU 与 Jetson Orin（ARM64 / JetPack 6.2）。
 
-当前版本：**0.2.0**。CenterPoint-Voxel 和 BEVFusionDet 已实现真实推理；前者已在 x86_64 / Orin 实测，后者已在 x86_64 SM89 实测并开放 Orin 构建，ARM 实机验证待完成。源码安装、DEB 打包及验证范围见下方文档。生产精度与长期稳定性仍待验收，见 [验证记录](docs/VALIDATION.md)。
+当前版本：**0.2.0**。CenterPoint-Voxel 和 BEVFusionDet 已实现真实推理；前者已在 x86_64 / Orin 实测，后者已在 x86_64 SM89 和 Orin SM87 完成真实两帧推理及性能测量。源码安装、DEB 打包及验证范围见下方文档。生产精度与长期稳定性仍待验收，见 [验证记录](docs/VALIDATION.md)。
 
 | 算法 | 输入 → 输出 | 状态 |
 |---|---|---|
 | CenterPoint-Voxel | Ego 点云 → Detection | 真实后端 |
-| BEVFusionDet | 点云 + 五路图像 → Detection | 真实后端（Orin 待实测） |
+| BEVFusionDet | 点云 + 五路图像 → Detection | 真实后端（Orin 两帧烟测通过；生产精度待验收） |
 | BEVFusion | 点云 + 图像 → Detection + Occupancy | 仅 Mock |
 | GRAE-3DMOT | Detection + FrameContext → Tracking | 仅 Mock |
 
@@ -27,7 +27,7 @@ bash install_orin.sh --check-only
 bash install_orin.sh
 ~~~
 
-x86_64 和 Orin 安装脚本均默认启用两个真实检测后端。仅需 CenterPoint 时设置 `PERCEPTION_ENABLE_BEVFUSION_DET=OFF`。Profiling 随库安装，运行时默认关闭。
+x86_64 和 Orin 安装脚本均默认启用两个真实检测后端。仅需 CenterPoint 时设置 `PERCEPTION_ENABLE_BEVFUSION_DET=OFF`；仅需 BEVFusionDet 时设置 `PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF`。Profiling 随库安装，运行时默认关闭。
 
 普通安装默认位于 `~/.local/perception-sdk`，执行 `source ~/.local/perception-sdk/env.sh` 配置运行环境。libspconv 已纳入仓库，默认不需另外复制。完整环境及参数见 [构建与安装](docs/BUILD_AND_RUN.md)。
 
@@ -46,7 +46,7 @@ sudo apt install "./dist/perception-sdk_0.2.0-1_$(dpkg --print-architecture).deb
 /usr/bin/perception-sdk-version --version
 ~~~
 
-DEB 包含 SDK 和匹配的 libspconv，不包含 CUDA、TensorRT、驱动或模型。详见 [DEB 打包、安装与版本](docs/PACKAGING.md)。普通安装后 source 对应 env.sh，再执行 `perception-sdk-version --version`。
+DEB 支持选择任一真实后端或两者，包含 SDK 和匹配的 libspconv，不包含 CUDA、TensorRT、驱动或模型。详见 [DEB 打包、安装与版本](docs/PACKAGING.md)。普通安装后 source 对应 env.sh，再执行 `perception-sdk-version --version`。
 
 ## 使用 CenterPoint-Voxel
 

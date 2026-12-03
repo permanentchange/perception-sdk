@@ -2,14 +2,14 @@
 #include "voxelize_kernels.hpp"
 #include "ops.hpp"
 #include "gpu_profiling.hpp"
-#include "algorithms/centerpoint_voxel/gpu.hpp"
+#include "common/cuda.hpp"
 #include <algorithm>
 #include <cstring>
 #include <set>
 
 namespace perception::bevfusion_det {
-using centerpoint::DeviceBytes;
-using centerpoint::PinnedBytes;
+using gpu::DeviceBytes;
+using gpu::PinnedBytes;
 namespace {
 std::array<std::size_t,5> Layout(const PointCloudView& cloud) {
     Require(cloud.buffer.memory_type!=MemoryType::CudaDevice && cloud.buffer.device_id==-1,"BEVFusionDet requires host points");
@@ -53,8 +53,8 @@ DeviceVoxels CudaVoxelizer::Forward(const PointCloudView& cloud,cudaStream_t str
     try {
         w.Reserve(cloud.point_count);
         std::size_t scan_bytes=0,sort_bytes=0;
-        CP_CUDA(pointops::Scan(nullptr,scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
-        CP_CUDA(pointops::Sort(nullptr,sort_bytes,w.keys_in.as<std::uint32_t>(),w.keys_out.as<std::uint32_t>(),
+        PERCEPTION_CUDA(pointops::Scan(nullptr,scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
+        PERCEPTION_CUDA(pointops::Sort(nullptr,sort_bytes,w.keys_in.as<std::uint32_t>(),w.keys_out.as<std::uint32_t>(),
                               w.ids_in.as<int>(),w.ids_out.as<int>(),n,stream));
         w.temp.Reserve(std::max(scan_bytes,sort_bytes));
         const bool packed=cloud.point_stride==20 && offsets==std::array<std::size_t,5>{0,4,8,12,16};
@@ -68,33 +68,33 @@ DeviceVoxels CudaVoxelizer::Forward(const PointCloudView& cloud,cudaStream_t str
             upload=dst;
         }
         auto start=[&](const char* name){return profile?profile->Start(name,stream):-1;};
-        auto stop=[&](int token){if(profile)profile->Stop(token,stream);CP_CUDA(cudaPeekAtLastError());};
+        auto stop=[&](int token){if(profile)profile->Stop(token,stream);PERCEPTION_CUDA(cudaPeekAtLastError());};
         int token=start("points_h2d");
-        CP_CUDA(cudaMemcpyAsync(w.input.data(),upload,cloud.point_count*20,cudaMemcpyHostToDevice,stream));stop(token);
+        PERCEPTION_CUDA(cudaMemcpyAsync(w.input.data(),upload,cloud.point_count*20,cudaMemcpyHostToDevice,stream));stop(token);
         auto* meta=w.metadata.as<pointops::Metadata>();
         token=start("points_filter");
-        CP_CUDA(cudaMemsetAsync(meta,0,sizeof(*meta),stream));
+        PERCEPTION_CUDA(cudaMemsetAsync(meta,0,sizeof(*meta),stream));
         pointops::Classify(w.input.as<float>(),n,w.flags.as<int>(),w.keys_in.as<std::uint32_t>(),w.ids_in.as<int>(),meta,stream);
         stop(token);
         token=start("points_compact");
-        CP_CUDA(pointops::Scan(w.temp.data(),scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
+        PERCEPTION_CUDA(pointops::Scan(w.temp.data(),scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
         pointops::Compact(w.input.as<float>(),n,w.flags.as<int>(),w.prefix.as<int>(),w.points.as<float>(),meta,stream);stop(token);
         token=start("voxel_group");
-        CP_CUDA(pointops::Sort(w.temp.data(),sort_bytes,w.keys_in.as<std::uint32_t>(),w.keys_out.as<std::uint32_t>(),
+        PERCEPTION_CUDA(pointops::Sort(w.temp.data(),sort_bytes,w.keys_in.as<std::uint32_t>(),w.keys_out.as<std::uint32_t>(),
                               w.ids_in.as<int>(),w.ids_out.as<int>(),n,stream));
-        CP_CUDA(cudaMemsetAsync(w.flags.data(),0,cloud.point_count*4,stream));
+        PERCEPTION_CUDA(cudaMemsetAsync(w.flags.data(),0,cloud.point_count*4,stream));
         pointops::MarkFirst(n,w.keys_out.as<std::uint32_t>(),w.ids_out.as<int>(),w.flags.as<int>(),w.starts.as<int>(),stream);
-        CP_CUDA(pointops::Scan(w.temp.data(),scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));stop(token);
+        PERCEPTION_CUDA(pointops::Scan(w.temp.data(),scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));stop(token);
         token=start("voxel_vfe");
         pointops::MakeVoxels(w.input.as<float>(),n,w.keys_out.as<std::uint32_t>(),w.ids_out.as<int>(),w.flags.as<int>(),
                             w.prefix.as<int>(),w.starts.as<int>(),w.means.as<float>(),w.features.data(),w.coors.as<int>(),
                             w.counts.as<int>(),meta,stream);stop(token);
         token=start("sparse_capacity_check");
-        CP_CUDA(cudaMemsetAsync(w.occupancy.data(),0,pointops::kCapacityWords*sizeof(unsigned),stream));
+        PERCEPTION_CUDA(cudaMemsetAsync(w.occupancy.data(),0,pointops::kCapacityWords*sizeof(unsigned),stream));
         pointops::CheckCapacity(std::min(n,pointops::kMaxVoxels),w.coors.as<int>(),w.occupancy.as<unsigned>(),meta,stream);stop(token);
         token=start("voxel_metadata_d2h");
-        CP_CUDA(cudaMemcpyAsync(w.host_metadata.data(),meta,sizeof(*meta),cudaMemcpyDeviceToHost,stream));stop(token);
-        CP_CUDA(cudaStreamSynchronize(stream));
+        PERCEPTION_CUDA(cudaMemcpyAsync(w.host_metadata.data(),meta,sizeof(*meta),cudaMemcpyDeviceToHost,stream));stop(token);
+        PERCEPTION_CUDA(cudaStreamSynchronize(stream));
         const auto& result=*w.host_metadata.as<pointops::Metadata>();
         Require(!(result.errors&1u),"Nonfinite point");
         Require(!(result.errors&2u),"has_intensity must be 0 or 1");
@@ -109,20 +109,20 @@ void CudaVoxelizer::DownloadPoints(const DeviceVoxels& v,std::vector<float>& out
     try {
         out.resize(std::size_t(v.point_count)*5);
         const int token=profile?profile->Start("range_points_d2h",stream):-1;
-        CP_CUDA(cudaMemcpyAsync(out.data(),v.points,out.size()*4,cudaMemcpyDeviceToHost,stream));
+        PERCEPTION_CUDA(cudaMemcpyAsync(out.data(),v.points,out.size()*4,cudaMemcpyDeviceToHost,stream));
         if(profile)profile->Stop(token,stream);
-        CP_CUDA(cudaStreamSynchronize(stream));
+        PERCEPTION_CUDA(cudaStreamSynchronize(stream));
     } catch(...) {(void)cudaStreamSynchronize(stream);throw;}
 }
 void CudaVoxelizer::Download(const DeviceVoxels& v,Voxels& out,cudaStream_t stream) const {
     try {
         out.points.resize(std::size_t(v.point_count)*5);out.means.resize(std::size_t(v.voxel_count)*5);
         out.coors.resize(std::size_t(v.voxel_count)*4);out.counts.resize(v.voxel_count);
-        CP_CUDA(cudaMemcpyAsync(out.points.data(),v.points,out.points.size()*4,cudaMemcpyDeviceToHost,stream));
-        CP_CUDA(cudaMemcpyAsync(out.means.data(),v.means,out.means.size()*4,cudaMemcpyDeviceToHost,stream));
-        CP_CUDA(cudaMemcpyAsync(out.coors.data(),v.coors,out.coors.size()*4,cudaMemcpyDeviceToHost,stream));
-        CP_CUDA(cudaMemcpyAsync(out.counts.data(),v.counts,out.counts.size()*4,cudaMemcpyDeviceToHost,stream));
-        CP_CUDA(cudaStreamSynchronize(stream));
+        PERCEPTION_CUDA(cudaMemcpyAsync(out.points.data(),v.points,out.points.size()*4,cudaMemcpyDeviceToHost,stream));
+        PERCEPTION_CUDA(cudaMemcpyAsync(out.means.data(),v.means,out.means.size()*4,cudaMemcpyDeviceToHost,stream));
+        PERCEPTION_CUDA(cudaMemcpyAsync(out.coors.data(),v.coors,out.coors.size()*4,cudaMemcpyDeviceToHost,stream));
+        PERCEPTION_CUDA(cudaMemcpyAsync(out.counts.data(),v.counts,out.counts.size()*4,cudaMemcpyDeviceToHost,stream));
+        PERCEPTION_CUDA(cudaStreamSynchronize(stream));
     } catch(...) {(void)cudaStreamSynchronize(stream);throw;}
 }
 } // namespace perception::bevfusion_det

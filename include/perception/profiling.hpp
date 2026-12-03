@@ -7,7 +7,7 @@ namespace perception {
 struct ProfileStage {
     std::string name;
     // "cpu": steady_clock host interval (may include submission/wait).
-    // "gpu": CUDA Event interval on the inference stream.
+    // "gpu": CUDA Event interval on the stage's stream (streams may overlap).
     std::string timer;
     double elapsed_ms{0};
 };

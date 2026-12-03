@@ -84,8 +84,7 @@ record/after join, unjoined destruction and independent instances. It checks
 correctness, not an assumed amount of overlap. No CUDA device returns skip 77;
 this is not evidence of a passing GPU test.
 
-Full CUDA/TensorRT compilation, Engine concurrency and Orin performance are pending
-local verification. Host-side simulated CUDA contract tests are not GPU validation.
+The original implementation did not have local target-device verification at commit time. Subsequent Orin user logs show two-frame FP32/FP16 inference succeeded, visualizations were manually checked, and 100-call steady-state means were 128.04 ms FP32 and 53.73 ms FP16 (Profiling OFF). The 5A speedup relative to stage 3/4 was negligible. The new GPU CTest output was not supplied in that report, so do not infer that it passed; strict numerical/long-run acceptance remains open.
 
 ## Orin verification
 

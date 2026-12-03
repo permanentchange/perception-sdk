@@ -79,16 +79,16 @@ python3 tools/benchmark_bevfusion_det.py \
 
 `infer_wall` 是 demo 用 `steady_clock` 从调用 Infer 前到返回后测得的完整耗时，开启/关闭 Profiling 均有。`profile_wall` 是 Infer 内部的完整 wall-clock 区间，包含计时开销；快照复制发生在外部计时结束后。
 
-`cpu.*` 用 `steady_clock`，标有 `submit`、`wait` 的区间包括主机提交/等待时间，并非纯 CPU 计算。`gpu.*` 用同一推理流上的 CUDA Event；区间可能包含调度、主机提交间隙及已有等待，不代表纯 kernel 时间。**CPU/GPU 会重叠，不能相加得到 Infer wall-clock。** 同名阶段在一次 Infer 内累计；空点云或空体素未执行的 GPU 阶段不填零，统计 Count 可能少于正式调用数。
+`cpu.*` 用 `steady_clock`，标有 `submit`、`wait` 的区间包括主机提交/等待时间，并非纯 CPU 计算。`gpu.*` 使用对应执行 Stream 上的 CUDA Event；5A 后 BEVFusionDet 的 Camera/LiDAR 区间可能重叠，`gpu.camera_branch_join` 是主 Stream 的汇合区间，不是完整相机分支耗时。区间可能包含调度、主机提交间隙及已有等待，不代表纯 Kernel 时间。**CPU/GPU 会重叠，不能相加得到 Infer wall-clock。** 同名阶段在一次 Infer 内累计；空点云或空体素未执行的 GPU 阶段不填零，统计 Count 可能少于正式调用数。
 
 ## 阶段划分
 
 | 算法 | CPU 区间 | GPU 区间 |
 |---|---|---|
 | CenterPointVoxel | 输入校验，点云整理/提交，Voxelization 提交/等待，SparseEncoder/Head 提交，Decode/传输提交，最终等待，候选整理，NMS/后处理 | 点云 H2D 或 Device 整理，体素构建/计数 D2H，Scatter/VFE，SparseEncoder，TensorRT Head，Decode/Top-K/D2H |
-| BEVFusionDet | 校验/图像预处理，Voxelization/VFE，Sparse Capacity Check，Sparse Depth 投影，Geometry，Pooling Plan，Query Selection，Box Decode/后处理，以及提交/传输等待 | 体素 H2D，LiDAR SparseEncoder/FP32 转换，Sparse Depth Scatter/H2D，图像/Mask H2D，Camera Encoder，Pooling/H2D，BEV Features，Local Scores D2H，Query 输入传输，Query Decoder，Predictions D2H |
+| BEVFusionDet | 输入校验、GPU Voxelization 提交/元数据等待、相机/深度与网络提交、分支准备及 Event 汇合提交、LiDAR SparseEncoder 提交、Local Scores 等待、CPU Query Selection、预测回传、Box Decode | 点云 H2D/过滤/分组/VFE/容量检查、图像 H2D/Bicubic/Normalize、Sparse Depth 投影/压缩/Scatter、LiDAR SparseEncoder、Camera Encoder、Pooling、分支汇合、BEV Features、Scores D2H、Query 输入传输、Query Decoder、Predictions D2H |
 
-CenterPoint 各任务的 Decode/Top-K 与 D2H 原本交错，合并计时以减少 Event 数量，保持原计算顺序。BEVFusion 的 CPU Geometry/Pooling Plan 与 GPU Camera Encoder 可以重叠。Event 由实例按需创建、跨调用复用；只在原有同步点之后回收时间，没有新增 GPU 同步点。`--warmup 0 --profile` 时首次 Event 创建开销会落入首个正式样本。
+CenterPoint 的 Decode/Top-K 与 D2H 原本交错，合并计时以减少 Event 数量。BEVFusionDet 的静态 Geometry/Pooling Plan 已移至初始化；5A 使用两个私有非阻塞 Stream，在融合前使用常驻非计时 Event 建立依赖。Profiling Event 由实例按需创建并跨调用复用，结果在相关 Stream 完成后收集；它们不决定执行正确性。`--warmup 0 --profile` 时首次 Event 创建开销会落入首个正式样本。
 
 ## C++ Profiling 接入
 

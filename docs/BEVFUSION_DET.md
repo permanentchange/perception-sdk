@@ -1,13 +1,13 @@
 # BEVFusionDet 原生后端
 
 新增独立 Detection-only API，保留原 `IBEVFusion` Detection + OCC 接口。
-当前两帧真实原始输入可以经完整 C++ 流水线输出检测；固定输入的独立模块数值检查通过。
+两帧真实原始输入已在 x86_64 与 Orin 经完整 C++ 流水线输出检测；Orin FP32/FP16 的人工 BEV 可视化检查无明显异常。固定输入的独立模块数值检查已通过历史记录中的相应范围。
 **严格端到端参考验收尚未通过，不能将本实现称为第三阶段验收完成。**
 复现报告中的 `stage3_complete` 保持 false，不会因能够运行而变成 true。
 
 ## 构建
 
-当前已验证运行环境为 x86_64 SM89、TensorRT 10.3.0.26、CUDA Runtime 12.8。开放 Orin 构建（实机验证待完成）；要求 TensorRT 10.3 或更新的 10.x，不锁定 GPU SM、CUDA 小版本或 TensorRT Patch/Build。Engine 必须匹配目标设备及 TensorRT。
+已有 x86_64 SM89 与 Orin SM87 的真实推理记录；下列手工构建示例沿用 x86_64 TensorRT 10.3.0.26、CUDA Runtime 12.8 环境。要求 TensorRT 10.3 或更新的 10.x，不锁定 GPU SM、CUDA 小版本或 TensorRT Patch/Build。Engine 必须匹配目标设备及 TensorRT。
 不自动下载依赖、构建 Engine 或回退 Mock。
 
 ```bash
@@ -99,35 +99,20 @@ python3 -B tools/convert_bevfusion_det_model.py --model-config /path/to/existing
 参数验证失败可以继续调用；已提交 GPU 工作后的执行失败使实例进入 InvalidState，
 致命 CUDA 错误进入 DeviceLost。设备作用域恢复调用方原设备，不调用 cudaDeviceReset。
 
-## 实际计算边界
+## 当前实际计算边界（阶段 1–4、5A 之后）
 
-1. CPU 严格范围过滤和按首次出现分配体素，保留每体素前十点；体素上限 160000。
-   VFE 使用原 ATen 的四个 FP32 累加器顺序，再除 count，最后转一次 FP16。
-2. libspconv 接收 FP16 五维特征、Int32 BZYX 索引和 ZYX [41,320,480]。
-   Dense/Z Fold 输出半精度，CUDA cast 到 FP32 [1,256,40,60]。
-   冻结稀疏图的活动点 bound 为 200000，CPU 对四个 regular convolution 预检
-   坐标容量，越界时报错，避免供应商断言终止进程。
-3. CPU Pillow 风格 Crop+BICUBIC：支持 16:9、5:4，ties-to-even crop 尺寸，
-   两次可分离 22-bit 固定点过滤、每次裁剪到 UInt8，然后 Normalize。
-   两帧全部有效槽位与原始参考逐元素一致。
-4. CPU FP32 投影生成 Sparse Depth 候选；CUDA 按相机执行无原子覆盖写。
-   使用训练环境 ATen IndexKernel 的 128 threads × 4 elements 组织，
-   **重复像素仲裁仍未定义，不保证复现某次 PyTorch 写入胜者，也不是最近深度**。
-   诊断保存所有候选，检查每个结果确实来自投影源点以及无碰撞像素误差。
-5. Camera Engine 使用三路输入；CPU FP32 geometry 保留源 frustum 的 AVX2
-   linspace 舍入和有序矩阵乘加。两帧有效 pooling 的 keep 和整数索引与参考相同。
-6. CPU 稳定按 rank 分段；CUDA 逐段、逐通道 FP32 lift 和顺序求和，输出原生 YX。
-   固定原始 geometry/features/depth 的两帧独立 pooling 检查均为零误差。
-7. BEV Features Engine 保留 camera-first；CPU 对 21600 个有限 FP32 local scores
-   稳定降序排序，精确并列时原始 flat ID 升序，选取前 200，Int64 上传。
-8. Query Decoder 多输入、多输出；分数组合已经在图中完成，不额外 sigmoid。
-   CPU exp/atan2、底面 Z 范围过滤，无最终 NMS；可选运行时分数阈值只过滤最终检测，保留 Query 顺序。
-   然后转换几何中心和 ego 坐标；velocity 始终 nullopt。
+以下记录当前代码路径；历史 CPU 版本的流程与耗时保留于阶段文档中，不作为当前运行时描述。
 
-GPU 内存与设备作用域复用现有私有 RAII 工具，没有复用 CenterPoint 固定 Head 假设。
-BEVFusionDet 固定形状 Engine 包装器支持本模型的多输入、多输出和 Int64。
-没有实现通用计算图调度器。
+1. **GPU 点云预处理 / Voxelization / VFE**：Host Float32 命名字段经 H2D、范围过滤、稳定体素分组、每体素前十点选择和四路 FP32 累加，最终转换为 FP16 稀疏特征；上限 160000 体素。GPU 容量检查沿用当前固定稀疏图的 200000 活跃点限制。体素计数/错误状态仍回传并同步，保证 libspconv 的动态输入尺寸有效。独立 CPU 参考算子保留供回归。
+2. **LiDAR SparseEncoder**：libspconv 接收 FP16 五维特征、Int32 BZYX 索引与 ZYX 网格 [41,320,480]；输出 half，经 CUDA 转成 BEV Features 所需 Float32 [1,256,40,60]。
+3. **CUDA 图像预处理**：五路 Host/HostPinned RGB8，静态缓存 Crop/Bicubic 系数；H2D 后执行水平和垂直分离式固定点 Bicubic，保留中间 UInt8 舍入，再 Normalize 与 HWC→CHW，直接写入 Camera Engine Float32 输入。禁用相机槽写零；旧 CPU Preprocess 留作回归参考。
+4. **CUDA Sparse Depth**：直接投影 GPU 上完整范围过滤点集，按相机稳定压缩有效候选并写入深度图；重复像素沿用非原子覆盖写，仲裁不保证选择确定候选，也不是最近深度。静态标定矩阵初始化上传，正常推理无需候选 D2H/H2D 往返。
+5. **静态 Geometry / Pooling Plan**：实例创建时计算并上传原来的 Geometry 和排序索引，运行时 Camera Encoder 后只执行 GPU Pooling，不逐帧重新排序或上传 Pooling 计划。
+6. **双 Stream 调度（5A）**：主 Stream 完成体素元数据同步后，提前向相机 Stream 提交图像预处理、深度投影、Camera Encoder、Pooling，再向主 Stream 提交 SparseEncoder；融合前通过私有非计时 Event 汇合。无全局调度器或跨帧异步 API。Orin 实测 5A 整帧收益基本持平，不应假设 Encoder 必然完全并行。
+7. **BEV Features / Query Selection**：Local Scores 回传 CPU，对 21600 个有限 FP32 分数稳定降序排序并取前 200（并列时原始 ID 优先），上传 Int64 Query ID。5C GPU Query Selection 尚未实施。
+8. **Query Decoder / Decode**：沿用 TensorRT 多输入多输出；CPU 完成 exp/atan2、空间有效性、类别/分数与 Ego 坐标转换；velocity 缺失，无最终 NMS。默认阈值 0.3 只过滤最终检测。预测结果逐端口回传同步仍为原实现，5B 尚未实施。
 
+Detector 私有拥有 Engine、工作区、两个 CUDA Stream 和 Event；同实例串行调用。通用 CUDA 资源管理位于内部 `src/common/cuda.hpp`，算法之间不再包含对方私有头文件。TensorRT 端口包装位于 `engine.cpp`，诊断模块探针只编译到工具程序。不引入通用计算图或公共 CUDA ABI。
 
 ## Xtreme1 样本的端到端冒烟测试
 
@@ -256,7 +241,6 @@ cmake --build build-bevfusion-det/consumer -j4
 # 与 demo 相同的配置、原始输入参数；使用新的诊断/结果目录。
 ```
 
-第四阶段需要解决严格端到端验收、扩大原始数据集测试、确定速度单位、
-验证真实物理标定/同步、完善依赖安装/DEB 和发布组件验收。
+后续仍需严格端到端数值及标注精度验收、扩大数据集、确定速度单位、验证真实物理标定/同步、BEVFusionDet-only DEB 和独立消费者、长期运行与发布验收。已有 Orin 两帧性能测试不替代这些验收。
 
 Profiling 与性能测试见 [Benchmark 使用指南](BENCHMARK.md)，提供独立 Python 入口、阶段计时及 JSON/CSV 报告。

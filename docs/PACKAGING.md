@@ -20,11 +20,11 @@ bash install_orin.sh --package
 | 平台 | 默认后端 | 默认输出 |
 |---|---|---|
 | x86_64 | CenterPointVoxel + BEVFusionDet | dist/perception-sdk_0.2.0-1_amd64.deb |
-| aarch64 / Orin | CenterPointVoxel + BEVFusionDet（后者待实测） | dist/perception-sdk_0.2.0-1_arm64.deb |
+| aarch64 / Orin | CenterPointVoxel + BEVFusionDet | dist/perception-sdk_0.2.0-1_arm64.deb |
 
-两个平台均可设置 `PERCEPTION_ENABLE_BEVFUSION_DET=OFF` 生成仅含 CenterPoint 的包。BEVFusionDet 要求 TensorRT 10.3 或更新的 10.x；Orin 双后端打包与实机推理待验证。
+两个平台均可设置 `PERCEPTION_ENABLE_BEVFUSION_DET=OFF` 生成仅含 CenterPoint 的包，也可设置 `PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF` 生成仅含 BEVFusionDet 的包；两个开关不能同时 OFF。BEVFusionDet 要求 TensorRT 10.3 或更新的 10.x。Orin 双后端的两帧推理已有记录；本次新增的 **仅 BEVFusionDet DEB** 打包/安装仍需在目标机实际验证，不应与历史的双后端 DEB 验证混淆。
 
-打包使用 CPack/DEB，需 cpack、dpkg-deb、readelf；无需 root。仅支持真实后端、本机编译。不安装到构建机 /usr，不自动测试或发布。
+打包使用 CPack/DEB，需 cpack、dpkg-deb、readelf；无需 root。只支持至少启用一个真实后端、本机编译。libspconv 的 ELF-safe 导入和打包由公共构建层配置，不依赖特定算法先创建目标。不安装到构建机 /usr，不自动测试或发布。
 
 | 变量 | 默认值及用途 |
 |---|---|
@@ -125,6 +125,6 @@ BUILD_DIR=/absolute/path/to/build-directory
 
 ## 5. 发布
 
-双平台 DEB 打包、安装、动态链接与版本接口基础验证已完成，详见 [验证记录](VALIDATION.md)。正式发布前需使用干净工作树生成两架构包、验证真实模型与安装消费者、确认第三方再分发授权，并生成包 SHA256SUMS。打包脚本不自动上传 Release；当前尚未发布。
+历史双平台双后端/CenterPoint DEB 打包、安装、动态链接与版本接口基础验证已完成；新启用的 BEVFusionDet-only 路径需要单独验证，详见 [验证记录](VALIDATION.md)。正式发布前需使用干净工作树生成两架构包、验证真实模型与安装消费者、确认第三方再分发授权，并生成包 SHA256SUMS。打包脚本不自动上传 Release；当前尚未发布。
 
 卸载：`sudo apt remove perception-sdk`。

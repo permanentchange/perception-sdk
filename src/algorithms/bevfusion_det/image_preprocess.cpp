@@ -2,13 +2,13 @@
 #include "image_preprocess_kernels.hpp"
 #include "static_plan.hpp"
 #include "gpu_profiling.hpp"
-#include "algorithms/centerpoint_voxel/gpu.hpp"
+#include "common/cuda.hpp"
 #include <cstring>
 
 namespace perception::bevfusion_det {
 namespace {
-using centerpoint::DeviceBytes;
-using centerpoint::PinnedBytes;
+using gpu::DeviceBytes;
+using gpu::PinnedBytes;
 constexpr std::size_t kSlotFloats=3*224*384;
 struct Axis {
     std::vector<ImageResizeSpan> spans;
@@ -23,8 +23,8 @@ struct Axis {
         device_spans.Reserve(spans.size()*sizeof(ImageResizeSpan));
         device_weights.Reserve(weights.size()*sizeof(int));
         // Host coefficient vectors stay alive until the owning instance is drained.
-        CP_CUDA(cudaMemcpyAsync(device_spans.data(),spans.data(),spans.size()*sizeof(ImageResizeSpan),cudaMemcpyHostToDevice,stream));
-        CP_CUDA(cudaMemcpyAsync(device_weights.data(),weights.data(),weights.size()*sizeof(int),cudaMemcpyHostToDevice,stream));
+        PERCEPTION_CUDA(cudaMemcpyAsync(device_spans.data(),spans.data(),spans.size()*sizeof(ImageResizeSpan),cudaMemcpyHostToDevice,stream));
+        PERCEPTION_CUDA(cudaMemcpyAsync(device_weights.data(),weights.data(),weights.size()*sizeof(int),cudaMemcpyHostToDevice,stream));
     }
 };
 struct Slot {
@@ -95,7 +95,7 @@ void CudaImagePreprocessor::Forward(const std::array<const ImageView*,5>& images
         auto& slot=impl_->slots[n];auto* target=output+n*kSlotFloats;
         if(!slot.enabled) {
             const int token=profile?profile->Start("image_disabled_zero",stream):-1;
-            CP_CUDA(cudaMemsetAsync(target,0,kSlotFloats*sizeof(float),stream));
+            PERCEPTION_CUDA(cudaMemsetAsync(target,0,kSlotFloats*sizeof(float),stream));
             if(profile)profile->Stop(token,stream);
             continue;
         }
@@ -105,10 +105,10 @@ void CudaImagePreprocessor::Forward(const std::array<const ImageView*,5>& images
         if(plane.buffer.memory_type==MemoryType::HostPinned) {
             const auto* source=static_cast<const unsigned char*>(plane.buffer.data)+
                                std::size_t(p.top)*plane.row_stride_bytes+std::size_t(p.left)*3;
-            CP_CUDA(cudaMemcpy2DAsync(slot.crop.data(),row_bytes,source,plane.row_stride_bytes,
+            PERCEPTION_CUDA(cudaMemcpy2DAsync(slot.crop.data(),row_bytes,source,plane.row_stride_bytes,
                                      row_bytes,p.crop_height,cudaMemcpyHostToDevice,stream));
         } else {
-            CP_CUDA(cudaMemcpyAsync(slot.crop.data(),slot.host_crop.data(),row_bytes*p.crop_height,
+            PERCEPTION_CUDA(cudaMemcpyAsync(slot.crop.data(),slot.host_crop.data(),row_bytes*p.crop_height,
                                    cudaMemcpyHostToDevice,stream));
         }
         if(profile)profile->Stop(token,stream);
@@ -117,13 +117,13 @@ void CudaImagePreprocessor::Forward(const std::array<const ImageView*,5>& images
                               slot.horizontal_axis.device_spans.as<ImageResizeSpan>(),
                               slot.horizontal_axis.device_weights.as<int>(),
                               slot.horizontal.as<unsigned char>(),stream);
-        CP_CUDA(cudaPeekAtLastError());
+        PERCEPTION_CUDA(cudaPeekAtLastError());
         if(profile)profile->Stop(token,stream);
         token=profile?profile->Start("image_resize_normalize",stream):-1;
         ResizeImageVerticalNormalize(slot.horizontal.as<unsigned char>(),
                                      slot.vertical_axis.device_spans.as<ImageResizeSpan>(),
                                      slot.vertical_axis.device_weights.as<int>(),target,stream);
-        CP_CUDA(cudaPeekAtLastError());
+        PERCEPTION_CUDA(cudaPeekAtLastError());
         if(profile)profile->Stop(token,stream);
     }
 }

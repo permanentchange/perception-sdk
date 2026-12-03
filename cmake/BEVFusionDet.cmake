@@ -31,7 +31,8 @@ target_compile_options(bevfusion_det_voxelization PRIVATE
     "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false;--prec-div=true;--ftz=false>")
 set_target_properties(bevfusion_det_voxelization PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_VISIBILITY_PRESET hidden)
 add_library(bevfusion_det_backend OBJECT src/algorithms/bevfusion_det/model.cpp
-    src/algorithms/bevfusion_det/runtime.cpp src/algorithms/bevfusion_det/kernels.cu)
+    src/algorithms/bevfusion_det/runtime.cpp src/algorithms/bevfusion_det/engine.cpp
+    src/algorithms/bevfusion_det/kernels.cu)
 perception_cpp(bevfusion_det_backend)
 target_include_directories(bevfusion_det_backend SYSTEM PRIVATE ${TENSORRT_INCLUDE_DIR} ${SPCONV_ROOT}/include ${parser_dir})
 target_link_libraries(bevfusion_det_backend PRIVATE ${yaml_target} Eigen3::Eigen CUDA::cudart)
@@ -39,8 +40,12 @@ target_compile_options(bevfusion_det_backend PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-
 set_target_properties(bevfusion_det_backend PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_VISIBILITY_PRESET hidden)
 target_sources(perception PRIVATE $<TARGET_OBJECTS:bevfusion_det_ops> $<TARGET_OBJECTS:bevfusion_det_backend>
     $<TARGET_OBJECTS:bevfusion_det_image_preprocess> $<TARGET_OBJECTS:bevfusion_det_voxelization>)
-# Reuse the DEB-safe libspconv target created by CenterPoint. The vendor
-# binary can lack SONAME; linking its raw path would break the installed ELF.
+# Use the common DEB-safe libspconv target for either or both GPU backends.
+# The vendor binary can lack a SONAME; raw-path linking can break installed ELF.
+if(PERCEPTION_ENABLE_DEB)
+    # Also support a BEVFusionDet-only DEB: CenterPoint may not have run.
+    include(${CMAKE_CURRENT_LIST_DIR}/DebSpconvLink.cmake)
+endif()
 set(bf_spconv_link "${SPCONV_LIBRARY}")
 if(TARGET perception_deb_spconv)
     set(bf_spconv_link perception_deb_spconv)
@@ -57,9 +62,12 @@ if(PERCEPTION_BUILD_EXAMPLES)
     target_link_libraries(bevfusion_det_demo PRIVATE perception ${yaml_target} JPEG::JPEG CUDA::cudart)
 endif()
 if(BUILD_TESTING)
-    add_executable(bevfusion_det_module_probe tools/bevfusion_det_module_probe.cpp $<TARGET_OBJECTS:perception_profiling> $<TARGET_OBJECTS:bevfusion_det_ops> $<TARGET_OBJECTS:bevfusion_det_backend> $<TARGET_OBJECTS:bevfusion_det_image_preprocess> $<TARGET_OBJECTS:bevfusion_det_voxelization>)
+    add_executable(bevfusion_det_module_probe tools/bevfusion_det_module_probe.cpp
+        src/algorithms/bevfusion_det/module_probe.cpp $<TARGET_OBJECTS:perception_profiling> $<TARGET_OBJECTS:bevfusion_det_ops> $<TARGET_OBJECTS:bevfusion_det_backend> $<TARGET_OBJECTS:bevfusion_det_image_preprocess> $<TARGET_OBJECTS:bevfusion_det_voxelization>)
     perception_cpp(bevfusion_det_module_probe)
-    target_link_libraries(bevfusion_det_module_probe PRIVATE ${yaml_target} CUDA::cudart ${TENSORRT_LIBRARY}
+    # The diagnostic-only source directly includes Eigen and vendor parser/engine headers.
+    target_include_directories(bevfusion_det_module_probe SYSTEM PRIVATE ${TENSORRT_INCLUDE_DIR} ${SPCONV_ROOT}/include ${parser_dir})
+    target_link_libraries(bevfusion_det_module_probe PRIVATE ${yaml_target} Eigen3::Eigen CUDA::cudart ${TENSORRT_LIBRARY}
         ${TENSORRT_PLUGIN_LIBRARY} perception_spconv_parser ${SPCONV_LIBRARY} protobuf::libprotobuf)
     add_executable(bevfusion_det_ops_test tests/bevfusion_det_ops.cpp $<TARGET_OBJECTS:bevfusion_det_ops>)
     perception_cpp(bevfusion_det_ops_test)

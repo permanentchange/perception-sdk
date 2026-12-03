@@ -1,6 +1,7 @@
 // GPU-only scheduling regression; no TensorRT Engine or model assets required.
 #include "algorithms/bevfusion_det/branch_schedule.hpp"
 #include "gpu_profiling.hpp"
+#include "common/cuda.hpp"
 #include <cuda_runtime.h>
 #include <iostream>
 #include <memory>
@@ -10,7 +11,7 @@
 namespace {
 using namespace perception;
 using bevfusion_det::BranchSchedule;
-using centerpoint::DeviceBytes;
+using gpu::DeviceBytes;
 constexpr int kCount=513,kGuard=16;
 struct DrainOnExit {
     BranchSchedule& schedule;
@@ -29,7 +30,7 @@ __global__ void Fuse(const int* camera,const int* lidar,int* out,int n) {
 }
 void FillOn(DeviceBytes& out,int seed,unsigned long long delay,cudaStream_t stream) {
     Fill<<<(kCount+127)/128,128,0,stream>>>(out.as<int>(),kCount,seed,delay);
-    CP_CUDA(cudaGetLastError());
+    PERCEPTION_CUDA(cudaGetLastError());
 }
 void ExpectUnrecorded(BranchSchedule& schedule) {
     bool rejected=false;
@@ -46,8 +47,8 @@ void TestJoinAndReuse() {
     DrainOnExit drain{schedule};
     CHECK(schedule.Main()!=nullptr && schedule.Camera()!=nullptr && schedule.Main()!=schedule.Camera());
     unsigned main_flags=0,camera_flags=0;
-    CP_CUDA(cudaStreamGetFlags(schedule.Main(),&main_flags));
-    CP_CUDA(cudaStreamGetFlags(schedule.Camera(),&camera_flags));
+    PERCEPTION_CUDA(cudaStreamGetFlags(schedule.Main(),&main_flags));
+    PERCEPTION_CUDA(cudaStreamGetFlags(schedule.Camera(),&camera_flags));
     CHECK((main_flags&cudaStreamNonBlocking)!=0 && (camera_flags&cudaStreamNonBlocking)!=0);
     for(int frame=0;frame<12;++frame) {
         const bool enabled=frame%3!=0;
@@ -55,12 +56,12 @@ void TestJoinAndReuse() {
         {
             profiling::InferenceScope scope("BEVFusionDetBranchSchedule");
             profiler.Begin();schedule.BeginFrame();ExpectUnrecorded(schedule);
-            CP_CUDA(cudaMemsetAsync(out.data(),0x5a,(kCount+kGuard)*sizeof(int),schedule.Main()));
+            PERCEPTION_CUDA(cudaMemsetAsync(out.data(),0x5a,(kCount+kGuard)*sizeof(int),schedule.Main()));
             // Camera submitted first. Alternate which branch is slower; no
             // requirement that this hardware actually overlaps their execution.
             int token=profiler.Start("test_camera",schedule.Camera());
             if(enabled)FillOn(camera,frame*7,frame%2?200000:0,schedule.Camera());
-            else CP_CUDA(cudaMemsetAsync(camera.data(),0,kCount*sizeof(int),schedule.Camera()));
+            else PERCEPTION_CUDA(cudaMemsetAsync(camera.data(),0,kCount*sizeof(int),schedule.Camera()));
             profiler.Stop(token,schedule.Camera());schedule.RecordCameraReady();
             token=profiler.Start("test_lidar",schedule.Main());
             FillOn(lidar,frame*11,frame%2?0:200000,schedule.Main());
@@ -68,11 +69,11 @@ void TestJoinAndReuse() {
             token=profiler.Start("test_join",schedule.Main());
             schedule.JoinCamera();profiler.Stop(token,schedule.Main());
             Fuse<<<(kCount+127)/128,128,0,schedule.Main()>>>(camera.as<int>(),lidar.as<int>(),out.as<int>(),kCount);
-            CP_CUDA(cudaGetLastError());
-            CP_CUDA(cudaMemcpyAsync(actual.data(),out.data(),actual.size()*sizeof(int),cudaMemcpyDeviceToHost,schedule.Main()));
-            CP_CUDA(cudaStreamSynchronize(schedule.Main()));
+            PERCEPTION_CUDA(cudaGetLastError());
+            PERCEPTION_CUDA(cudaMemcpyAsync(actual.data(),out.data(),actual.size()*sizeof(int),cudaMemcpyDeviceToHost,schedule.Main()));
+            PERCEPTION_CUDA(cudaStreamSynchronize(schedule.Main()));
             // Only Main() was explicitly fenced. The join must cover Camera().
-            CP_CUDA(cudaStreamQuery(schedule.Camera()));profiler.Collect();scope.Success();
+            PERCEPTION_CUDA(cudaStreamQuery(schedule.Camera()));profiler.Collect();scope.Success();
         }
         for(int i=0;i<kCount;++i)CHECK(actual[i]==frame*11+i+(enabled?frame*7+i:0));
         for(int i=kCount;i<kCount+kGuard;++i)CHECK(actual[i]==0x5a5a5a5a);
@@ -97,17 +98,17 @@ void TestFailureDrain() {
             if(phase>=1)schedule.RecordCameraReady();
             if(phase==2)schedule.JoinCamera();
             throw InjectedFailure{};
-        } catch(const InjectedFailure&) {CP_CUDA(schedule.Drain());}
-        CP_CUDA(cudaStreamQuery(schedule.Camera()));CP_CUDA(cudaStreamQuery(schedule.Main()));
-        CP_CUDA(cudaMemcpy(a.data(),camera.data(),a.size()*sizeof(int),cudaMemcpyDeviceToHost));
-        CP_CUDA(cudaMemcpy(b.data(),lidar.data(),b.size()*sizeof(int),cudaMemcpyDeviceToHost));
+        } catch(const InjectedFailure&) {PERCEPTION_CUDA(schedule.Drain());}
+        PERCEPTION_CUDA(cudaStreamQuery(schedule.Camera()));PERCEPTION_CUDA(cudaStreamQuery(schedule.Main()));
+        PERCEPTION_CUDA(cudaMemcpy(a.data(),camera.data(),a.size()*sizeof(int),cudaMemcpyDeviceToHost));
+        PERCEPTION_CUDA(cudaMemcpy(b.data(),lidar.data(),b.size()*sizeof(int),cudaMemcpyDeviceToHost));
         for(int i=0;i<kCount;++i){CHECK(a[i]==17+phase+i);CHECK(b[i]==29+phase+i);}
-        ExpectUnrecorded(schedule);CP_CUDA(schedule.Drain()); // Idempotent drain.
+        ExpectUnrecorded(schedule);PERCEPTION_CUDA(schedule.Drain()); // Idempotent drain.
     }
-    int devices=0;CP_CUDA(cudaGetDeviceCount(&devices));
+    int devices=0;PERCEPTION_CUDA(cudaGetDeviceCount(&devices));
     if(devices>1) {
-        CP_CUDA(cudaSetDevice(1));CP_CUDA(schedule.Drain());
-        int current=-1;CP_CUDA(cudaGetDevice(&current));CHECK(current==1);CP_CUDA(cudaSetDevice(0));
+        PERCEPTION_CUDA(cudaSetDevice(1));PERCEPTION_CUDA(schedule.Drain());
+        int current=-1;PERCEPTION_CUDA(cudaGetDevice(&current));CHECK(current==1);PERCEPTION_CUDA(cudaSetDevice(0));
     }
 }
 void TestDestructionAndInstances() {
@@ -122,9 +123,9 @@ void TestDestructionAndInstances() {
         FillOn(b,47,100000,second->Main());
         first.reset();second.reset();
     }
-    CP_CUDA(cudaMemcpy(host.data(),a.data(),host.size()*sizeof(int),cudaMemcpyDeviceToHost));
+    PERCEPTION_CUDA(cudaMemcpy(host.data(),a.data(),host.size()*sizeof(int),cudaMemcpyDeviceToHost));
     for(int i=0;i<kCount;++i)CHECK(host[i]==31+i);
-    CP_CUDA(cudaMemcpy(host.data(),b.data(),host.size()*sizeof(int),cudaMemcpyDeviceToHost));
+    PERCEPTION_CUDA(cudaMemcpy(host.data(),b.data(),host.size()*sizeof(int),cudaMemcpyDeviceToHost));
     for(int i=0;i<kCount;++i)CHECK(host[i]==47+i);
 }
 } // namespace
@@ -134,7 +135,7 @@ int main() {
         std::cout<<"SKIP: CUDA device unavailable\n";return 77;
     }
     try {
-        CP_CUDA(status);perception::centerpoint::DeviceScope device(0);
+        PERCEPTION_CUDA(status);perception::gpu::DeviceScope device(0);
         TestJoinAndReuse();TestFailureDrain();TestDestructionAndInstances();
         std::cout<<"Dual streams: fusion dependency, event reuse, profiling on/off, zero camera branch, failure drain and ownership passed\n";
         return 0;
