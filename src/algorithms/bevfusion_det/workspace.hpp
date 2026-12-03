@@ -5,11 +5,10 @@ namespace perception::bevfusion_det {
 // Owned by a serial-use detector. Async copies never reference stack-local
 // scratch that could be destroyed before the inference error path drains GPU work.
 struct Workspace {
-    VoxelWorkspace voxel;
-    SparseCapacityWorkspace sparse_capacity;
-    // Allocated only for opt-in diagnostics; normal image inputs stay on GPU.
+    Voxels diagnostic_voxels;
+    // Stage 3 transitional readback; removed from normal inference by stage 4.
+    std::vector<float> depth_points;
     std::vector<float> diagnostic_images;
-    std::vector<Eigen::half> half_voxels;
     std::vector<int> depth_pixels;
     std::vector<float> depth_values,local_scores;
     std::vector<std::int64_t> query_ids;
