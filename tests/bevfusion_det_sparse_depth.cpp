@@ -2,7 +2,7 @@
 #include "algorithms/bevfusion_det/sparse_depth.hpp"
 #include "algorithms/bevfusion_det/static_plan.hpp"
 #include "algorithms/bevfusion_det/voxelize.hpp"
-#include "algorithms/centerpoint_voxel/gpu.hpp"
+#include "common/cuda.hpp"
 #include "gpu_profiling.hpp"
 #include <algorithm>
 #include <cstring>
@@ -16,7 +16,7 @@ using namespace perception::bevfusion_det;
 constexpr std::size_t kOutput=5*224*384,kGuard=16;
 struct Stream {
     cudaStream_t value{nullptr};
-    Stream(){CP_CUDA(cudaStreamCreateWithFlags(&value,cudaStreamNonBlocking));}
+    Stream(){PERCEPTION_CUDA(cudaStreamCreateWithFlags(&value,cudaStreamNonBlocking));}
     ~Stream(){if(value){(void)cudaStreamSynchronize(value);(void)cudaStreamDestroy(value);}}
 };
 struct Drain {cudaStream_t s;~Drain(){(void)cudaStreamSynchronize(s);}};
@@ -38,18 +38,18 @@ void Reference(const StaticCameraPlan& plan,const std::vector<float>& points,
     }
 }
 void Compare(CudaSparseDepth& gpu,const StaticCameraPlan& plan,const float* points,
-             const std::vector<float>& host,centerpoint::DeviceBytes& output,cudaStream_t stream,bool enabled) {
+             const std::vector<float>& host,gpu::DeviceBytes& output,cudaStream_t stream,bool enabled) {
     std::vector<int> expected_pixels,actual_pixels;std::vector<float> expected_depths,actual_depths;
     Reference(plan,host,expected_pixels,expected_depths);
     std::vector<float> actual(kOutput+kGuard),poison(kOutput+kGuard,123.f);
     profiling::GpuProfiler profiler;Drain drain{stream};
-    CP_CUDA(cudaMemcpyAsync(output.data(),poison.data(),poison.size()*4,cudaMemcpyHostToDevice,stream));
+    PERCEPTION_CUDA(cudaMemcpyAsync(output.data(),poison.data(),poison.size()*4,cudaMemcpyHostToDevice,stream));
     SetInferenceProfilingEnabled(enabled);
     {
         profiling::InferenceScope scope("BEVFusionDetSparseDepth");profiler.Begin();
         gpu.Forward(points,static_cast<int>(host.size()/5),output.as<float>(),kOutput,stream,&profiler);
-        CP_CUDA(cudaMemcpyAsync(actual.data(),output.data(),actual.size()*4,cudaMemcpyDeviceToHost,stream));
-        CP_CUDA(cudaStreamSynchronize(stream));profiler.Collect();scope.Success();
+        PERCEPTION_CUDA(cudaMemcpyAsync(actual.data(),output.data(),actual.size()*4,cudaMemcpyDeviceToHost,stream));
+        PERCEPTION_CUDA(cudaStreamSynchronize(stream));profiler.Collect();scope.Success();
     }
     if(enabled){const auto p=GetLastInferenceProfile();CHECK(p.success&&p.complete&&!p.stages.empty());}
     SetInferenceProfilingEnabled(false);
@@ -76,7 +76,7 @@ void Test(unsigned disabled,bool perspective) {
         camera.aug=perspective?MakePreprocessPlan(640,360).augmentation:Mat4::Identity();
     }
     std::vector<float> host;
-    centerpoint::DeviceBytes input,output;std::unique_ptr<CudaSparseDepth> gpu;
+    gpu::DeviceBytes input,output;std::unique_ptr<CudaSparseDepth> gpu;
     CudaVoxelizer voxelizer;Drain drain{stream.value};
     gpu=std::make_unique<CudaSparseDepth>(plan,stream.value);output.Reserve((kOutput+kGuard)*4);
     for(int frame=0;frame<4;++frame) {
@@ -87,7 +87,7 @@ void Test(unsigned disabled,bool perspective) {
             host.insert(host.end(),{x,y,z,1.f,1.f});
         }
         input.Reserve(std::max<std::size_t>(1,host.size()*4));
-        if(!host.empty())CP_CUDA(cudaMemcpyAsync(input.data(),host.data(),host.size()*4,cudaMemcpyHostToDevice,stream.value));
+        if(!host.empty())PERCEPTION_CUDA(cudaMemcpyAsync(input.data(),host.data(),host.size()*4,cudaMemcpyHostToDevice,stream.value));
         Compare(*gpu,plan,input.as<float>(),host,output,stream.value,frame%2!=0);
     }
     // Viewport/clamp boundaries and collisions of different depths. Some points
@@ -95,7 +95,7 @@ void Test(unsigned disabled,bool perspective) {
     host={-16.f,-11.2f,0.f,1.f,1.f, 16.f,11.2f,0.f,1.f,1.f,
           0.f,0.f,-2.f,1.f,1.f, 0.f,0.f,200000.f,1.f,1.f,
           0.f,0.f,0.f,1.f,1.f, 0.f,0.f,1.f,1.f,1.f};
-    input.Reserve(host.size()*4);CP_CUDA(cudaMemcpyAsync(input.data(),host.data(),host.size()*4,cudaMemcpyHostToDevice,stream.value));
+    input.Reserve(host.size()*4);PERCEPTION_CUDA(cudaMemcpyAsync(input.data(),host.data(),host.size()*4,cudaMemcpyHostToDevice,stream.value));
     Compare(*gpu,plan,input.as<float>(),host,output,stream.value,true);
     // Integrate with GPU voxelization: depth sees every ROI point, including
     // the eleventh and later samples in a voxel, not just ten VFE samples.
@@ -117,7 +117,7 @@ int main() {
     if(status==cudaErrorNoDevice || status==cudaErrorInsufficientDriver || (status==cudaSuccess&&!count)) {
         std::cout<<"SKIP: CUDA device unavailable\n";return 77;
     }
-    try {CP_CUDA(status);perception::centerpoint::DeviceScope device(0);
+    try {PERCEPTION_CUDA(status);perception::gpu::DeviceScope device(0);
         Test(0,false);Test(4,true);Test(31,false);
         std::cout<<"GPU sparse depth candidates, order, viewport, collision membership, slots and reuse passed\n";return 0;
     } catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

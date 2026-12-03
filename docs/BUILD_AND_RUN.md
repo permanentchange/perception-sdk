@@ -1,6 +1,6 @@
 # 构建与安装
 
-适用于 Ubuntu 22.04 的 CenterPoint-Voxel 和 BEVFusionDet 真实后端。BEVFusionDet 的 Orin 实机验证待完成。DEB 部署见 [打包与版本查询](PACKAGING.md)，无需编译源码的使用者可直接安装已取得的匹配 DEB。
+适用于 Ubuntu 22.04 的 CenterPoint-Voxel 和 BEVFusionDet 真实后端。BEVFusionDet 已在 Orin 完成两帧真实推理与性能烟测，严格精度和长期稳定性待验收。DEB 部署见 [打包与版本查询](PACKAGING.md)，无需编译源码的使用者可直接安装已取得的匹配 DEB。
 
 ## 1. 依赖
 
@@ -13,9 +13,9 @@
 | Protobuf / protoc | 3.12.4 | 3.12.4 |
 | yaml-cpp / CMake / GCC | 0.7 / 3.22.1 / 11.4 | 同左 |
 
-x86_64 与 Orin 安装脚本均默认启用 CenterPointVoxel 和 BEVFusionDet，后者另需 `libeigen3-dev`、示例另需 `libjpeg-dev`。两者均包含 Profiling，运行时默认关闭。BEVFusionDet 要求 TensorRT 10.3 或更新的 10.x，不限制 GPU SM 或 CUDA 精确版本；实际 CUDA、libspconv 和 TensorRT Engine 必须匹配目标环境。Orin BEVFusionDet 尚待实机验证。
+x86_64 与 Orin 安装脚本均默认启用 CenterPointVoxel 和 BEVFusionDet，后者另需 `libeigen3-dev`、示例另需 `libjpeg-dev`。两者均包含 Profiling，运行时默认关闭。BEVFusionDet 要求 TensorRT 10.3 或更新的 10.x，不限制 GPU SM 或 CUDA 精确版本；实际 CUDA、libspconv 和 TensorRT Engine 必须匹配目标环境。Orin BEVFusionDet 已有两帧推理记录，生产精度尚未验收。
 
-以上为平台的已有实测环境（Orin 已验证 CenterPoint，BEVFusionDet 待验证），不代表其他版本均兼容。CenterPoint 代码使用 TensorRT 8.5+ API；CUDA 11.7 / TRT 8.6 尚未完成复测。CMake 最低 3.22，公共 API 为 C++17。
+以上为平台的已有实测环境（Orin 已验证 CenterPoint 和 BEVFusionDet 两帧），不代表其他版本均兼容。CenterPoint 代码使用 TensorRT 8.5+ API；CUDA 11.7 / TRT 8.6 尚未完成复测。CMake 最低 3.22，公共 API 为 C++17。
 
 libspconv 的头文件、parser 与二进制已在 `third_party/libspconv` 管理。CUDA 11.x 对应该分发包的 11.4，CUDA 12.x 对应 12.8；12.6 目录是内部别名。其他版本需显式指定匹配库。系统 CUDA、TensorRT、Protobuf、yaml-cpp 开发环境由用户准备，不自动升级或删除系统库。
 
@@ -63,16 +63,18 @@ bash install_orin.sh
 
 例如 `JOBS=4 GPU_ARCH=89 bash install_x86_64.sh`。其他 GPU 设置实际 SM；如仅需 CenterPoint，可设置 `PERCEPTION_ENABLE_BEVFUSION_DET=OFF`；其他依赖设置实际路径。已有环境变量优先于默认值，检查预检输出中的实际库路径。手动 CMake 配置以脚本中的完整参数为准；脚本隔离 PATH、LD_LIBRARY_PATH、CMake 搜索路径及 Protobuf 头文件，避免 /usr/local 中旧 Protobuf 干扰。无需修改系统软链接。
 
-只安装 CenterPoint（如使用旧版 TensorRT，或不需要 BEVFusionDet）：
+按需只安装一个真实后端（默认两者均 ON）：
 
 ~~~bash
 PERCEPTION_ENABLE_BEVFUSION_DET=OFF bash install_x86_64.sh --check-only
 PERCEPTION_ENABLE_BEVFUSION_DET=OFF bash install_x86_64.sh
 # Orin 使用相同开关
+# 只保留 BEVFusionDet（包括 DEB）可用：
+# PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF bash install_orin.sh [--package]
 PERCEPTION_ENABLE_BEVFUSION_DET=OFF bash install_orin.sh
 ~~~
 
-开关只接受 ON/OFF（不区分大小写），普通安装和 `--package` 均适用；环境版本不满足 BEVFusionDet 条件时会在预检阶段报错，可关闭此开关继续安装 CenterPoint。脚本始终显式传递此开关，复用 `BUILD_DIR` 时也不会继承旧 CMake Cache 中不同的后端选择。Orin 默认使用 CUDA12.6 / SM87 / ARM64 libspconv；BEVFusionDet Engine 应在目标设备重新构建，不能直接复用 x86 Engine。
+两个 PERCEPTION_ENABLE_* 开关只接受 ON/OFF（不区分大小写），必须至少一个为 ON；普通安装和 `--package` 均适用；环境版本不满足 BEVFusionDet 条件时会在预检阶段报错，可关闭此开关继续安装 CenterPoint。脚本始终显式传递此开关，复用 `BUILD_DIR` 时也不会继承旧 CMake Cache 中不同的后端选择。Orin 默认使用 CUDA12.6 / SM87 / ARM64 libspconv；BEVFusionDet Engine 应在目标设备重新构建，不能直接复用 x86 Engine。
 
 Profiling 随 SDK 库和 `<perception/profiling.hpp>` 安装，无需额外依赖或构建开关。Benchmark 脚本在源码 `tools/` 中，demo 在脚本打印的构建目录中，使用 `--demo "$BUILD_DIR/centerpoint_voxel_demo"` 或 `--demo "$BUILD_DIR/bevfusion_det_demo"` 选择本次构建；它们不随普通安装或 DEB 安装。Python 3 仅在运行工具时需要，BEVFusionDet Python 工具另需 PyYAML（`python3-yaml`）。见 [Benchmark 指南](BENCHMARK.md)。
 
@@ -93,7 +95,7 @@ BUILD_DIR=/absolute/path/to/build-directory
 )
 ~~~
 
-真实双后端构建为 9 项 CTest；仅 CenterPoint 构建为 9 项（包括 BEVFusionDet 未启用检查）。两者均包含 profiling 和 centerpoint_gpu 测试。GPU 测试 Skipped 不计作通过。检查 ldd 无 not found、undefined symbol，libspconv 来自选定分发目录，Protobuf 为 libprotobuf.so.23。构建目录优先用于 CTest，避免加载旧版同 SONAME 的 SDK。
+CTest 项目数随所选后端和分支演进变化，不能沿用旧版固定的 9 项计数。双后端包含两个算法的 GPU 测试；单后端只执行实际启用算法的测试。GPU 测试 Skipped 不计作通过。检查 ldd 无 not found、undefined symbol，libspconv 来自选定分发目录，Protobuf 为 libprotobuf.so.23。构建目录优先用于 CTest，避免加载旧版同 SONAME 的 SDK。
 
 普通安装依赖其构建时选择的外部库路径；要脱离源码目录部署，使用 [DEB](PACKAGING.md)。
 

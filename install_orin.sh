@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Ubuntu 22.04 / Jetson Orin NX / JetPack 6.2: CUDA 12.6 + TensorRT 10.3.
 # SDK_ROOT defaults to this script's directory; environment overrides are supported.
-# PERCEPTION_ENABLE_BEVFUSION_DET: ON/OFF (default ON on both platforms).
+# PERCEPTION_ENABLE_CENTERPOINT_VOXEL and PERCEPTION_ENABLE_BEVFUSION_DET:
+# ON/OFF, both default ON; at least one real backend is required.
 set -euo pipefail
 unset LD_PRELOAD
 
@@ -14,7 +15,8 @@ case "${1:-}" in
     -h|--help)
         printf 'Usage: bash install_orin.sh [--check-only | --package]\n'
         printf 'Override paths/build options using environment variables (see docs/BUILD_AND_RUN.md).\n'
-        printf 'PERCEPTION_ENABLE_BEVFUSION_DET=ON|OFF (default: ON). Profiling is available and disabled at runtime by default.\n'
+        printf 'PERCEPTION_ENABLE_CENTERPOINT_VOXEL=ON|OFF; PERCEPTION_ENABLE_BEVFUSION_DET=ON|OFF (both default ON).\n'
+        printf 'At least one real backend is required. Profiling is disabled by default.\n'
         exit 0 ;;
     "") ;;
     *) printf 'Unknown option: %s\n' "$1" >&2; exit 2 ;;
@@ -42,6 +44,8 @@ SPCONV_ROOT="${SPCONV_ROOT:-$SDK_ROOT/third_party/libspconv}"
 SPCONV_LIBRARY="${SPCONV_LIBRARY:-$SPCONV_ROOT/lib/aarch64_cuda12.8/libspconv.so}"
 GPU_ARCH="${GPU_ARCH:-87}"
 JOBS="${JOBS:-4}"
+PERCEPTION_ENABLE_CENTERPOINT_VOXEL="${PERCEPTION_ENABLE_CENTERPOINT_VOXEL:-ON}"
+PERCEPTION_ENABLE_CENTERPOINT_VOXEL="${PERCEPTION_ENABLE_CENTERPOINT_VOXEL^^}"
 PERCEPTION_ENABLE_BEVFUSION_DET="${PERCEPTION_ENABLE_BEVFUSION_DET:-ON}"
 PERCEPTION_ENABLE_BEVFUSION_DET="${PERCEPTION_ENABLE_BEVFUSION_DET^^}"
 INSTALL_PREFIX="${INSTALL_PREFIX:-$HOME/.local/perception-sdk}"
@@ -87,13 +91,15 @@ check_tool() {
 
 printf '\n===== Environment check =====\n'
 printf 'Platform: %s | GPU_ARCH=%s | JOBS=%s\n' "$host_arch" "$GPU_ARCH" "$JOBS"
-printf 'Backends: CenterPointVoxel=ON | BEVFusionDet=%s\n' "$PERCEPTION_ENABLE_BEVFUSION_DET"
+printf 'Backends: CenterPointVoxel=%s | BEVFusionDet=%s\n' "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" "$PERCEPTION_ENABLE_BEVFUSION_DET"
 printf 'Profiling: runtime opt-in (disabled by default)\n'
 printf 'SDK_ROOT=%s\nCUDA_ROOT=%s\nTRT_INCLUDE=%s\nTRT_LIB=%s\n' "$SDK_ROOT" "$CUDA_ROOT" "$TRT_INCLUDE" "$TRT_LIB"
 printf 'SPCONV_ROOT=%s\nSPCONV_LIBRARY=%s\nPROTOC=%s\nPB_HEADERS=%s\nPB_LIB=%s\n' "$SPCONV_ROOT" "$SPCONV_LIBRARY" "$PROTOC" "$PB_HEADERS" "$PB_LIB"
 printf 'BUILD_DIR=%s\nINSTALL_PREFIX=%s\n' "${BUILD_DIR:-auto (created only for install)}" "$INSTALL_PREFIX"
 check_file "$SDK_ROOT/CMakeLists.txt"
-check_file "$SDK_ROOT/cmake/CenterPoint.cmake"
+if [[ "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" == ON ]]; then
+    check_file "$SDK_ROOT/cmake/CenterPoint.cmake"
+fi
 check_tool /usr/bin/cmake
 check_tool /usr/bin/g++
 check_tool "$CUDA_ROOT/bin/nvcc"
@@ -141,7 +147,15 @@ if [[ -r /usr/include/yaml-cpp/yaml.h && -r /usr/lib/$host_arch-linux-gnu/libyam
 else
     printf '[WARN] System yaml-cpp development files not found; ensure yaml-cpp CONFIG is available (Ubuntu: libyaml-cpp-dev).\n'
 fi
-# Check the BEVFusionDet API requirement before starting a build.
+# Validate both backend switches before starting a build.
+if [[ "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" != ON && "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" != OFF ]]; then
+    printf '[FAIL] PERCEPTION_ENABLE_CENTERPOINT_VOXEL must be ON or OFF\n' >&2
+    errors=$((errors + 1))
+fi
+if [[ "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" == OFF && "$PERCEPTION_ENABLE_BEVFUSION_DET" == OFF ]]; then
+    printf '[FAIL] At least one real backend must be enabled\n' >&2
+    errors=$((errors + 1))
+fi
 if [[ "$PERCEPTION_ENABLE_BEVFUSION_DET" != ON && "$PERCEPTION_ENABLE_BEVFUSION_DET" != OFF ]]; then
     printf '[FAIL] PERCEPTION_ENABLE_BEVFUSION_DET must be ON or OFF\n' >&2
     errors=$((errors + 1))
@@ -210,7 +224,7 @@ cmake -S "$SDK_ROOT" -B "$BUILD_DIR" \
     -DCUDAToolkit_ROOT="$CUDA_ROOT" \
     -DCMAKE_CUDA_ARCHITECTURES="$GPU_ARCH" \
     -DPERCEPTION_BUILD_MOCK=OFF \
-    -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=ON \
+    -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL="$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" \
     -DPERCEPTION_ENABLE_BEVFUSION_DET="$PERCEPTION_ENABLE_BEVFUSION_DET" \
     -DPERCEPTION_BUILD_EXAMPLES=ON \
     -DPERCEPTION_STRICT_WARNINGS=ON \
@@ -259,8 +273,10 @@ printf 'Version: %q --version\n' "$INSTALL_PREFIX/bin/perception-sdk-version"
 printf 'Manual tests: ctest --test-dir %q --output-on-failure\n' "$BUILD_DIR"
 printf 'Manual link check: ldd -r %q\n' "$INSTALL_PREFIX/lib/libperception.so"
 
-printf 'CenterPoint benchmark: python3 %q DEPLOYMENT.yaml POINTS.pcd --demo %q --profile\n' \
-    "$SDK_ROOT/tools/benchmark_centerpoint_voxel.py" "$BUILD_DIR/centerpoint_voxel_demo"
+if [[ "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" == ON ]]; then
+    printf 'CenterPoint benchmark: python3 %q DEPLOYMENT.yaml POINTS.pcd --demo %q --profile\n' \
+        "$SDK_ROOT/tools/benchmark_centerpoint_voxel.py" "$BUILD_DIR/centerpoint_voxel_demo"
+fi
 if [[ "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON ]]; then
     printf 'BEVFusionDet benchmark: python3 %q --prepared-dir PREPARED_DIR --demo %q --profile\n' \
         "$SDK_ROOT/tools/benchmark_bevfusion_det.py" "$BUILD_DIR/bevfusion_det_demo"

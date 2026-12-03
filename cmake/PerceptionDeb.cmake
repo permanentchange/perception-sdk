@@ -1,6 +1,7 @@
 # Only native builds of the real backend can be packaged as perception-sdk.
-if(PERCEPTION_BUILD_MOCK OR NOT PERCEPTION_ENABLE_CENTERPOINT_VOXEL)
-    message(FATAL_ERROR "DEB packaging requires the real CenterPoint-Voxel backend")
+if(PERCEPTION_BUILD_MOCK OR
+   (NOT PERCEPTION_ENABLE_CENTERPOINT_VOXEL AND NOT PERCEPTION_ENABLE_BEVFUSION_DET))
+    message(FATAL_ERROR "DEB packaging requires at least one real detector backend")
 endif()
 if(CMAKE_CROSSCOMPILING)
     message(FATAL_ERROR "DEB packaging requires a native target build")
@@ -37,7 +38,7 @@ install(CODE "
 set(CPACK_GENERATOR DEB)
 set(CPACK_PACKAGE_NAME perception-sdk)
 set(CPACK_PACKAGE_VENDOR "Perception SDK")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Native C++ perception SDK (CenterPoint-Voxel)")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Native C++ perception SDK (GPU detection backends)")
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
 set(CPACK_DEBIAN_PACKAGE_MAINTAINER "${PERCEPTION_DEB_MAINTAINER}")

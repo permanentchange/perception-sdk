@@ -3,12 +3,12 @@
 #include "voxelize_kernels.hpp"
 #include "static_plan.hpp"
 #include "gpu_profiling.hpp"
-#include "algorithms/centerpoint_voxel/gpu.hpp"
+#include "common/cuda.hpp"
 #include <algorithm>
 
 namespace perception::bevfusion_det {
-using centerpoint::DeviceBytes;
-using centerpoint::PinnedBytes;
+using gpu::DeviceBytes;
+using gpu::PinnedBytes;
 struct CudaSparseDepth::Impl {
     std::array<depthops::Projection,5> matrices{};
     std::array<bool,5> enabled{};
@@ -37,8 +37,8 @@ CudaSparseDepth::CudaSparseDepth(const StaticCameraPlan& plan,cudaStream_t strea
     }
     try {
         w.params.Reserve(sizeof(w.matrices));w.counts.Reserve(5*sizeof(int));w.host_counts.Reserve(5*sizeof(int));
-        CP_CUDA(cudaMemcpyAsync(w.params.data(),w.matrices.data(),sizeof(w.matrices),cudaMemcpyHostToDevice,stream));
-        CP_CUDA(cudaMemsetAsync(w.counts.data(),0,5*sizeof(int),stream));
+        PERCEPTION_CUDA(cudaMemcpyAsync(w.params.data(),w.matrices.data(),sizeof(w.matrices),cudaMemcpyHostToDevice,stream));
+        PERCEPTION_CUDA(cudaMemsetAsync(w.counts.data(),0,5*sizeof(int),stream));
     } catch(...) {(void)cudaStreamSynchronize(stream);throw;}
 }
 CudaSparseDepth::~CudaSparseDepth()=default;
@@ -51,7 +51,7 @@ void CudaSparseDepth::Prepare(int n,cudaStream_t stream) {
     if(n && std::any_of(w.enabled.begin(),w.enabled.end(),[](bool b){return b;})) {
         w.Reserve(n);
         std::size_t bytes=0;
-        CP_CUDA(pointops::Scan(nullptr,bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
+        PERCEPTION_CUDA(pointops::Scan(nullptr,bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
         w.temp.Reserve(bytes);w.scan_bytes=bytes;
     }
     w.prepared_count=n;
@@ -66,10 +66,10 @@ void CudaSparseDepth::Forward(const float* points,int n,float* out,std::size_t s
         Prepare(n,stream);
         std::size_t scan_bytes=w.scan_bytes;
         auto start=[&](const char* name){return profile?profile->Start(name,stream):-1;};
-        auto stop=[&](int token){if(profile)profile->Stop(token,stream);CP_CUDA(cudaPeekAtLastError());};
+        auto stop=[&](int token){if(profile)profile->Stop(token,stream);PERCEPTION_CUDA(cudaPeekAtLastError());};
         int token=start("sparse_depth_clear");
-        CP_CUDA(cudaMemsetAsync(out,0,5*224*384*sizeof(float),stream));
-        CP_CUDA(cudaMemsetAsync(w.counts.data(),0,5*sizeof(int),stream));stop(token);
+        PERCEPTION_CUDA(cudaMemsetAsync(out,0,5*224*384*sizeof(float),stream));
+        PERCEPTION_CUDA(cudaMemsetAsync(w.counts.data(),0,5*sizeof(int),stream));stop(token);
         w.last_count=n;
         if(!active)return;
         for(int c=0;c<5;++c) {
@@ -80,7 +80,7 @@ void CudaSparseDepth::Forward(const float* points,int n,float* out,std::size_t s
             token=start("sparse_depth_projection");
             depthops::Project(points,n,c,w.params.as<depthops::Projection>(),w.pixels.as<int>(),w.depths.as<float>(),w.flags.as<int>(),stream);stop(token);
             token=start("sparse_depth_compact");
-            CP_CUDA(pointops::Scan(w.temp.data(),scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
+            PERCEPTION_CUDA(pointops::Scan(w.temp.data(),scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
             depthops::Compact(n,w.pixels.as<int>(),w.depths.as<float>(),w.flags.as<int>(),w.prefix.as<int>(),px,ds,count,stream);stop(token);
             token=start("sparse_depth_scatter");
             depthops::Scatter(n,px,ds,count,out,stream);stop(token);
@@ -90,18 +90,18 @@ void CudaSparseDepth::Forward(const float* points,int n,float* out,std::size_t s
 void CudaSparseDepth::DownloadCandidates(std::vector<int>& pixels,std::vector<float>& depths,cudaStream_t stream) const {
     auto& w=*impl_;
     try {
-        CP_CUDA(cudaMemcpyAsync(w.host_counts.data(),w.counts.data(),5*sizeof(int),cudaMemcpyDeviceToHost,stream));
-        CP_CUDA(cudaStreamSynchronize(stream));
+        PERCEPTION_CUDA(cudaMemcpyAsync(w.host_counts.data(),w.counts.data(),5*sizeof(int),cudaMemcpyDeviceToHost,stream));
+        PERCEPTION_CUDA(cudaStreamSynchronize(stream));
         const auto* count=w.host_counts.as<int>();std::size_t total=0;
         for(int c=0;c<5;++c){Require(count[c]>=0&&count[c]<=w.last_count,"Invalid depth candidate count",ErrorCode::InternalError);total+=count[c];}
         pixels.resize(total);depths.resize(total);std::size_t offset=0;
         for(int c=0;c<5;++c) {
             if(!count[c])continue;
-            CP_CUDA(cudaMemcpyAsync(pixels.data()+offset,w.out_pixels.as<int>()+std::size_t(c)*w.capacity,count[c]*sizeof(int),cudaMemcpyDeviceToHost,stream));
-            CP_CUDA(cudaMemcpyAsync(depths.data()+offset,w.out_depths.as<float>()+std::size_t(c)*w.capacity,count[c]*sizeof(float),cudaMemcpyDeviceToHost,stream));
+            PERCEPTION_CUDA(cudaMemcpyAsync(pixels.data()+offset,w.out_pixels.as<int>()+std::size_t(c)*w.capacity,count[c]*sizeof(int),cudaMemcpyDeviceToHost,stream));
+            PERCEPTION_CUDA(cudaMemcpyAsync(depths.data()+offset,w.out_depths.as<float>()+std::size_t(c)*w.capacity,count[c]*sizeof(float),cudaMemcpyDeviceToHost,stream));
             offset+=count[c];
         }
-        CP_CUDA(cudaStreamSynchronize(stream));
+        PERCEPTION_CUDA(cudaStreamSynchronize(stream));
     } catch(...) {(void)cudaStreamSynchronize(stream);throw;}
 }
 } // namespace perception::bevfusion_det

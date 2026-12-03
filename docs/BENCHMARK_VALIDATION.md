@@ -1,5 +1,7 @@
 # Profiling / Benchmark 本机验证（2026-12-02）
 
+这是 2026-12-02 x86 平台的历史验证快照，后续阶段 1–4、5A 已将多个 CPU 算子迁移到 CUDA 并完成 Orin 两帧运行；最新结构见 [BEVFusionDet](BEVFUSION_DET.md)，后续 Orin 记录见 [验证记录](VALIDATION.md)。以下历史计时不表示当前代码仍在 CPU 执行这些阶段。
+
 分支 `feat/bevfusion-det`，Release 严格警告构建；NVIDIA GeForce RTX 4090（SM89）、CUDA Runtime 12.8、TensorRT 10.3.0.26。详细命令与 GPU/驱动环境保存在各次 `report.json`。使用方法见 [Benchmark](BENCHMARK.md)。
 
 ## 构建与功能
@@ -58,4 +60,4 @@ BEVFusion 的主要耗时在 CPU 图像预处理（约 28–30 ms）、Sparse Ca
 
 ## 未覆盖
 
-本次记录对应旧版平台限制，未在 Orin 或其他 GPU/TRT 组合实测。后续已放开 GPU SM、CUDA 精确版本及 TensorRT Patch/Build 限制，Orin 安装脚本默认双后端；BEVFusionDet 的 ARM 实测仍待完成。长序列一次性预加载需要相应主机/显存容量，可分批测试。结果为性能和开关一致性检查，不是标注集检测精度评估。
+本次 2026-12-02 记录对应当时旧版平台限制，未在 Orin 或其他 GPU/TRT 组合实测。其后已放开 GPU SM、CUDA 精确版本及 TensorRT Patch/Build 限制，并在 Orin 完成 BEVFusionDet 两帧真实推理与性能测量。长序列一次性预加载需要相应主机/显存容量，可分批测试。结果为性能和开关一致性检查，不是标注集检测精度评估。
