@@ -22,7 +22,8 @@ target_compile_options(bevfusion_det_image_preprocess PRIVATE
     "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false;--prec-div=true>")
 set_target_properties(bevfusion_det_image_preprocess PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_VISIBILITY_PRESET hidden)
 add_library(bevfusion_det_voxelization OBJECT
-    src/algorithms/bevfusion_det/voxelize.cpp src/algorithms/bevfusion_det/voxelize.cu)
+    src/algorithms/bevfusion_det/voxelize.cpp src/algorithms/bevfusion_det/voxelize.cu
+    src/algorithms/bevfusion_det/sparse_depth.cpp src/algorithms/bevfusion_det/sparse_depth.cu)
 perception_cpp(bevfusion_det_voxelization)
 target_link_libraries(bevfusion_det_voxelization PRIVATE Eigen3::Eigen CUDA::cudart)
 target_compile_options(bevfusion_det_voxelization PRIVATE
@@ -85,4 +86,12 @@ if(BUILD_TESTING)
     target_compile_options(bevfusion_det_voxelization_test PRIVATE -ffp-contract=off)
     add_test(NAME bevfusion_det_voxelization COMMAND bevfusion_det_voxelization_test)
     set_tests_properties(bevfusion_det_voxelization PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
+    add_executable(bevfusion_det_sparse_depth_test tests/bevfusion_det_sparse_depth.cpp
+        $<TARGET_OBJECTS:bevfusion_det_ops> $<TARGET_OBJECTS:bevfusion_det_voxelization>
+        $<TARGET_OBJECTS:perception_profiling>)
+    perception_cpp(bevfusion_det_sparse_depth_test)
+    target_link_libraries(bevfusion_det_sparse_depth_test PRIVATE Eigen3::Eigen CUDA::cudart)
+    target_compile_options(bevfusion_det_sparse_depth_test PRIVATE -ffp-contract=off)
+    add_test(NAME bevfusion_det_sparse_depth COMMAND bevfusion_det_sparse_depth_test)
+    set_tests_properties(bevfusion_det_sparse_depth PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
 endif()
