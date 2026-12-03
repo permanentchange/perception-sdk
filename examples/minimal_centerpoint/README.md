@@ -38,4 +38,4 @@ BIN 必须为小端、交错 Float32 XYZIH：`[x,y,z,intensity,has_intensity]`�
 
 ## 接入业务
 
-[main.cpp](main.cpp) 中 LoadCenterPointVoxelConfig/CreateCenterPointVoxel 在启动时执行一次；make_cloud 将上游内存和实际帧时间戳包装为 PointCloudView；每帧同步 Infer，成功后消费结果。同实例串行，返回前不释放或修改输入。详细说明见 [使用指南](../../docs/usage/CENTERPOINT_VOXEL.md)。
+[main.cpp](main.cpp) 中 LoadCenterPointVoxelConfig/CreateCenterPointVoxel 在启动时执行一次；make_cloud 将上游内存和实际帧时间戳包装为 PointCloudView；每帧同步 Infer，成功后消费结果。同实例串行，返回前不释放或修改输入。详细说明见 [使用指南](../../docs/CENTERPOINT_VOXEL.md)。

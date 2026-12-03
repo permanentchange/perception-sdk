@@ -1,88 +1,62 @@
 # Perception SDK
 
-原生 C++17 感知 SDK，面向 Ubuntu 22.04、x86_64 NVIDIA GPU 与 Jetson Orin（ARM64 / JetPack 6.2）。
+C++17 原生感知推理库，支持 Ubuntu 22.04 / NVIDIA GPU（x86_64、Jetson Orin）。当前源码版本为 **0.2.0**，公开库为 `libperception.so`。GPU 模型和 TensorRT Engine 均由使用者提供，不随 SDK 打包。
 
-当前版本：**0.2.0**。CenterPoint-Voxel 和 BEVFusionDet 已实现真实推理；前者已在 x86_64 / Orin 实测，后者已在 x86_64 SM89 和 Orin SM87 完成真实两帧推理及性能测量。源码安装、DEB 打包及验证范围见下方文档。生产精度与长期稳定性仍待验收，见 [验证记录](docs/VALIDATION.md)。
+| 后端 | 输入 | 输出 | 状态 |
+|---|---|---|---|
+| CenterPointVoxel | 点云 | Detection | CUDA / TensorRT / libspconv |
+| BEVFusionDet | 点云 + 5 路 RGB 图像 | Detection | CUDA / TensorRT 10.3+ / libspconv |
+| BEVFusion | 联合传感器 | Detection + Occupancy | 预留接口，返回 NotSupported |
+| GRAE-3DMOT | Detection + FrameContext | Tracking | 预留接口，返回 NotSupported |
 
-| 算法 | 输入 → 输出 | 状态 |
-|---|---|---|
-| CenterPoint-Voxel | Ego 点云 → Detection | 真实后端 |
-| BEVFusionDet | 点云 + 五路图像 → Detection | 真实后端（Orin 两帧烟测通过；生产精度待验收） |
-| BEVFusion | 点云 + 图像 → Detection + Occupancy | 仅 Mock |
-| GRAE-3DMOT | Detection + FrameContext → Tracking | 仅 Mock |
+BEVFusionDet 为 **Detection-only**，不伪造 OCC 或速度；两种真实后端可分别构建或一起构建。对外 API 不依赖 CUDA、TensorRT 头文件；同步 `Infer`、同实例串行调用，成功结果拥有自己的存储。
 
-未实现的正式工厂返回 `NotSupported`，不会回退到 Mock。
+## 安装与构建
 
-## 安装
-
-已准备匹配的 CUDA、TensorRT 和系统依赖后，在仓库根目录执行对应平台的命令：
+在目标平台配置匹配的 CUDA、TensorRT、Protobuf 和 yaml-cpp 后：
 
 ~~~bash
-# x86_64 / RTX 4090
+# x86_64
 bash install_x86_64.sh --check-only
 bash install_x86_64.sh
 
-# Jetson Orin
+# Jetson Orin（在 Orin 上执行）
 bash install_orin.sh --check-only
 bash install_orin.sh
 ~~~
 
-x86_64 和 Orin 安装脚本均默认启用两个真实检测后端。仅需 CenterPoint 时设置 `PERCEPTION_ENABLE_BEVFUSION_DET=OFF`；仅需 BEVFusionDet 时设置 `PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF`。Profiling 随库安装，运行时默认关闭。
-
-普通安装默认位于 `~/.local/perception-sdk`，执行 `source ~/.local/perception-sdk/env.sh` 配置运行环境。libspconv 已纳入仓库，默认不需另外复制。完整环境及参数见 [构建与安装](docs/BUILD_AND_RUN.md)。
-
-如需 DEB，改用：
+两种真实后端默认启用。按需选择其中一种：
 
 ~~~bash
-# 仅执行对应平台的一条
-bash install_x86_64.sh --package
-bash install_orin.sh --package
+PERCEPTION_ENABLE_BEVFUSION_DET=OFF bash install_orin.sh
+PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF bash install_orin.sh
 ~~~
 
-输出至 `dist/`，各设备生成自身架构的安装包。DEB 安装及版本查询：
+两项不能同时关闭。普通安装默认位于 `~/.local/perception-sdk`，安装后可执行：
 
 ~~~bash
-sudo apt install "./dist/perception-sdk_0.2.0-1_$(dpkg --print-architecture).deb"
-/usr/bin/perception-sdk-version --version
+source "$HOME/.local/perception-sdk/env.sh"
+perception-sdk-version --version
 ~~~
 
-DEB 支持选择任一真实后端或两者，包含 SDK 和匹配的 libspconv，不包含 CUDA、TensorRT、驱动或模型。详见 [DEB 打包、安装与版本](docs/PACKAGING.md)。普通安装后 source 对应 env.sh，再执行 `perception-sdk-version --version`。
+完整依赖、手工 CMake、CTest 和独立消费者使用方法见 [构建与安装](docs/BUILD_AND_RUN.md)。发行 DEB 见 [打包](docs/PACKAGING.md)。
 
-## 使用 CenterPoint-Voxel
+## 模型与推理
 
-1. 按 [模型准备](docs/BUILD_AND_RUN.md#3-模型包) 生成独立模型包。
-2. 按 [使用指南](docs/usage/CENTERPOINT_VOXEL.md) 运行 PCD/BIN 或接入实时点云。
-3. 参考 [最小 C++ 示例](examples/minimal_centerpoint/README.md) 构建独立应用。
+- [CenterPointVoxel](docs/CENTERPOINT_VOXEL.md)：模型包、PCD/BIN 示例、推理和模型契约。
+- [BEVFusionDet](docs/BEVFUSION_DET.md)：五路相机标定、输入约束、Engine 准备、Xtreme1 真实数据烟测。
+- [TensorRT 离线工具](docs/TENSORRT_TOOLS.md)：在目标 GPU 构建、检查和验证 Engine。
+- [Profiling / Benchmark](docs/BENCHMARK.md)：测量完整 `Infer`，生成 JSON/CSV 报告。
 
-业务工程使用已安装的公共 C++ API：
+业务应用通过 `find_package(Perception 0.2.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)` 或 `COMPONENTS BEVFusionDet` 选择真实后端，并链接 `Perception::perception`。示例见 `examples/minimal_centerpoint/` 和 `examples/bevfusion_det/`。
 
-~~~cmake
-find_package(Perception 0.2.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)
-target_link_libraries(your_app PRIVATE Perception::perception)
-~~~
-
-公共版本接口位于 `<perception/version.hpp>`，可查询进程实际加载的 SDK：`perception::GetVersion()` / `perception::GetBuildInfo()`。
-
-运行时不依赖 Python、ROS 或其他感知 SDK。输入坐标、字段、时间戳必须符合 [数据标准](docs/DATA_SPEC.md)。
-
-## 文档
+## 开发与验证
 
 | 文档 | 内容 |
 |---|---|
-| [构建与安装](docs/BUILD_AND_RUN.md) | 平台依赖、安装、模型准备、测试 |
-| [DEB 打包与版本](docs/PACKAGING.md) | 打包、安装、版本查询、发布检查 |
-| [CenterPoint 使用指南](docs/usage/CENTERPOINT_VOXEL.md) | C++ 接入、点云与结果 |
-| [BEVFusionDet](docs/BEVFUSION_DET.md) | 五路图像与点云输入、运行环境、C++ 接入 |
-| [Profiling / Benchmark](docs/BENCHMARK.md) | 阶段计时、性能工具、JSON/CSV 报告 |
-| [Benchmark 验证](docs/BENCHMARK_VALIDATION.md) | 真实数据、性能开销、一致性与安装验证 |
-| [最小 C++ 示例](examples/minimal_centerpoint/README.md) | 独立 CMake 工程 |
-| [需求](docs/REQUIREMENTS.md) / [架构](docs/ARCHITECTURE.md) | 职责、范围、工程设计 |
-| [数据标准](docs/DATA_SPEC.md) / [API 规范](docs/API_SPEC.md) | 公共数据和接口契约 |
-| [CenterPoint 模型契约](docs/algorithms/CENTERPOINT_VOXEL.md) | manifest、模型张量、预处理、后处理及诊断 |
-| [验证记录](docs/VALIDATION.md) / [路线图](docs/ROADMAP.md) | 实测结果、限制和待验收事项 |
+| [架构](docs/ARCHITECTURE.md) | 公共层、算法层及内部 CUDA 基础设施边界 |
+| [API](docs/API_SPEC.md) / [数据](docs/DATA_SPEC.md) | 生命周期、错误、坐标和内存约定 |
+| [验证状态](docs/VALIDATION.md) | 已验证范围和正式发布前必须完成的检查 |
+| [第三方来源](third_party/README.md) | libspconv 和改编代码的来源与许可注意事项 |
 
-CPU Mock/no-backend 测试方法见构建指南；它们不能用于真实感知。
-
-## 来源与许可
-
-改编源码及 libspconv 来源见 [第三方说明](third_party/README.md)。项目整体许可证尚未确定；模型与第三方二进制再分发授权需独立确认。
+仓库内包含少量 Xtreme1 文件用于功能烟测；可视化正常不代表 mAP 或生产精度通过。**正式公开发布前必须确认项目整体许可证、内置 libspconv 二进制以及测试数据的再分发权限。** 仓库内尚未给出能替代这些授权确认的许可声明。
