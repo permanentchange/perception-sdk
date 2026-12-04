@@ -1,6 +1,6 @@
 # 构建与安装
 
-SDK 要求 CMake 3.22+、C++17、Ubuntu 22.04。真实后端使用 CUDA、TensorRT、libspconv（仓库 `third_party/libspconv`）、Protobuf/protoc、yaml-cpp；BEVFusionDet 另需 Eigen3，JPEG demo 另需 libjpeg-dev。SDK 不自动安装 GPU 驱动、TensorRT 或模型。
+SDK 要求 CMake 3.22+、C++17、Ubuntu 22.04。检测器使用 CUDA、TensorRT、libspconv（仓库 `third_party/libspconv`）、Protobuf/protoc、yaml-cpp；BEVFusionDet 另需 Eigen3。GRAE-only 只需 CUDA Runtime 开发包、TensorRT 10.3+ 和 yaml-cpp，不启用 CUDA 编译语言，也不需要检测器专用依赖。JPEG 示例/读取器测试另需 libjpeg-dev。SDK 不自动安装 GPU 驱动、TensorRT 或模型。
 
 ## 平台配置
 
@@ -37,6 +37,33 @@ PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF bash install_orin.sh
 
 常用环境变量：`CUDA_ROOT`、`TRT_ROOT`、`TRT_INCLUDE`、`TRT_LIB`、`SPCONV_LIBRARY`、`GPU_ARCH`、`BUILD_DIR`、`INSTALL_PREFIX`、`JOBS`。运行 `--help` 查看入口，脚本输出实际构建目录与所选依赖；不应复用不同 TensorRT 配置的旧 CMake 缓存。默认安装前缀为 `~/.local/perception-sdk`。
 
+## 生产与开发目标
+
+| 目标 | 条件 |
+|---|---|
+| SDK、版本查询工具 | 正常构建；共享库只链接启用的真实后端或独立 Mock 实现 |
+| CenterPoint / BEV / GRAE 公共示例 | PERCEPTION_BUILD_EXAMPLES=ON 且对应后端启用 |
+| 检测器 + GRAE 组合示例 | Examples=ON，且检测器和 GRAE 同时启用 |
+| centerpoint_reference、BEV/GRAE module probe | 对应后端启用，且 BUILD_TESTING 或 Examples 至少一项开启 |
+| 公共合约、CPU 模块测试 | BUILD_TESTING=ON；不把测试所用的禁用算法链接进正式 SDK |
+| GPU 测试 | BUILD_TESTING=ON 且对应后端启用 |
+
+`centerpoint_core` 仅在真实 CenterPoint、Mock 或测试需要时编译；`grae_3dmot_cpu` 仅在真实 GRAE 或测试时编译；`bevfusion_det_ops` 在真实 BEV 或有 Eigen3 的测试构建中编译一次。三项 BEV CPU 测试 contract/ops/reference 不依赖 CUDA/TensorRT；缺少 Eigen3 时 CMake 明确报告未构建。YAML/图像读取器测试依赖 yaml-cpp/JPEG，缺少时同样报告。CPU CI 安装这些依赖并检查测试实际注册。
+
+只交付正式产物时显式关闭开发选项，例如 GRAE-only：
+
+~~~bash
+cmake -S . -B build/production-grae -DCMAKE_BUILD_TYPE=Release \
+  -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF \
+  -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=ON \
+  -DBUILD_TESTING=OFF -DPERCEPTION_BUILD_EXAMPLES=OFF \
+  -DTENSORRT_ROOT=/absolute/path/to/TensorRT/targets/x86_64-linux-gnu
+cmake --build build/production-grae -j4
+cmake --install build/production-grae --prefix "$HOME/.local/perception-grae"
+~~~
+
+这一路径不查找 Python、JPEG、Protobuf 或 libspconv，不构建 probe、测试或示例。启用检测器时仍需要其自身依赖，关闭开发选项不会移除算法必需组件。安装脚本行为和 DEB 策略不变。重新配置旧构建不会删除过去生成的可执行文件；判断当前目标应查看新配置的 target graph，生产验收使用独立目录。
+
 ## 验证构建
 
 平台安装脚本只**构建**测试，不自动执行。采用它打印的真实 `BUILD_DIR`：
@@ -68,6 +95,8 @@ ctest --test-dir build-empty --output-on-failure
 
 ## 模型与独立使用者
 
+工具按用途和额外依赖分类见 [工具导航](../tools/README.md)。
+
 - CenterPoint：`tools/convert_centerpoint_model.py` 为已验证的 v8.0 导出生成独立部署包（需指定模型坐标假设和目标机 `trtexec`）。PCD/BIN 示例与模型约束见 [CenterPoint](CENTERPOINT_VOXEL.md)。
 - BEVFusionDet：在目标 GPU 上构建三个 TensorRT Engine、保留 SparseEncoder ONNX，准备五路相机标定后运行，见 [BEVFusionDet](BEVFUSION_DET.md)。
 - 普通安装只提供 SDK 库、头文件、CMake 配置及版本查询；示例和 Python 工具保留在源码树，不随 DEB 安装。
@@ -79,6 +108,6 @@ find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)
 target_link_libraries(your_app PRIVATE Perception::perception)
 ~~~
 
-将 `CenterPointVoxel` 改为 `BEVFusionDet` 即可请求对应真实组件。独立示例见 `examples/minimal_centerpoint/` 和 `examples/consumer/`。
+将 `CenterPointVoxel` 改为 `BEVFusionDet` 或 `GRAE3DMOT` 即可请求对应真实组件。独立示例见 `examples/minimal_centerpoint/` 和 `examples/consumer/`。
 
 发布前应在**干净构建目录**重新运行所选后端测试、目标 Engine 推理、外部消费者和安装检查，不能把旧构建目录里运行的测试当作最新提交的验证。DEB 部署见 [打包](PACKAGING.md)，验收边界见 [验证状态](VALIDATION.md)。

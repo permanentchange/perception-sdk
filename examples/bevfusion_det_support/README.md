@@ -1,6 +1,6 @@
 # 示例专属数据适配器（不是 SDK）
 
-`prepared_frame.hpp/.cpp` 属于 **[EXAMPLE ONLY]**，不会随着 `libperception.so` 和 `include/perception/` 一起作为 SDK 公共接口发布。两个独立 BEVFusionDet 示例为了避免重复编写离线读取逻辑，共用这个文件。
+`prepared_frame.hpp/.cpp` 属于 **[EXAMPLE ONLY]**，不会随着 `libperception.so` 和 `include/perception/` 一起作为 SDK 公共接口发布。最小/流式示例、旧 BEVFusionDet Demo 的三个模式和 BEV→GRAE 组合示例共用这个读取器。
 
 ## 每个符号属于哪里？
 
@@ -25,3 +25,9 @@ OwnedFrame（EXAMPLE ONLY，拥有 vector 内存）
 ~~~
 
 `OwnedFrame` 的内存必须活到同步 `Infer` 返回，期间不得改写或释放。生产环境完全可以不依赖此目录，直接从真实采集缓冲区构造 `FrameBundle`。相机 ID、时间、像素格式、字段名、坐标系仍应满足 SDK 公开契约，而不是按文件名臆测。
+
+## 时间与文件兼容
+
+frame YAML 的 timestamp_ns 用于 Context；lidar_timestamp_ns 和各 images[].timestamp_ns 分别保留采集时刻。旧格式缺少独立时刻时才回退到 Context 时刻，不强行覆盖已提供的传感器时间。View 的 sequence 参数用于 Context 和点云序号；SDK 根据配置检查同步范围。
+
+BIN 为连续 Float32 XYZIH，JPEG 解码为单平面 RGB8；相对路径从所属 frame/jobs YAML 目录解析，配置禁用的相机不读文件。所有者移动后重新构造 View；借用期间不修改或移动存储。LoadPreparedJobs 只读取 ID 和 frame 路径，不负责 Batch 的 phase/warmup/repeat/summary；Batch 保留自身 jobs 元数据解析。

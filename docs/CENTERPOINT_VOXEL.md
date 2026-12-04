@@ -14,7 +14,7 @@
 
 部署 YAML：model_config_path、device_id、ego_frame_id、可选最终 score_threshold。模型 manifest 固定 schema_version: 1、kind: centerpoint_voxel，包含 model/runtime/postprocess。未知或重复键、错误数组长度、类别与容量冲突拒绝。
 
-[model.v8.example.yaml](../models/centerpoint_voxel/model.v8.example.yaml) 为实测 v8.0 配置；[model.example.yaml](../models/centerpoint_voxel/model.example.yaml) 是另一导出布局示例，不可混用。模板不包含权重，实际训练/导出契约及坐标必须核实。推荐 [一次性转换](BUILD_AND_RUN.md#3-模型包)。
+[model.v8.example.yaml](../models/centerpoint_voxel/model.v8.example.yaml) 为实测 v8.0 配置；[model.example.yaml](../models/centerpoint_voxel/model.example.yaml) 是另一导出布局示例，不可混用。模板不包含权重，实际训练/导出契约及坐标必须核实。推荐 [一次性转换](BUILD_AND_RUN.md#模型与独立使用者)。
 
 ### model
 

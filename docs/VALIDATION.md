@@ -1,8 +1,67 @@
-# 验证状态（v0.3.0 发布候选）
+# 验证状态（源码版本 0.3.0，尚非正式发布验收）
 
-以下记录已实际完成的验证与尚未通过的发布条件。**版本号更新不等于新包已通过测试**：下表的 Orin 技术验证均来自变更版本号之前的源码提交 `8f0c931`。正式 `0.3.0` 二进制需在最终提交上重新构建并复验。
+这里是当前验证范围的主要索引。使用和契约分别见 [构建](BUILD_AND_RUN.md)、[API](API_SPEC.md)、[数据](DATA_SPEC.md) 和各算法文档；不在每份使用文档重复维护测试计数。
 
-## 已验证
+## 当前 x86_64 工程回归
+
+验证日期：2026-12-04。可执行源码提交 **`ac3bd32903def777b5774a8e47060987e6fe2ce7`**，继承第一批 `04d7f89` 的全部契约修复；后续文档/导航提交不改变该源码。实际二进制还应通过 `perception-sdk-version --version` 核对提交和 dirty 状态，不把旧目录的产物当作新包。
+
+环境：Ubuntu 22.04 x86_64、GCC 11.4、RTX 4090 / SM89、CUDA 12.8.61、TensorRT 10.3.0.26。C++ Release 构建启用严格警告。下列 PASS 是本次执行，不沿用历史记录。
+
+| 项目 | 本次结果与范围 |
+|---|---|
+| CPU/no-backend | PASS，17/17 CTest；BEV contract/ops/reference 共用一个 CPU ops 目标，无 GPU 执行依赖 |
+| Mock | PASS，19/19 CTest；无真实后端链接或自动回退 |
+| CenterPoint-only | PASS，18/18 CTest，包含原 GPU 算子 |
+| BEVFusionDet-only | PASS，21/21 CTest，保留输入/输出/Shape 契约和 CPU/GPU 比较 |
+| GRAE-only | PASS，22/22 CTest；Runtime/Geometry/连续跟踪/公共 API、负业务 ID、Profile 容量与事务回滚均保留 |
+| 三模块联合 | PASS，29/29 CTest，含两条真实检测跟踪链路；0 FAIL、0 SKIP |
+| Python discovery | PASS，29/29；架构检查 8→9，改用传递依赖与实际 CMake 目标；删除的一项读取器字段字符串检查由 C++ 行为测试替代，因此总数不变 |
+| 其他离线工具测试 | PASS，17/17：TensorRT 工具 5、结果比较 4、CenterPoint 转换 4、DEB 依赖 4；使用模拟构建器，不重新构建真实 Engine |
+| 纯 CPU 隔离构建 | PASS，禁用 CUDAToolkit/Protobuf/Python 查找仍编译并运行 CPU 测试；禁用 Eigen 的反向配置明确报告三项 BEV CPU 测试未构建 |
+| 安装消费者 | PASS，CPU/Mock/GRAE-only/联合四种普通安装包；12 组组件检查中 4 组可用、8 组缺失按预期拒绝 |
+| 安装后真实公共示例 | PASS，minimal CenterPoint、GRAE demo、BEV minimal/streaming；BEV 独立复制示例源码构建，ldd 核对加载自被测安装前缀，streaming 两轮共 6 帧、序号 0..5、无丢帧/重建 |
+| 旧 BEV Demo 兼容 | PASS，单帧重复 Infer、Batch、Benchmark 的 1 次 warmup/2 次迭代（含 Profiling）；只验证调用与格式，不作性能结论 |
+| 读取器/JSON 行为 | PASS，独立/旧格式时间戳、RGB/XYZIH、禁用相机、相对路径、借用生命周期、JSON 转义、字段顺序及 Batch 的非有限值→null 策略；实际 Demo 保留 phase/warmup/repeat/summary 和 input_read 错误记录，拒绝超同步范围的采集时间 |
+| 公共接口 CPU 编译 | PASS，仅使用安装后的公共头文件编译 GRAE、两条组合示例、BEV minimal/streaming 和读取器；不代表真实推理 |
+| 本地 Clang / GitHub 新 CI | NOT RUN：本机没有 clang++；workflow 保留 GCC/Clang 严格警告矩阵，增加 Eigen、CPU 测试注册检查和公共示例编译，未推送触发远程 CI |
+
+CTest 数量变化来自两个新增示例行为测试，以及把已有 BEV ops/reference 加入非 BEV 的 CPU 测试构建；未删除第一批契约测试或降低数值比较标准。未发现遗留 FAIL。显式负向场景按预期报错属于 PASS；缺少模型/GPU 时的既有 SKIP 规则不改。
+
+### 生产与开发构建隔离
+
+独立目录实际配置、编译并安装 `BUILD_TESTING=OFF, PERCEPTION_BUILD_EXAMPLES=OFF`：
+
+| 构建 | 实际必要目标 |
+|---|---|
+| no-backend | perception、perception_profiling、perception_sdk_version（3 个） |
+| GRAE-only | 上述 3 个 + grae_3dmot_cpu、grae_3dmot_backend（5 个） |
+| 联合 | 上述 5 个 + centerpoint_core/backend、bevfusion_det_ops/backend/image_preprocess/voxelization、perception_cuda_ops、perception_spconv_parser（13 个） |
+
+全部 PASS，无 probe/reference、测试或示例目标。关闭 Python/JPEG 查找仍能构建；GRAE-only 同时关闭 Protobuf 查找，实际链接/ELF 依赖没有 libspconv、Protobuf、nvinfer_plugin 或检测器 core。六种开发配置通过 CMake File API 检查目标及 SDK 源列表，确认测试所编译的禁用算法不链接入 SDK；GRAE examples-only、tests-only 的配置目标也按预期保留 probe。后两项为目标配置检查，不声称额外执行其整套推理。
+
+### 模型、数据和真实链路
+
+全部复用既有资产：CenterPoint `centerpoint.scn.onnx + prepared/head.engine`，BEVFusionDet `bf1111/epoch50/trt10.3-sm89-fp32` 四图资产，GRAE `grae-deploy/artifacts/trt10.3-sm89-fp16` 两个 Engine 和 reference/n1_m1、n64_m48。未下载数据、导出 ONNX、重建 Engine 或改写资产。
+
+连续数据及原始纳秒时间来自 [DETECTION_TRACKING](DETECTION_TRACKING.md) 记载的 scene_0 和 reclustered_scene_0107 元数据。沿用本地部署类别声明和阈值 0.3，不做类别训练语义或参数搜索。
+
+| 链路 | 三帧检测数 | 三帧轨迹数 | Track ID 顺序 |
+|---|---|---|---|
+| CenterPoint → GRAE | 3 / 2 / 0 | 3 / 3 / 0 | [1,2,3] → [2,1,3] → [] |
+| BEVFusionDet → GRAE | 10 / 9 / 10 | 4 / 4 / 4 | [1,2,3,4] → [4,1,2,3] → [4,2,3,1] |
+
+两条链路均包含非空 Spatial 首帧与 Temporal 历史帧，数值有限、JSONL 保存成功，使用同一正式 Tracker 实例。**全部显式启用静止自车假设**，CenterPoint 另显式确认 PCD 为 Ego 坐标；没有实测自车运动位姿。CenterPoint 稀疏帧间隔约 11.1 s，BEV 两个间隔约 1.5 s、0.5 s。ID 延续仅验证流程，不代表 MOT 精度通过。
+
+本机证据在忽略目录：`build/maintenance-*/Testing/Temporary/LastTest.log`、`test_outputs/maintenance2/`（生产目标清单、安装消费者、旧 Demo 各模式和独立消费者 verification.json），链路每次生成 `build/maintenance-all/tracking-smoke-*/tracks.jsonl`。这些是本机可复核证据，不是随源码发布的资产；复验命令见构建、算法及组合链路文档。
+
+## 当前未验收范围
+
+- NOT RUN：本次 Orin 构建/部署、移动自车倾斜预测框策略、MOT 指标、TensorRT 专项数值误差、长期稳定性和性能评估。
+- NOT RUN：真实 CUDA 致命故障或排空失败注入；grae_runtime_errors 仅验证给定错误码的传播。较小 Profile 的下一历史容量与回滚由 CPU 测试覆盖，没有新建较小 Profile Engine。
+- NOT RUN：本批次正式 DEB/apt 安装及公开发布。普通安装通过不替代这些条件。
+
+## 历史 Orin 验证（源码 8f0c931，非本次复测）
 
 | 项目 | 证据与范围 |
 |---|---|
@@ -17,10 +76,11 @@
 
 以上 Benchmark 统计完整 `Infer` 的串行平均时间，不含模型初始化、文件读取、可视化或整个感知系统开销。两帧样本没有真值标注；人工可视化及检测数量一致**不等于 mAP 或严格逐框数值验收**。DEB 的解包检查也不等于实际 `apt` 安装验证。
 
+
 ## 正式发布前
 
 1. **重建 v0.3.0 产物**：使用干净源码和独立目录，在所宣称的平台执行 Release 编译、全部 CTest、Python 单测、真实模型烟测及性能回归，并核对 `GetVersion()`、CLI、CMake 配置和 DEB 均为 `0.3.0`；不能复用早期构建目录作为验收。
-2. **部署验收**：实际安装最终 DEB，在目标安装路径检查 ELF / 动态依赖和独立消费者；BEVFusionDet-only、CenterPoint-only 等可选打包组合须按宣称支持范围验证。x86_64 的本次发布候选仍需复验。
+2. **部署验收**：实际安装最终 DEB，在目标安装路径检查 ELF / 动态依赖和独立消费者；BEVFusionDet-only、CenterPoint-only 等可选打包组合须按宣称支持范围验证。本次 x86_64 普通安装和消费者验证不能替代最终 DEB 的安装验收。
 3. **模型和运行质量**：带标注集/训练参考的数值与精度、真实外参/同步、较长序列、多实例、内存/热状态及故障恢复需要另行验证。CenterPoint 在部分既往严格重复对照中出现过 Yaw 容差问题，不能把既往烟测当作最终精度验收。
 4. **许可及发布资产**：确认项目 LICENSE、改编源码、内置 libspconv 二进制及 Xtreme1 测试数据的公开再分发权限；确认维护者信息、发行包哈希和版本来源。授权不明确前，不应直接公开发布二进制或测试数据。
 5. PR 经审查并合并到 `main` 后，再由发行提交创建 `v0.3.0` Tag 与 Release；本次版本准备不提前打 Tag。

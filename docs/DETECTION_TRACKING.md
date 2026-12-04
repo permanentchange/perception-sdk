@@ -134,39 +134,12 @@ build/grae-all/bevfusion_det_grae_demo \
 
 写入前检查 Header、目标数值、正尺寸和唯一非零 ID。输入/推理失败后，若已创建输出则追加 error 记录，包含阶段及错误信息；不写失败帧的成功记录。预检失败只返回 stderr/非零退出码，不创建结果文件。JSONL 可能保留失败前已成功的帧，调用方应检查退出码/error 记录。
 
-## 阶段 6 实测记录（2026-12-04）
+## 数据来源与验证边界
 
-基线 `5377844`，Ubuntu x86_64、RTX 4090/SM89、CUDA 12.8.61、TensorRT 10.3.0.26。使用原有 CenterPoint `centerpoint.scn.onnx + prepared/head.engine`、BEVFusionDet `bf1111/epoch50/trt10.3-sm89-fp32` 四图资产及 GRAE SM89 FP16 Engine；未构建或导出模型。所有 C++ 构建启用严格警告。
+已有烟测配置使用 CenterPoint `centerpoint.scn.onnx + prepared/head.engine`、BEVFusionDet `bf1111/epoch50/trt10.3-sm89-fp32` 四图资产和 GRAE SM89 FP16 Engine，未重新构建或导出模型。
 
-| 链路 / 原始时间戳 ns | 检测数 | 轨迹数 | 输出 Track ID（顺序） |
-|---|---:|---:|---|
-| CenterPoint / 1788072950587040080 | 3 | 3 | 1, 2, 3 |
-| CenterPoint / 1788072961686970509 | 2 | 3 | 2, 1, 3（最后一个为低分预测） |
-| CenterPoint / 1788072972586838698 | 0 | 0 | 空 |
-| BEVFusionDet / 1776582548193447924 | 10 | 4 | 1, 2, 3, 4 |
-| BEVFusionDet / 1776582549693447508 | 9 | 4 | 4, 1, 2, 3 |
-| BEVFusionDet / 1776582550193446516 | 10 | 4 | 4, 2, 3, 1 |
+CenterPoint 的 scene_0 三帧时间为 1788072950587040080、1788072961686970509、1788072972586838698 ns，是稀疏采样，首两帧间隔约 11.1 s。BEV 的 reclustered_scene_0107 三帧时间为 1776582548193447924、1776582549693447508、1776582550193446516 ns，间隔约 1.5 s、0.5 s。以上来自元数据，不按文件顺序生成时间。
 
-两条链路均包含真实非空 Spatial 首帧及 Temporal 历史帧，输出有限，首帧速度 null，后续匹配速度由现有 Track Manager 估算；类别、ID 均直接来自 SDK。CenterPoint 是 scene_0 的稀疏采样，首两帧间隔约 11.1 s；BEVFusionDet 相邻采样间隔约 1.5 s、0.5 s。ID 延续是流程现象，不代表身份准确率通过。全部使用明确启用的静止自车假设，未验证真实移动自车场景。
+当前测试结果、逐帧计数、源码版本和未验收范围统一见 [VALIDATION](VALIDATION.md)。历史阶段 6 记录可在 Git 提交 `0351c76` 中查阅，包括多序列 Reset、非法时序/缺少位姿、Infer 失败及 SKIP/FAIL 规则的当时验证；不将历史记录当作本次复测。
 
-手动结果位于上述 `test_outputs/grae-stage6/{centerpoint,bevfusion-scene0107}/tracks.jsonl`；错误路径结果在 `test_outputs/grae-stage6/negative/`。额外 CenterPoint 多序列测试将 scene_0 与 reclustered_scene_0001 独立分组，Reset 后接受较早时间戳，不串联无关场景；第二场景的两帧各有 2 个不支持类别检测，轨迹为空。输出为 `test_outputs/grae-stage6/centerpoint-multiple-scenes.jsonl`。
-
-| 验证 | 实际结果 |
-|---|---|
-| CPU/no-backend CTest | 12/12 PASS |
-| Mock CTest | 14/14 PASS，真实组合目标未构建 |
-| GRAE-only CTest | 16/16 PASS，保留之前所有 Runtime/Geometry/Tracking/API 测试 |
-| CenterPoint 单独构建 CTest | 13/13 PASS |
-| BEVFusionDet 单独构建 CTest | 18/18 PASS |
-| 三模块联合 CTest | 25/25 PASS，包含两条真实检测跟踪链路，无 FAIL、无 SKIP |
-| Python 测试 | 29/29 PASS，包含 8 项架构边界、公共接口组合隔离、场景链与 ns 时间来源、两种相机配置格式 |
-| 新示例 CPU helper，ASan+UBSan | PASS，无 sanitizer 报错 |
-| 两条 CLI 缺少位姿、重复时间 | 均按预期 FAIL/1，预检失败不创建输出 |
-| 真正调用 Infer 的失败路径 | CenterPoint 300001 点超容量、BEVFusionDet 缺少一个启用相机，均返回 FAIL/1，写 error/Infer，无成功帧、无 Tracker Update |
-| Reset / 场景边界 | 多序列真实传感器运行 PASS，较早时间戳在新生命周期合法 |
-| SKIP/FAIL 规则 | 未提供 smoke job、隐藏 GPU 返回 77；显式缺失 job 返回 FAIL/1，符合预期 |
-| 模块与资产隔离 | include/、src/、原 SDK CMake 模块及 DEB 策略无修改；无模型/原始数据/测试输出加入 Git |
-
-初次准备真实训练数据时，旧工具因相机配置为裸数组而失败；增加相同内容的列表格式支持并通过原数据准备回归后，最终两条链路和所有上述测试均通过，无未解决 FAIL。日志在忽略目录 `build/stage6-*.log`；CTest 也保存具体逐帧计数及输出位置。
-
-未进行 MOT 指标、模型数值误差分析、性能 Benchmark、长时运行、真实 EgoPose 验收、CUDA 致命故障注入或 Orin 部署。
+所有上述数据烟测均显式假设自车静止；不得据此宣称真实移动场景、MOT 指标、模型数值精度、性能或长时稳定性通过。类别名称声明也不表示训练类别语义或细分车型精度已验收。

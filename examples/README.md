@@ -29,7 +29,10 @@
 | [bevfusion_det_grae](../docs/DETECTION_TRACKING.md) | 复用 prepared 点云、图像、jobs，真实 Infer → Update | LiDAR+Camera 连续跟踪；不直接调用私有 Pipeline |
 | [consumer](consumer/CMakeLists.txt) | 安装包/Mock/no-backend 合约检测，按已安装包的 GRAE 能力选择工厂断言 | CMake 包验证，不是传感器接入样例 |
 | [mock_demo.cpp](mock_demo.cpp) / [mock_fixture.hpp](mock_fixture.hpp) | **测试专用 Mock**；输出合成结果 | 不能作为真实 BEVFusionDet 或 OCC/Tracker 后端例证 |
+| [result_json.hpp](result_json.hpp) | 轻量 Quote / Detection JSON 输出；不依赖 Profiling/CUDA | Benchmark、Batch、组合示例共用 |
 | [benchmark.hpp](benchmark.hpp) | Examples 计时、报告辅助逻辑 | 不属于 SDK `Infer` 接口 |
+
+旧 `bevfusion_det_demo` 的单帧、Batch、Benchmark 现在也复用同一个 prepared reader。它保留各自 CLI 和报告格式；Batch 的 phase/warmup/repeat/summary 仍由 Batch 管理。每个模式在同步 Infer 期间保留 OwnedFrame 存储；Benchmark 的输入 View 在计时循环前构造。各目标构建条件见 [BUILD_AND_RUN](../docs/BUILD_AND_RUN.md#生产与开发目标)。
 
 ## 怎样读两个 BEVFusionDet 示例？
 

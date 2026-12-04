@@ -17,7 +17,7 @@
 
 - `include/perception/` 公开工厂、纯 C++ 数据类型和同步接口。CUDA/TensorRT 不进入公共头文件或 ABI。
 - `src/algorithms/centerpoint_voxel/` 与 `src/algorithms/bevfusion_det/` 相互独立，不包含对方的私有头文件。体素采样、图像预处理、模型连接及后处理属于具体算法。
-- `src/algorithms/grae_3dmot/` 独立实现模型配置、CPU Geometry/Features/Assignment/Association/Track Manager、TensorRT Engine 契约和私有连续帧编排，复用公共 CUDA RAII，不依赖任何检测器。几何、关联和状态模块不依赖 CUDA、TensorRT、YAML 或第三方数学库，可单独运行 CPU 测试；Engine/Runtime 不包含跟踪业务逻辑。`pipeline.cpp` 串行组织 CPU 事务与真实 Runtime。`tracker.cpp` 实现公共 `ITracker`，缓存业务类别表、调用 Pipeline 并用原 `GeometryToEgo` 转换输出。TrackManager 在提交前调用私有候选结果校验回调；公共 Header、Ego Box 和速度转换全部成功后，才以无异常移动提交轨迹、时间、ID 和公共结果。倾斜 upright 转换失败不消耗状态或时间步。Runtime 与 Pipeline 不暴露 SDK 公共类型之外的新 API。
+- `src/algorithms/grae_3dmot/` 独立实现模型配置、CPU Geometry/Features/Assignment/Association/Track Manager、TensorRT Engine 契约和私有连续帧编排，复用公共 CUDA RAII，不依赖任何检测器。几何、关联和状态模块不依赖 CUDA、TensorRT、YAML 或第三方数学库，可单独运行 CPU 测试；Engine/Runtime 不包含跟踪业务逻辑。`pipeline.cpp` 持有创建时唯一的只读类别映射，一次转换 DetectionResult 为 GeometryFrame，直接交给 CPU 事务和 Features，不重建 DetectionResult。它串行组织 CPU 事务与真实 Runtime。`tracker.cpp` 实现公共 `ITracker`，缓存业务类别表、调用 Pipeline 并用原 `GeometryToEgo` 转换输出。TrackManager 在提交前调用私有候选结果校验回调；公共 Header、Ego Box 和速度转换全部成功后，才以无异常移动提交轨迹、时间、ID 和公共结果。倾斜 upright 转换失败不消耗状态或时间步。Runtime 与 Pipeline 不暴露 SDK 公共类型之外的新 API。
 - `src/common/cuda.hpp` 仅提供设备作用域、设备/页锁定内存和 CUDA 错误封装，不提供算法框架。
 - `src/ops/cuda/` 提供**仅限内部**的通用 CUDA 机制：CUB InclusiveScan 与基于 keep flag/prefix 的稳定 Compact 输出索引。其 CUDA Object Library 仅在需要的后端内部链接，不导出 SDK ABI；点云、深度的 payload Scatter、过滤和模型数值规则仍归算法所有。
 - BEVFusionDet 的 `engine.cpp` 负责 TensorRT 固定端口约束，`runtime.cpp` 负责 Detector 生命周期与 Infer 编排；`branch_schedule.hpp` 管理实例私有双 Stream 和融合 Event；`module_probe.cpp` 仅构建诊断工具。
@@ -34,5 +34,7 @@ CenterPoint 使用 CUDA 体素化、FP16 libspconv、TensorRT Head 和算法专�
 ## 构建与交付
 
 真实、Mock、no-backend 构建隔离；禁用真实算法返回 `NotSupported`，不会自动回退 Mock。三个真实后端可以单独编译，也可以一起编译；GRAE-only 只需 CUDA Runtime、TensorRT 和 YAML，不依赖检测器专用组件。DEB 打包目标机架构对应的 libspconv，CUDA、TensorRT、模型与 Engine 由部署环境提供。
+
+生产构建关闭测试和示例时不构建 probe/reference、测试程序或无使用方的算法 core；公共 CPU 测试集中在 `tests/CMakeLists.txt`，算法 GPU 目标仍由各后端模块声明。测试所编译的禁用算法不链接进 SDK。示例共享已有 prepared reader 和轻量 `result_json.hpp`；Benchmark 只管理计时/Profiling，工具分类见 [tools](../tools/README.md)。
 
 公共 API、模型契约、合成 GPU 算子、真实输入、安装消费者、精度和长期稳定性应分别验证。请以 [验证状态](VALIDATION.md) 判断发布范围，不能用烟测替代生产验收。
