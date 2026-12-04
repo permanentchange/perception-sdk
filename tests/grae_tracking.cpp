@@ -1,0 +1,168 @@
+#include "algorithms/grae_3dmot/assignment.hpp"
+#include "algorithms/grae_3dmot/track_manager.hpp"
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+namespace {
+using namespace perception;
+using namespace perception::grae;
+constexpr std::int64_t kTime=1700000000123456789LL;
+void Check(bool condition,const char* message) {if (!condition) throw std::runtime_error(message);}
+void Ok(const Status& status) {if (!status.ok()) throw std::runtime_error(status.message);}
+void Near(double a,double b,double tolerance=1e-6) {Check(std::abs(a-b)<=tolerance,"numeric expectation failed");}
+Tensor TensorOf(std::initializer_list<std::int64_t> shape,float value=0) {
+    std::size_t size=1;for (auto d:shape) size*=static_cast<std::size_t>(d);
+    return {shape,std::vector<float>(size,value)};
+}
+GRAETrackerConfig Config() {GRAETrackerConfig c;c.object_classes={{42,"car"},{7,"pedestrian"},{3,"barrier"}};return c;}
+FrameContext Context(std::int64_t ns) {FrameContext c;c.header={ns,0,"ego"};c.ego_pose=EgoPose{ns,"reference",{}};return c;}
+Detection Det(float x=0,float score=0.9f,int cls=42) {return {{{x,0,1},4,2,1.5f,0},cls,score,std::nullopt};}
+Output Inference(const TrackingPlan& p,float feature=4,float logit=0) {
+    const auto n=p.input.features.spatial.n,m=p.input.features.history.m;
+    return {TensorOf({n,128},feature),TensorOf({n,128},feature),TensorOf({n,m},logit)};
+}
+TrackingPlan Plan(TrackManager& manager,std::int64_t ns,const std::vector<Detection>& objects) {
+    auto c=Context(ns);TrackingPlan p;Ok(manager.Prepare({c.header,objects},c,Config(),p));return p;
+}
+void AssignmentTest() {
+    Assignment a;
+    // Global optimum differs from greedy .1 then .89.
+    Ok(SolveAssignment({.1,.2,.2,.89},2,2,.9,a));
+    Check(a.row_to_column==std::vector<int>({1,0}),"global assignment");
+    // Mandatory full assignment would choose .6+.6; optional optimum uses 0
+    // and two unmatched endpoints costing .45 each.
+    Ok(SolveAssignment({0,.6,.6,1},2,2,.9,a));
+    Check(a.row_to_column==std::vector<int>({0,-1}),"unmatched objective");
+    const auto inf=std::numeric_limits<double>::infinity();
+    Ok(SolveAssignment({.8,.1,inf,.2,inf,.95},2,3,.9,a));
+    Check(a.row_to_column==std::vector<int>({1,0}) && a.column_to_row[2]==-1,"rectangular assignment");
+    Ok(SolveAssignment({inf,inf},2,1,.8,a));Check(a.column_to_row[0]==-1,"forbidden edges");
+    Ok(SolveAssignment({.81},1,1,.8,a));Check(a.row_to_column[0]==-1,"cost limit");
+    Ok(SolveAssignment({},0,3,.8,a));Check(a.column_to_row==std::vector<int>({-1,-1,-1}),"empty rows");
+    Ok(SolveAssignment({0,0,0,0},2,2,.9,a));const auto tie=a.row_to_column;
+    Ok(SolveAssignment({0,0,0,0},2,2,.9,a));Check(a.row_to_column==tie,"deterministic ties");
+    const auto old=a.row_to_column;
+    Check(!SolveAssignment({std::numeric_limits<double>::quiet_NaN()},1,1,.9,a).ok() && a.row_to_column==old,"invalid transactional assignment");
+    std::cout<<"PASS global rectangular optional assignment, limits, forbidden edges, ties\n";
+}
+void AssociationTest() {
+    const auto c=Context(kTime);GeometryFrame g;
+    Ok(DetectionsToReference({c.header,{Det(0,.9f),Det(20,.24f,7),Det(10,.05f,7)}},c,Config(),g));
+    std::vector<TrackSnapshot> tracks(3);
+    tracks[0].predicted=g.objects[2];tracks[1].predicted=g.objects[0];tracks[2].predicted=g.objects[1];
+    auto logits=TensorOf({3,3},-1000);logits.values[1]=1000;logits.values[5]=1000;logits.values[6]=1000;
+    Association a;Ok(Associate(g,tracks,logits,a));
+    Check(a.matches.size()==3 && a.matches[0].track==1 && a.matches[1].track==2 && a.matches[2].track==0,"two-stage original index mapping");
+    for (const auto& match:a.matches) Near(match.confidence,1);
+    g.objects.resize(1);tracks.resize(1);tracks[0].predicted=g.objects[0];
+    Ok(Associate(g,tracks,TensorOf({1,1}),a));Near(a.matches[0].confidence,.75);
+    tracks[0].predicted.model_class_index=1;
+    Ok(Associate(g,tracks,TensorOf({1,1},1000),a));Check(a.matches.empty(),"class mask");
+    tracks[0].predicted=g.objects[0];tracks[0].predicted.center.x=4;
+    Ok(Associate(g,tracks,TensorOf({1,1}),a));Near(a.matches[0].confidence,.25+.5*std::exp(-4.0));
+    // High group takes priority even if a low detection has higher affinity.
+    g.objects.push_back(g.objects[0]);g.objects[1].score=.1f;tracks[0].predicted=g.objects[0];
+    logits=TensorOf({2,1},1000);logits.values[0]=-1000;
+    Ok(Associate(g,tracks,logits,a));Check(a.matches.size()==1 && a.matches[0].detection==0,"high-first priority");
+    g.objects.resize(1);g.objects[0].score=.24f;tracks[0].predicted.center.x=1000;
+    logits=TensorOf({1,1},static_cast<float>(std::log(.3/.7)));
+    Ok(Associate(g,tracks,logits,a));Check(a.matches.empty(),"low cost .85 rejected");
+    g.objects[0].score=.25f;Ok(Associate(g,tracks,logits,a));Check(a.matches.size()==1,"high cost .85 accepted");
+    std::cout<<"PASS sigmoid/fusion/ordinary XY distance/class constraints/two-stage association\n";
+}
+void ManagerTest() {
+    TrackManager manager;TrackingFrame out;
+    auto first=Plan(manager,kTime,{Det(0,.12f),Det(0,.13f),Det(0,.9f,3)});
+    Check(first.input.features.spatial.n==1 && first.input.detections.objects[0].original_detection_index==1,"first threshold/index");
+    auto first_inference=Inference(first,4);first_inference.motion_feature.values.assign(128,9);
+    Ok(manager.Apply(first,first_inference,out));
+    Near(manager.tracks()[0].snapshot.motion_feature[0],4); // explicit instance_feature initialization
+    Check(out.objects.size()==1 && out.objects[0].id==1 && manager.tracks()[0].age==1 && !manager.tracks()[0].snapshot.predicted.velocity,"new track/unknown velocity");
+    auto second=Plan(manager,kTime+1000000000,{Det(1,.05f)});
+    Check(second.input.features.spatial.n==1,"low score kept for association");
+    Ok(manager.Apply(second,Inference(second,8),out));
+    const double confidence=.25+.5*std::exp(-1.0);
+    Check(out.objects[0].id==1 && manager.tracks()[0].observed && manager.tracks()[0].age==1,"ID continuity");
+    Near(manager.tracks()[0].snapshot.motion_feature[0],4*(1-confidence)+8*confidence);
+    Near(manager.tracks()[0].snapshot.predicted.velocity->value.x,1);
+    auto missing=Plan(manager,kTime+3000000000,{});
+    Near(missing.predicted[0].snapshot.predicted.center.x,3);Near(missing.predicted[0].last_observed_center.x,1);
+    Ok(manager.Apply(missing,Inference(missing),out));Check(out.objects.empty() && manager.tracks()[0].age==2,"empty output/age");
+    auto reappear=Plan(manager,kTime+5000000000,{Det(5)});
+    Near(reappear.predicted[0].snapshot.predicted.center.x,5); // not 7: no repeated displacement
+    Ok(manager.Apply(reappear,Inference(reappear),out));
+    Near(manager.tracks()[0].snapshot.predicted.velocity->value.x,1); // real obs (5-1)/4, not predicted position
+    Check(out.objects[0].id==1,"reappearance ID");
+    auto moving=Det(5.5f);moving.velocity=Vector2f{2,0};
+    auto observed=Plan(manager,kTime+6000000000,{moving});Ok(manager.Apply(observed,Inference(observed),out));
+    Near(manager.tracks()[0].snapshot.predicted.velocity->value.x,2);
+    const auto stored_feature=manager.tracks()[0].snapshot.motion_feature;
+    auto new_class=Plan(manager,kTime+6500000000,{Det(100,.9f,7)});
+    Ok(manager.Apply(new_class,Inference(new_class),out));
+    Check(out.objects.size()==2 && out.objects[0].id==2 && out.objects[1].id==1 && out.objects[1].predicted && !out.objects[1].detection_index,"new class/predicted fresh output");
+    Near(out.objects[1].geometry.center.x,6.5);Near(out.objects[1].geometry.score,.09);
+    Check(manager.tracks()[1].snapshot.motion_feature==stored_feature,"unmatched feature preserved");
+    Near(manager.tracks()[1].snapshot.predicted.score,.9);
+    // Every recoverable error preserves manager, time, counter and output.
+    const auto old_id=manager.next_id();const auto old_time=manager.last_header()->timestamp_ns;
+    const auto old_output_id=out.objects[0].id;
+    TrackingPlan invalid;
+    auto c=Context(old_time);
+    Check(!manager.Prepare({c.header,{}},c,Config(),invalid).ok(),"non-increasing time");
+    c=Context(old_time+1);c.ego_pose->reference_frame_id="changed";
+    Check(!manager.Prepare({c.header,{}},c,Config(),invalid).ok(),"reference change");
+    auto retry=Plan(manager,old_time+1000000000,{});auto bad=Inference(retry);bad.motion_feature.shape={1,128};
+    Check(!manager.Apply(retry,bad,out).ok(),"bad inference shape");
+    Check(manager.next_id()==old_id && manager.last_header()->timestamp_ns==old_time && out.objects[0].id==old_output_id,"transactional failure");
+    Ok(manager.Apply(retry,Inference(retry),out));
+    Check(manager.Apply(retry,Inference(retry),out).code==ErrorCode::InvalidState,"stale plan");
+    for (int step=1;step<=12;++step) {auto p=Plan(manager,old_time+(step+1)*1000000000LL,{});Ok(manager.Apply(p,Inference(p),out));}
+    Check(manager.tracks().empty() && out.objects.empty(),"expiry");
+    auto next=Plan(manager,old_time+15000000000LL,{Det()});Ok(manager.Apply(next,Inference(next),out));
+    Check(out.objects[0].id==3,"no ID reset after deletion");
+    auto before_reset=Plan(manager,old_time+16000000000LL,{});
+    Ok(manager.Reset());
+    Check(manager.Apply(before_reset,Inference(before_reset),out).code==ErrorCode::InvalidState,"Reset invalidates plans");
+    Check(manager.tracks().empty() && manager.next_id()==1 && !manager.last_header(),"reset state");
+    auto reset=Plan(manager,0,{Det()});Ok(manager.Apply(reset,Inference(reset),out));Check(out.objects[0].id==1,"new lifetime starts at one");
+    std::uint64_t counter=std::numeric_limits<std::uint64_t>::max(),assigned=0;
+    Ok(AllocateTrackId(counter,assigned));Check(assigned==std::numeric_limits<std::uint64_t>::max() && counter==0,"last ID");
+    Check(AllocateTrackId(counter,assigned).code==ErrorCode::InvalidState && assigned==std::numeric_limits<std::uint64_t>::max(),"ID overflow rejected");
+    std::cout<<"PASS IDs, velocity/observation time, prediction, feature blend, output policy, ageing/reset/transaction\n";
+}
+void CapacityTest() {
+    TrackManager manager;TrackingFrame out;
+    auto initial_batch=Plan(manager,kTime,std::vector<Detection>(128,Det()));
+    Ok(manager.Apply(initial_batch,Inference(initial_batch,4,-1000),out));
+    std::vector<Detection> distant(128,Det(1000));
+    auto p=Plan(manager,kTime+1000000000,distant);Ok(manager.Apply(p,Inference(p,4,-1000),out));
+    Check(manager.tracks().size()==256 && manager.next_id()==257,"256 historical tracks allowed");
+    auto overflow=Plan(manager,kTime+2000000000,{Det(2000)});
+    const auto old_time=manager.last_header()->timestamp_ns;const auto old_id=manager.next_id(),old_output=out.objects[0].id;
+    Check(manager.Apply(overflow,Inference(overflow,4,-1000),out).code==ErrorCode::InvalidArgument,"next-state capacity rejection");
+    Check(manager.tracks().size()==256 && manager.last_header()->timestamp_ns==old_time && manager.next_id()==old_id && out.objects[0].id==old_output,"overflow rollback");
+    auto c=Context(kTime+2000000000);TrackingPlan rejected;
+    Check(!manager.Prepare({c.header,std::vector<Detection>(129,Det())},c,Config(),rejected).ok(),"N capacity");
+    auto empty=Plan(manager,kTime+2000000000,{});Ok(manager.Apply(empty,Inference(empty),out));
+    Check(manager.tracks().size()==256,"usable after overflow rejection");
+    TrackManager expiry;auto initial=Plan(expiry,kTime,{Det()});Ok(expiry.Apply(initial,Inference(initial),out));
+    for (int miss=1;miss<=12;++miss) {
+        auto e=Plan(expiry,kTime+miss*1000000000LL,{});Ok(expiry.Apply(e,Inference(e),out));
+        Check(expiry.tracks().size()==(miss<=11 ? 1u : 0u),"exact age deletion order");
+        if (miss<=11) Check(expiry.tracks()[0].age==miss+1,"exact age increment");
+    }
+    TrackManager unsupported;
+    auto seed=Plan(unsupported,kTime,{Det()});Ok(unsupported.Apply(seed,Inference(seed),out));
+    auto ignored=Plan(unsupported,kTime+1000000000,{Det(0,.9f,3)});
+    Check(ignored.input.features.spatial.n==0,"unsupported classes reach empty path");
+    Ok(unsupported.Apply(ignored,Inference(ignored),out));
+    Check(out.objects.empty() && unsupported.tracks()[0].age==2,"all unsupported advances without predicted output");
+    std::cout<<"PASS input/next-state capacity, exact age boundary and rollback\n";
+}
+} // namespace
+int main() {
+    try {AssignmentTest();AssociationTest();ManagerTest();CapacityTest();return 0;}
+    catch (const std::exception& e) {std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
+}

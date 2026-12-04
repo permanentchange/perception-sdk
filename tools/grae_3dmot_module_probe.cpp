@@ -12,6 +12,7 @@
 #include <limits>
 #include <stdexcept>
 
+namespace perception::grae {void ProbeTracking(const std::string&,int);}
 namespace {
 namespace fs = std::filesystem;
 using namespace perception;
@@ -192,8 +193,8 @@ int main(int argc, char** argv) {
             const std::string arg = argv[i];
             if (arg == "--help") {
                 std::cout << "grae_3dmot_module_probe --model model.yaml [--deployment deployment.yaml] --device 0 "
-                             "--mode load|spatial|temporal|cascade|suite|geometry [--input directory]\n"
-                             "suite input is the reference root; spatial/temporal/cascade take one nN_mM directory. geometry uses SDK fixtures.\n";
+                             "--mode load|spatial|temporal|cascade|suite|geometry|tracking [--input directory]\n"
+                             "suite input is the reference root; spatial/temporal/cascade take one nN_mM directory. geometry/tracking use SDK fixtures.\n";
                 return 0;
             }
             Expect(i + 1 < argc, "Missing argument value: " + arg);
@@ -205,7 +206,7 @@ int main(int argc, char** argv) {
             else if (arg == "--mode") mode = value;
             else throw std::runtime_error("Unknown argument: " + arg);
         }
-        Expect(mode == "load" || mode == "spatial" || mode == "temporal" || mode == "cascade" || mode == "suite" || mode == "geometry", "Unknown mode");
+        Expect(mode == "load" || mode == "spatial" || mode == "temporal" || mode == "cascade" || mode == "suite" || mode == "geometry" || mode == "tracking", "Unknown mode");
         if (model.empty()) { std::cout << "SKIP: no external model config supplied (--model)\n"; return 77; }
         if (!deployment.empty()) {
             GRAETrackerConfig config; Success(LoadGRAETrackerConfig(deployment,config));
@@ -222,6 +223,7 @@ int main(int argc, char** argv) {
             return 77;
         }
         Expect(gpu_status == cudaSuccess, std::string("CUDA initialization: ") + cudaGetErrorString(gpu_status));
+        if (mode == "tracking") { ProbeTracking(model,device); return 0; }
         std::unique_ptr<Runtime> runtime;
         Success(Runtime::Create(model,device,runtime));
         std::cout << "PASS CUDA initialization, Spatial/Temporal engine loading and tensor/profile contracts\n";

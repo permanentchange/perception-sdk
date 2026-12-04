@@ -96,6 +96,21 @@ class ArchitectureBoundaryTest(unittest.TestCase):
         self.assertIn("add_test(NAME grae_features", root)
         self.assertIn("$<TARGET_OBJECTS:grae_3dmot_cpu>", self.read("cmake/GRAE3DMOT.cmake"))
 
+    def test_grae_tracking_logic_stays_outside_runtime(self) -> None:
+        for name in ("assignment", "association", "track_manager"):
+            for suffix in ("hpp", "cpp"):
+                source = self.read(f"src/algorithms/grae_3dmot/{name}.{suffix}")
+                for vendor in ("NvInfer", "cuda_runtime", "yaml-cpp", '"engine.hpp"', '"pipeline.hpp"'):
+                    self.assertNotIn(vendor, source)
+        for name in ("engine", "runtime"):
+            for suffix in ("hpp", "cpp"):
+                source = self.read(f"src/algorithms/grae_3dmot/{name}.{suffix}")
+                for business in ("TrackManager", '"association.hpp"', '"track_manager.hpp"'):
+                    self.assertNotIn(business, source)
+        self.assertIn('"runtime.hpp"', self.read("src/algorithms/grae_3dmot/features.hpp"))
+        self.assertIn("add_test(NAME grae_tracking ", self.read("CMakeLists.txt"))
+        self.assertIn("src/algorithms/grae_3dmot/pipeline.cpp", self.read("cmake/GRAE3DMOT.cmake"))
+
     def test_single_backend_deb_is_not_centerpoint_only(self) -> None:
         root_cmake = self.read("CMakeLists.txt")
         deb_cmake = self.read("cmake/PerceptionDeb.cmake")

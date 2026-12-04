@@ -45,9 +45,11 @@ function(perception_cpp target)
 endfunction()
 add_library(perception_profiling OBJECT src/profiling.cpp)
 perception_cpp(perception_profiling)
-# CPU-only GRAE geometry is also testable without YAML, CUDA or TensorRT.
+# CPU-only GRAE geometry/association/state is testable without YAML, CUDA or TensorRT.
 if(PERCEPTION_ENABLE_GRAE_3DMOT OR BUILD_TESTING)
-    add_library(grae_3dmot_cpu OBJECT src/algorithms/grae_3dmot/geometry.cpp src/algorithms/grae_3dmot/features.cpp)
+    add_library(grae_3dmot_cpu OBJECT src/algorithms/grae_3dmot/geometry.cpp src/algorithms/grae_3dmot/features.cpp
+        src/algorithms/grae_3dmot/assignment.cpp src/algorithms/grae_3dmot/association.cpp
+        src/algorithms/grae_3dmot/track_manager.cpp)
     perception_cpp(grae_3dmot_cpu)
 endif()
 add_library(centerpoint_core OBJECT src/algorithms/centerpoint_voxel/core.cpp)
@@ -138,6 +140,9 @@ if(BUILD_TESTING)
     add_executable(grae_features_test tests/grae_features.cpp $<TARGET_OBJECTS:grae_3dmot_cpu>)
     perception_cpp(grae_features_test)
     add_test(NAME grae_features COMMAND grae_features_test)
+    add_executable(grae_tracking_test tests/grae_tracking.cpp $<TARGET_OBJECTS:grae_3dmot_cpu>)
+    perception_cpp(grae_tracking_test)
+    add_test(NAME grae_tracking COMMAND grae_tracking_test)
     add_executable(centerpoint_core_test tests/centerpoint_core.cpp $<TARGET_OBJECTS:centerpoint_core>)
     perception_cpp(centerpoint_core_test)
     add_test(NAME centerpoint_core COMMAND centerpoint_core_test)

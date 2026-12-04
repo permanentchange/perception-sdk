@@ -1,6 +1,6 @@
 # GRAE-3DMOT TensorRT Runtime
 
-当前已实现私有 CPU Geometry/Features 和 C++ TensorRT Runtime，不实现完整 Tracker。启用 `PERCEPTION_ENABLE_GRAE_3DMOT=ON` 后，`LoadGRAETrackerConfig` 真实加载部署和模型配置；`CreateGRAETracker` 仍返回 `NotSupported`。关闭 GRAE 时保留原不可用行为，Mock 使用原有独立实现。所有公开头文件与 API 保持不变。
+当前已实现私有连续帧跟踪：CPU Geometry/Features/Association/Assignment/Track Manager 与 C++ TensorRT Runtime；公共 ITracker 集成留到下一阶段。启用 `PERCEPTION_ENABLE_GRAE_3DMOT=ON` 后，`LoadGRAETrackerConfig` 真实加载部署和模型配置；`CreateGRAETracker` 仍返回 `NotSupported`。关闭 GRAE 时保留原不可用行为，Mock 使用原有独立实现。所有公开头文件与 API 保持不变。
 
 模型来源为 [GRAE-3DMOT 固定提交](https://github.com/altkddhfcjs/GRAE-3DMOT/tree/63def8bde5e199a4e77fdf4fab76a4b3511fe132)。仅消费已经构建的 TensorRT 10.3 FP16 mixed Engine，外部 IO 为 FP32；不导出 ONNX，不重建 Engine。
 
@@ -11,7 +11,10 @@
 - `features.hpp/.cpp`：纯 CPU 特征构建和 `PrepareInputs`，消费外部历史快照，不维护轨迹状态，不调用 Engine。
 - `engine.hpp/.cpp`：GRAE 专属 TensorRT 10 name-based adapter；检查真实 Engine 的精确端口数量、名称、方向、FP32 dtype、device/linear 格式、动态维度声明和唯一 Profile 的 MIN/OPT/MAX。检查 Context 推导出的输出 Shape，然后执行 `enqueueV3`。
 - `runtime.hpp/.cpp`：每实例持有设备、单 CUDA Stream、两个 Engine/Context 和可复用设备 Buffer，提供私有 Spatial、Temporal、Cascade 入口。级联使用拥有存储的 Host 中间结果，按同一 Stream 同步传递；成功输出拥有自身存储，失败保留旧结果。校验失败可重试，CUDA/推理失败后需重建实例。仅支持同实例串行调用。
-- `tools/grae_3dmot_module_probe.cpp`：链接同一 Runtime Object Library，真实执行 C++ 推理；不调用 trtexec 或 Python。私有符号不导出，未新增 SDK API。
+- `association.hpp/.cpp`、`assignment.hpp/.cpp`：纯 CPU 融合关联、类别约束、两阶段全局分配。
+- `track_manager.hpp/.cpp`：纯 CPU 轨迹预测、观测速度估算、历史特征更新、ID 与 age 生命周期及事务提交。
+- `pipeline.hpp/.cpp`：私有连续帧入口，调用原 Geometry/Features/Runtime，不实现公共 `ITracker`。
+- `tools/grae_3dmot_module_probe.cpp`、`tools/grae_3dmot_tracking_probe.cpp`：链接同一 Runtime Object Library，真实执行 C++ 推理；不调用 trtexec 或 Python。私有符号不导出，未新增 SDK API。
 - `cmake/GpuRuntimeDependencies.cmake`：CUDA Runtime、TensorRT nvinfer 和 yaml-cpp；检测器的 CUDA kernel、libspconv、Protobuf、插件依赖仍在 `GpuDependencies.cmake` 中。
 
 Spatial 端口为 `coordinate_info [N,18]`、`spatial_info [N,N,19]`、`spatial_dist [N,N]` → `instance_feature [N,128]`。
@@ -205,6 +208,97 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 
 CPU 预期值检查覆盖平移、Yaw/非平面姿态、非交换四元数乘法顺序、正逆向往返、倾斜 upright 拒绝、WLH/wxyz 顺序、七类映射/不支持类过滤/未声明 ID、完整 Spatial/Temporal 特征排列、3D 与 XY 四次方根距离、1 ns 时间差、历史 Feature 顺序、空轴、容量及失败保留原对象。未进行模型精度或性能专项验收。
 
+## 阶段 4：Association 与 Track Manager
+
+`Pipeline::Create(config, instance)` 创建一次 Runtime，`Pipeline::Update(detections, context, result)` 串行处理连续帧；返回的是私有 `TrackingFrame`，几何与 header 均在 EgoPose 指定的固定参考系，尚不转换为公共 `TrackingResult`。`Pipeline::Reset` 保留模型资源并开始新生命周期。所有接口仅在 `src/algorithms/grae_3dmot/` 中，不新增 SDK 公共 API，`CreateGRAETracker` 继续返回 `NotSupported`。
+
+### 数据流与事务
+
+1. `TrackManager::Prepare` 调用原 Geometry 验证全部输入，包括将被类别/首帧分数过滤的目标。成功帧的时间必须严格递增，参考系在 Reset 前不能改变，空帧也提交时间。
+2. 在历史状态的副本上预测：从上次成功处理帧的几何时刻计算实际 dt，仅更新参考系 XY，Z/完整四元数/局部尺寸保留；历史快照携带实际观测时间和保存的 128 维 Motion Feature。
+3. 调用原 `PrepareInputs`。无历史时仅选择 score>0.12 的支持类别，保留原检测索引；有历史时不过滤低分检测。N=0 的输入走原 Runtime 空路径，不提交 Engine；M=0 仅执行 Spatial。
+4. `Pipeline` 调用原 `Runtime::Cascade`；Temporal 原始 Logits 交给独立 Association。
+5. `TrackManager::Apply` 在临时结果上执行匹配、Feature/速度更新、新 ID 分配、老化和输出策略。**包括新增轨迹在内的下一历史容量必须≤256**；N≤128，均不截断。
+6. 所有可能分配内存及失败的检查完成后，以不抛异常的移动一次提交 state、时间、ID 计数和输出。失败保持这些对象不变，可修正输入后重试同一未来时刻。Plan 绑定实例及 revision，提交或 Reset 后旧 Plan 拒绝再次使用；调用方不得修改 Plan。
+
+Runtime 执行失败沿用原错误机制；不可恢复错误要求重建 Pipeline。OutOfMemory 保留状态，是否能重试由 Runtime 自身有效状态决定。Reset 先通过原 Runtime 的零输入路径检查资源状态（不执行 Engine），成功后才清理 CPU 状态；不会用 CPU Reset 冒充 GPU Context 恢复。
+
+### Assignment 与两阶段关联
+
+- 稳定 Sigmoid 使用 `exp(-abs(logit))`，避免大正/负 Logits 溢出。
+- `affinity=0.5*sigmoid(logit)+0.5*exp(-hypot(dx,dy))`，这里为普通 XY 欧氏距离，**不是模型输入的四次方根距离**；`cost=1-affinity`。
+- 模型类别不同的边设为禁止，不使用距离或类别近似绕过。高分 score>0.24 先与全部历史匹配，limit=0.9；低分 score≤0.24 仅与剩余历史匹配，limit=0.8；检测和轨迹索引映射回原 Tensor 顺序。
+- 仓库没有可复用的 LAPJV。新增的原生 C++ 匈牙利求解器采用 `N+M` 方阵：真实边为 cost，真实行→虚拟列及虚拟行→真实列各为 limit/2，虚拟→虚拟为 0。最小化 `sum(matched costs)+unmatched endpoints*limit/2`，与 `lap.lapjv(extend_cost=True,cost_limit=...)` 的核心数学目标一致。禁止边及超过 limit 的边在求解前排除；不是强制匹配后过滤，也不最大化匹配数量或使用贪心。
+- 求解器面向 GRAE 的非负代价和 [0,1] limit，支持矩形及零行/列矩阵。按行列升序扫描，严格小于时更新最短路径，不添加扰动。相同代价时结果确定，但不承诺与 LAPJV 的同成本选择相同；等于 limit 的边可能与虚拟未匹配方案并列。
+- 没有引入第三方求解器源码、库或 Python Runtime。
+
+### 相对官方离线 predictor 的在线适配
+
+核心分组、阈值、融合公式和 Feature 更新依据固定提交 `trainer/predictor.py::_test_mini_seq`；保留原算法，不引入其他 MOT 后端。
+
+- ID 从 1 单调分配，删除后不复用，全部轨迹删除也不重置计数；不复制官方每批创建的额外加一及空历史重新从零编号。UINT64_MAX 可分配一次，随后以内部 0 sentinel 明确拒绝继续分配，防止回绕。Reset 开始新生命周期，ID 重新从 1；允许更换时间域和参考系。
+- 新建或成功匹配轨迹保存 age=1、observed=true。未匹配轨迹 observed=false：检查更新前 age<12 才保留并加一，即连续第 1..11 次漏检后保存 age=2..12，第 12 次漏检删除。匹配成功重置 age=1；age=12 的历史在本帧仍可匹配挽回。
+- 普通非空检测帧，对更新前 age<2 的未匹配轨迹输出预测几何和 `score*0.1` 的副本；内部原始分数、Feature 不变。空检测或过滤后全不支持的帧推进预测/老化，但不输出预测结果。统一两条分支对保存位置、预测时刻、age 的更新，修正官方空帧分支位置与状态推进差异。
+- 检测提供速度时采用 Geometry 变换后的参考系物理速度；否则匹配后以两次**真实观测**的 XY 位置差除以真实观测时间差估算，不使用预测中心。新轨迹无速度时保持未知，预测冻结当前位置，不把未知标为零速度。
+- 不使用官方首帧 `velocity*0.5` 或历史 offset 的固定步长；每帧从最后一次预测时刻累计本次实际 dt，避免重复积分。只预测 XY，不做垂向、角速度、Kalman、平滑等模型；速度的平面假设仍由 `Velocity.source_plane_assumption` 记录。
+- 首帧/无历史新建轨迹使用 `instance_feature`；存在历史时的新轨迹使用当前 `motion_feature`。已匹配轨迹严格保存 `old*(1-confidence)+current_motion*confidence`，confidence 为融合关联值，不是 cost 或检测 score。未匹配轨迹保留历史 Feature。
+- 内部检测与状态顺序保持来源关系（本帧检测顺序，随后未匹配历史），不照搬官方高低分拼接造成的检测重排；下一帧快照和 Tensor 列同步使用该保存顺序。新鲜预测输出按分数稳定降序；不引入官方可视化 500 条截断。
+
+### SmartCudaa 编译与验证
+
+沿用前文资产准备和 SM89 FP16 Engine，不重新导出或构建模型。新的 tracking 诊断不需要 reference 文件；旧 Runtime suite 仍使用已有 reference。
+
+```bash
+# CPU-only，无 CUDA/TensorRT/YAML 依赖
+cmake -S . -B build/grae-tracking-cpu \
+  -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF \
+  -DPERCEPTION_ENABLE_CONFIG_TESTS=OFF -DPERCEPTION_BUILD_EXAMPLES=OFF \
+  -DPERCEPTION_STRICT_WARNINGS=ON
+cmake --build build/grae-tracking-cpu --target grae_tracking_test -j8
+ctest --test-dir build/grae-tracking-cpu -R '^grae_tracking$' --output-on-failure
+
+# GRAE-only，新建构建目录也可使用
+cmake -S . -B build/grae -DCMAKE_BUILD_TYPE=Release \
+  -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF \
+  -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=ON \
+  -DPERCEPTION_STRICT_WARNINGS=ON \
+  -DTENSORRT_ROOT="$HOME/TensorRT-10.3.0.26/targets/x86_64-linux-gnu" \
+  -DPERCEPTION_GRAE_MODEL_CONFIG="$PWD/models/grae_3dmot/model.example.yaml" \
+  -DPERCEPTION_GRAE_REFERENCE_DIR="$HOME/workspace/openmmlab/grae-deploy/artifacts/reference"
+cmake --build build/grae -j8
+ctest --test-dir build/grae --output-on-failure
+build/grae/grae_3dmot_module_probe \
+  --model models/grae_3dmot/model.example.yaml --device 0 --mode tracking
+
+# 前文已有配置的回归构建
+cmake --build build/grae-mock -j8
+ctest --test-dir build/grae-mock --output-on-failure
+cmake --build build/grae-all -j8
+ctest --test-dir build/grae-all --output-on-failure
+python3 -m unittest discover -s tests -p 'test_*.py'
+```
+
+`tracking` 模式构造的是诊断用合法 SDK 连续帧，不注入或替换网络输出。正式 Pipeline 每帧都使用已有 C++ Runtime：首帧为空阈值检查、Spatial 创建，再经过不同 N/M 的真实 Temporal 关联、位姿变化、低分匹配、另一类别出现、漏检预测、空帧、恢复、12 次漏检过期、全空后的 ID 延续，以及 Reset 后重新执行 Spatial/Temporal。烟测检查保存的 Feature 精确传入下一帧 `tracked_feature`、Feature 确实更新、状态有限、ID/类别/速度/时序和错误回滚。
+
+### 阶段 4 实测结果（2026-12-04）
+
+开发基线为 `d30b81a`；RTX 4090/SM89、CUDA 12.8.61、TensorRT 10.3.0.26，严格 C++ 警告开启：
+
+| 检查 | 结果 |
+|---|---|
+| CPU/no-backend CTest | 11/11 PASS，新增 `grae_tracking` |
+| 独立 CPU 跟踪测试，ASan+UBSan | PASS，无 sanitizer 报错 |
+| GRAE-only CTest | 14/14 PASS，保留此前全部测试，0 FAIL、0 SKIP |
+| Mock CTest | 13/13 PASS |
+| 三模块联合构建 CTest | 21/21 PASS，含原检测器 CPU/GPU 测试，0 FAIL、0 SKIP |
+| Python 测试，含跟踪模块边界 | 25/25 PASS |
+| 真实 TensorRT 连续帧烟测 | GPU 0 CTest、GPU 1 直接 tracking 模式均 PASS |
+| 原检测器完整 C++ 烟测 | BEVFusionDet 两帧 Infer 成功，CenterPoint 对已有点云 Infer 成功（空检测）；日志位于 `test_outputs/grae-stage4-detector-regression-5bvepz74/` |
+| 无模型/无 GPU/缺失配置诊断 | 未配置模型的 tracking CTest 为 SKIP；无模型或隐藏 GPU 返回 77，显式缺失配置返回 FAIL/1，均符合预期 |
+| API、资产及模块隔离 | 公共头文件、原检测器、Mock、原 Geometry/Features/Engine/Runtime、官方源码均无修改；未新增模型资产 |
+
+CPU 覆盖非贪心全局最优、矩形矩阵、可选未匹配目标函数、禁止边、cost_limit、确定性同价处理、Sigmoid/融合/类别约束、高低分原始索引、低于 0.12 的历史匹配、Feature 加权、速度与实际 dt 预测、真实观测位置、预测输出分数隔离、ID 延续/耗尽、age 精确边界、所有类别不支持、Reset/旧 Plan 拒绝、N 和下一历史 M 容量及失败回滚。没有进行 CUDA 设备故障注入、MOT 指标、数值精度或性能验收。
+
 ## 本阶段之外
 
-不实现运动预测、速度估算、Sigmoid/关联分数融合、LAPJV、Track Manager、ID 或历史 Feature 更新/管理，不实现 `ITracker::Update` 或检测器到 Tracker 的链路。未进行 PyTorch/TensorRT 数值精度专项验证、性能优化、长时稳定性或 Orin 验证。
+不实现公共 `ITracker::Update`、正式 `CreateGRAETracker` 工厂或检测器到 Tracker 的完整链路。未进行 PyTorch/TensorRT 数值精度专项验证、性能优化、长时稳定性或 Orin 验证。
