@@ -41,6 +41,10 @@ Status InverseTransform(const RigidTransform&, RigidTransform& output);
 Status TransformGeometry(const ObjectGeometry&, const RigidTransform& target_from_source,
                          const std::string& source_frame, const std::string& target_frame,
                          ObjectGeometry& output);
+// Mapping is immutable and validated at creation in the formal pipeline.
+Status DetectionsToReference(const DetectionResult&, const FrameContext&, const std::string& ego_frame_id,
+                             const ClassMapping&, GeometryFrame& output);
+// Standalone CPU/diagnostic adapter validates and builds its mapping once.
 Status DetectionsToReference(const DetectionResult&, const FrameContext&, const GRAETrackerConfig&,
                              GeometryFrame& output);
 // Reject tilted boxes rather than silently project a full orientation into yaw.

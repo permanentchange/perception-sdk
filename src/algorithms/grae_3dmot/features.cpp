@@ -100,21 +100,31 @@ Status BuildFeatures(const GeometryFrame& frame, const std::vector<TrackSnapshot
         output = std::move(next);
     });
 }
+Status PrepareInputs(GeometryFrame geometry, const ClassMapping& mapping,
+                     const std::vector<TrackSnapshot>& tracks, PreparedInput& output, Limits limits) {
+    return Guard([&] {
+        PreparedInput next;
+        next.detections = std::move(geometry);
+        const auto check_class = [&](const ObjectGeometry& object) {
+            const auto found = mapping.find(object.class_id);
+            Require(found != mapping.end() && found->second >= 0 && found->second == object.model_class_index,
+                    "Geometry SDK/model class mapping mismatch", ErrorCode::InvalidArgument);
+        };
+        for (const auto& object : next.detections.objects) check_class(object);
+        for (const auto& track : tracks) check_class(track.predicted);
+        Success(BuildFeatures(next.detections,tracks,next.features,limits));
+        output = std::move(next);
+    });
+}
 Status PrepareInputs(const DetectionResult& detections, const FrameContext& context, const GRAETrackerConfig& config,
                      const std::vector<TrackSnapshot>& tracks, PreparedInput& output, Limits limits) {
     return Guard([&] {
         Require(ValidLimits(limits) && tracks.size() <= static_cast<std::size_t>(limits.m), "GRAE history exceeds actual profile", ErrorCode::InvalidArgument);
-        PreparedInput next;
-        Success(DetectionsToReference(detections,context,config,next.detections));
         ClassMapping mapping;
         Success(BuildClassMapping(config.object_classes,mapping));
-        for (const auto& track : tracks) {
-            const auto found = mapping.find(track.predicted.class_id);
-            Require(found != mapping.end() && found->second >= 0 && found->second == track.predicted.model_class_index,
-                    "History snapshot SDK/model class mapping mismatch", ErrorCode::InvalidArgument);
-        }
-        Success(BuildFeatures(next.detections,tracks,next.features,limits));
-        output = std::move(next);
+        GeometryFrame geometry;
+        Success(DetectionsToReference(detections,context,config.ego_frame_id,mapping,geometry));
+        Success(PrepareInputs(std::move(geometry),mapping,tracks,output,limits));
     });
 }
 } // namespace perception::grae

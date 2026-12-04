@@ -29,12 +29,10 @@ Status AllocateTrackId(std::uint64_t& next,std::uint64_t& assigned) {
     if (!next) return {ErrorCode::InvalidState,"Track ID counter exhausted; Reset/recreate for new lifetime"};
     assigned=next;next=next==std::numeric_limits<std::uint64_t>::max() ? 0 : next+1;return {};
 }
-Status TrackManager::Prepare(const DetectionResult& detections,const FrameContext& context,
-                             const GRAETrackerConfig& config,TrackingPlan& output) const {
+Status TrackManager::Prepare(GeometryFrame geometry,const ClassMapping& mapping,TrackingPlan& output) const {
     return Guard([&] {
         Require(revision_!=std::numeric_limits<std::uint64_t>::max(),"Track revision exhausted",ErrorCode::InvalidState);
-        // Validate every detection, including low/unsupported ones, before filtering.
-        GeometryFrame geometry;Success(DetectionsToReference(detections,context,config,geometry));
+        // SDK validation/conversion has already examined even filtered detections.
         if (last_header_) {
             Require(geometry.header.timestamp_ns>last_header_->timestamp_ns,"Tracking time must strictly increase",ErrorCode::InvalidArgument);
             Require(geometry.header.frame_id==last_header_->frame_id,"Tracking reference changed; Reset required",ErrorCode::InvalidArgument);
@@ -53,16 +51,18 @@ Status TrackManager::Prepare(const DetectionResult& detections,const FrameContex
             ValidateGeometry(g); snapshots.push_back(track.snapshot);
         }
         if (tracks_.empty()) {
-            DetectionResult selected;selected.header=detections.header;
-            std::vector<std::size_t> source,filtered=geometry.filtered_detection_indices;
-            for (const auto& g:geometry.objects) {
-                if (g.score>0.12f) {source.push_back(g.original_detection_index);selected.objects.push_back(detections.objects[g.original_detection_index]);}
-                else filtered.push_back(g.original_detection_index);
-            }
-            Success(PrepareInputs(selected,context,config,snapshots,plan.input,limits_));
-            for (auto& g:plan.input.detections.objects) g.original_detection_index=source.at(g.original_detection_index);
-            std::sort(filtered.begin(),filtered.end());plan.input.detections.filtered_detection_indices=std::move(filtered);
-        } else Success(PrepareInputs(detections,context,config,snapshots,plan.input,limits_));
+            // Stable in-place filtering retains original SDK indices, with no
+            // reconstruction or second coordinate transform of detections.
+            auto& objects=geometry.objects;
+            objects.erase(std::remove_if(objects.begin(),objects.end(),[&](const auto& g) {
+                if (g.score>0.12f) return false;
+                geometry.filtered_detection_indices.push_back(g.original_detection_index);
+                return true;
+            }),objects.end());
+            auto& filtered=geometry.filtered_detection_indices;
+            std::sort(filtered.begin(),filtered.end());
+        }
+        Success(PrepareInputs(std::move(geometry),mapping,snapshots,plan.input,limits_));
         output=std::move(plan);
     });
 }

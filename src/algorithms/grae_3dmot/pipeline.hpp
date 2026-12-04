@@ -9,11 +9,13 @@ public:
     Status Update(const DetectionResult&,const FrameContext&,TrackingFrame& output,
                   const TrackManager::BeforeCommit& before_commit = {});
     Status Reset();
+    const ClassMapping& class_mapping() const {return mapping_;}
     const TrackManager& manager() const {return manager_;}
 private:
-    Pipeline(const GRAETrackerConfig& config, std::unique_ptr<Runtime> runtime)
-        : config_(config), runtime_(std::move(runtime)), manager_(runtime_->limits()) {}
+    Pipeline(const GRAETrackerConfig& config, ClassMapping mapping, std::unique_ptr<Runtime> runtime)
+        : config_(config), mapping_(std::move(mapping)), runtime_(std::move(runtime)), manager_(runtime_->limits()) {}
     GRAETrackerConfig config_;
+    const ClassMapping mapping_;
     std::unique_ptr<Runtime> runtime_;
     TrackManager manager_;
 };

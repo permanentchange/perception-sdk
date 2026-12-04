@@ -23,8 +23,57 @@ Output Inference(const TrackingPlan& p,float feature=4,float logit=0) {
     const auto n=p.input.features.spatial.n,m=p.input.features.history.m;
     return {TensorOf({n,128},feature),TensorOf({n,128},feature),TensorOf({n,m},logit)};
 }
+Status Prepare(TrackManager& manager,const DetectionResult& detections,const FrameContext& context,
+               const GRAETrackerConfig& config,TrackingPlan& plan) {
+    ClassMapping mapping;auto status=BuildClassMapping(config.object_classes,mapping);
+    if (!status.ok()) return status;
+    GeometryFrame geometry;status=DetectionsToReference(detections,context,config.ego_frame_id,mapping,geometry);
+    if (!status.ok()) return status;
+    return manager.Prepare(std::move(geometry),mapping,plan);
+}
 TrackingPlan Plan(TrackManager& manager,std::int64_t ns,const std::vector<Detection>& objects) {
-    auto c=Context(ns);TrackingPlan p;Ok(manager.Prepare({c.header,objects},c,Config(),p));return p;
+    auto c=Context(ns);TrackingPlan p;Ok(Prepare(manager,{c.header,objects},c,Config(),p));return p;
+}
+void InputPathTest() {
+    const auto config=Config();auto c=Context(kTime);
+    c.ego_pose->T_reference_from_ego={{2,-3,4},{std::cos(.2),std::sin(.2),0,0}};
+    const DetectionResult detections{c.header,{Det(0,.12f),Det(1,.7f),Det(2,.9f,3),Det(3,.8f,7),Det(4,.01f)}};
+    ClassMapping mapping;Ok(BuildClassMapping(config.object_classes,mapping));
+    GeometryFrame geometry;Ok(DetectionsToReference(detections,c,config.ego_frame_id,mapping,geometry));
+    TrackManager manager;TrackingPlan plan;Ok(manager.Prepare(geometry,mapping,plan));
+    Check(plan.input.detections.filtered_detection_indices==std::vector<std::size_t>({0,2,4}),"merged original filtered indices");
+    Check(plan.input.detections.objects[0].original_detection_index==1 &&
+          plan.input.detections.objects[1].original_detection_index==3,"stable original detection order");
+    // Compare against the former SDK-selection adapter, including a nonplanar
+    // transform. Tensor equality is exact, not a relaxed numeric tolerance.
+    PreparedInput expected;
+    Ok(PrepareInputs({c.header,{detections.objects[1],detections.objects[3]}},c,config,{},expected));
+    auto same=[](const Features& a,const Features& b) {
+        const Tensor* left[]={&a.spatial.coordinate_info,&a.spatial.spatial_info,&a.spatial.spatial_dist,
+                              &a.history.temporal_info,&a.history.temporal_dist,&a.history.tracked_feature};
+        const Tensor* right[]={&b.spatial.coordinate_info,&b.spatial.spatial_info,&b.spatial.spatial_dist,
+                               &b.history.temporal_info,&b.history.temporal_dist,&b.history.tracked_feature};
+        for (int i=0;i<6;++i) Check(left[i]->shape==right[i]->shape && left[i]->values==right[i]->values,"input paths preserve exact tensor values");
+    };
+    same(plan.input.features,expected.features);
+    TrackingFrame out;Ok(manager.Apply(plan,Inference(plan),out));
+    c.header.timestamp_ns+=1000000000;c.ego_pose->timestamp_ns=c.header.timestamp_ns;
+    auto next=detections;next.header=c.header;
+    Ok(Prepare(manager,next,c,config,plan));
+    std::vector<TrackSnapshot> history;for (const auto& track:plan.predicted) history.push_back(track.snapshot);
+    Ok(PrepareInputs(next,c,config,history,expected));same(plan.input.features,expected.features);
+    Check(plan.input.features.spatial.n==4 && plan.input.detections.filtered_detection_indices==std::vector<std::size_t>({2}),"history retains all supported low-score rows");
+    auto bad=next;bad.objects[0].box.length=0;
+    Check(!Prepare(manager,bad,c,config,plan).ok(),"invalid low detection examined before filtering");
+    bad=next;bad.objects[2].box.length=0;
+    Check(!Prepare(manager,bad,c,config,plan).ok(),"invalid unsupported detection examined before filtering");
+    bad=next;bad.objects[0].class_id=999;
+    Check(!Prepare(manager,bad,c,config,plan).ok(),"undeclared low-score class rejected");
+    history[0].predicted.model_class_index=1;
+    Check(!PrepareInputs(next,c,config,history,expected).ok(),"history class consistency retained");
+    TrackManager empty;bad={c.header,std::vector<Detection>(129,Det(0,.01f))};
+    Check(!Prepare(empty,bad,c,config,plan).ok(),"fixed limit still checked before first-frame score filter");
+    std::cout<<"PASS single geometry path, exact tensors, source indices and prefilter validation\n";
 }
 void AssignmentTest() {
     Assignment a;
@@ -110,9 +159,9 @@ void ManagerTest() {
     const auto old_output_id=out.objects[0].id;
     TrackingPlan invalid;
     auto c=Context(old_time);
-    Check(!manager.Prepare({c.header,{}},c,Config(),invalid).ok(),"non-increasing time");
+    Check(!Prepare(manager,{c.header,{}},c,Config(),invalid).ok(),"non-increasing time");
     c=Context(old_time+1);c.ego_pose->reference_frame_id="changed";
-    Check(!manager.Prepare({c.header,{}},c,Config(),invalid).ok(),"reference change");
+    Check(!Prepare(manager,{c.header,{}},c,Config(),invalid).ok(),"reference change");
     auto retry=Plan(manager,old_time+1000000000,{});auto bad=Inference(retry);bad.motion_feature.shape={1,128};
     Check(!manager.Apply(retry,bad,out).ok(),"bad inference shape");
     Check(manager.next_id()==old_id && manager.last_header()->timestamp_ns==old_time && out.objects[0].id==old_output_id,"transactional failure");
@@ -153,11 +202,11 @@ void ProfileCapacityTest() {
     Check(manager.tracks().size()==6 && manager.next_id()==id && manager.last_header()->timestamp_ns==time &&
           out.objects.size()==old_output.size() && out.objects[0].id==old_output[0].id,"profile overflow preserves state and output");
     auto c=Context(kTime+2000000000);TrackingPlan rejected;
-    Check(manager.Prepare({c.header,std::vector<Detection>(5,Det())},c,Config(),rejected).code==ErrorCode::InvalidArgument,"actual N profile");
+    Check(Prepare(manager,{c.header,std::vector<Detection>(5,Det())},c,Config(),rejected).code==ErrorCode::InvalidArgument,"actual N profile");
     auto retry=Plan(manager,c.header.timestamp_ns,{});Ok(manager.Apply(retry,Inference(retry),out));
     Check(manager.tracks().size()==6,"profile rejection permits retry at same time");
     TrackManager invalid({0,6});
-    Check(invalid.Prepare({c.header,{}},c,Config(),rejected).code==ErrorCode::InvalidConfig,"invalid private profile");
+    Check(Prepare(invalid,{c.header,{}},c,Config(),rejected).code==ErrorCode::InvalidConfig,"invalid private profile");
     std::cout<<"PASS smaller N/M profile limits, next-state rollback and retry\n";
 }
 void CapacityTest() {
@@ -172,7 +221,7 @@ void CapacityTest() {
     Check(manager.Apply(overflow,Inference(overflow,4,-1000),out).code==ErrorCode::InvalidArgument,"next-state capacity rejection");
     Check(manager.tracks().size()==256 && manager.last_header()->timestamp_ns==old_time && manager.next_id()==old_id && out.objects[0].id==old_output,"overflow rollback");
     auto c=Context(kTime+2000000000);TrackingPlan rejected;
-    Check(!manager.Prepare({c.header,std::vector<Detection>(129,Det())},c,Config(),rejected).ok(),"N capacity");
+    Check(!Prepare(manager,{c.header,std::vector<Detection>(129,Det())},c,Config(),rejected).ok(),"N capacity");
     auto empty=Plan(manager,kTime+2000000000,{});Ok(manager.Apply(empty,Inference(empty),out));
     Check(manager.tracks().size()==256,"usable after overflow rejection");
     TrackManager expiry;auto initial=Plan(expiry,kTime,{Det()});Ok(expiry.Apply(initial,Inference(initial),out));
@@ -191,6 +240,6 @@ void CapacityTest() {
 }
 } // namespace
 int main() {
-    try {AssignmentTest();AssociationTest();ManagerTest();CapacityTest();ProfileCapacityTest();return 0;}
+    try {InputPathTest();AssignmentTest();AssociationTest();ManagerTest();CapacityTest();ProfileCapacityTest();return 0;}
     catch (const std::exception& e) {std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
 }

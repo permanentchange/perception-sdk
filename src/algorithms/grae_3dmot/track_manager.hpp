@@ -40,7 +40,7 @@ public:
     explicit TrackManager(Limits limits = {}) : limits_(limits) {}
     TrackManager(const TrackManager&)=delete;
     TrackManager& operator=(const TrackManager&)=delete;
-    Status Prepare(const DetectionResult&,const FrameContext&,const GRAETrackerConfig&,TrackingPlan&) const;
+    Status Prepare(GeometryFrame,const ClassMapping&,TrackingPlan&) const;
     // Called on the complete candidate before the no-throw commit. Must not
     // reenter this manager. A failure leaves state, plan and output unchanged.
     using BeforeCommit = std::function<Status(const TrackingFrame&)>;

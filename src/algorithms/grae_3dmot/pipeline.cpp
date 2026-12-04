@@ -10,7 +10,7 @@ Status Pipeline::Create(const GRAETrackerConfig& config,std::unique_ptr<Pipeline
         std::unique_ptr<Runtime> runtime;
         const auto status=Runtime::Create(config.model_config_path,config.device_id,runtime);
         if (!status.ok()) return status;
-        auto next=std::unique_ptr<Pipeline>(new Pipeline(config,std::move(runtime)));
+        auto next=std::unique_ptr<Pipeline>(new Pipeline(config,std::move(mapping),std::move(runtime)));
         output=std::move(next);return {};
     } catch (const Failure& e) {return {e.code,e.what()};}
       catch (const std::bad_alloc&) {return {ErrorCode::OutOfMemory,"GRAE pipeline allocation failed"};}
@@ -20,7 +20,10 @@ Status Pipeline::Update(const DetectionResult& detections,const FrameContext& co
                         const TrackManager::BeforeCommit& before_commit) {
     const auto health=runtime_->CheckHealth();
     if (!health.ok()) return health;
-    TrackingPlan plan;auto status=manager_.Prepare(detections,context,config_,plan);
+    GeometryFrame geometry;
+    auto status=DetectionsToReference(detections,context,config_.ego_frame_id,mapping_,geometry);
+    if (!status.ok()) return status;
+    TrackingPlan plan;status=manager_.Prepare(std::move(geometry),mapping_,plan);
     if (!status.ok()) return status;
     Output inference;status=runtime_->Cascade(plan.input.features.spatial,plan.input.features.history,inference);
     if (!status.ok()) return status;

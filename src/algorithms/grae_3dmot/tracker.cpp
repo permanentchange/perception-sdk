@@ -54,16 +54,13 @@ Status CreateGRAETracker(const GRAETrackerConfig& config,std::unique_ptr<ITracke
         grae::Require(!config.model_config_path.empty(),"Empty GRAE model config path",ErrorCode::InvalidConfig);
         grae::Require(!config.ego_frame_id.empty(),"Empty GRAE Ego frame",ErrorCode::InvalidConfig);
         grae::Require(config.device_id>=0,"Negative GRAE device ID",ErrorCode::InvalidConfig);
-        grae::ClassMapping mapping;
-        auto status=grae::BuildClassMapping(config.object_classes,mapping);
+        std::unique_ptr<grae::Pipeline> pipeline;
+        const auto status=grae::Pipeline::Create(config,pipeline);
         if (!status.ok()) return status;
-        // Stable declaration order, independent of sparse business IDs and model order.
+        // Stable declaration order; reuse the one immutable pipeline mapping.
         std::vector<std::int32_t> supported;
         for (const auto& entry:config.object_classes)
-            if (mapping.at(entry.id)>=0) supported.push_back(entry.id);
-        std::unique_ptr<grae::Pipeline> pipeline;
-        status=grae::Pipeline::Create(config,pipeline);
-        if (!status.ok()) return status;
+            if (pipeline->class_mapping().at(entry.id)>=0) supported.push_back(entry.id);
         auto candidate=std::make_unique<GRAETracker>(config,std::move(pipeline),std::move(supported));
         instance=std::move(candidate);
         return {};

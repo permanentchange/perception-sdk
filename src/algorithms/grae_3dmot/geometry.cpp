@@ -119,13 +119,10 @@ Status TransformGeometry(const ObjectGeometry& in, const RigidTransform& pose, c
     return Guard([&] { auto next = Transform(in,pose,source,target); output = std::move(next); });
 }
 Status DetectionsToReference(const DetectionResult& detections, const FrameContext& context,
-                             const GRAETrackerConfig& config, GeometryFrame& output) {
+                             const std::string& ego_frame, const ClassMapping& mapping, GeometryFrame& output) {
     return Guard([&] {
-        Context(context,config.ego_frame_id);
+        Context(context,ego_frame);
         Require(SameHeader(detections.header,context.header), "Detection/Context headers differ", ErrorCode::InvalidArgument);
-        ClassMapping mapping;
-        const auto status = BuildClassMapping(config.object_classes,mapping);
-        if (!status.ok()) throw Failure(status.code,status.message);
         GeometryFrame next;
         next.header = context.header; next.header.frame_id = context.ego_pose->reference_frame_id;
         for (std::size_t i = 0; i < detections.objects.size(); ++i) {
@@ -144,10 +141,17 @@ Status DetectionsToReference(const DetectionResult& detections, const FrameConte
             object.class_id = detection.class_id; object.model_class_index = found->second;
             object.observation_time_ns = detections.header.timestamp_ns; object.original_detection_index = i;
             if (detection.velocity) object.velocity = Velocity{{detection.velocity->x,detection.velocity->y,0},true};
-            next.objects.push_back(Transform(object,context.ego_pose->T_reference_from_ego,config.ego_frame_id,next.header.frame_id));
+            next.objects.push_back(Transform(object,context.ego_pose->T_reference_from_ego,ego_frame,next.header.frame_id));
         }
         output = std::move(next);
     });
+}
+Status DetectionsToReference(const DetectionResult& detections, const FrameContext& context,
+                             const GRAETrackerConfig& config, GeometryFrame& output) {
+    ClassMapping mapping;
+    const auto status = BuildClassMapping(config.object_classes,mapping);
+    if (!status.ok()) return status;
+    return DetectionsToReference(detections,context,config.ego_frame_id,mapping,output);
 }
 Status GeometryToEgo(const ObjectGeometry& in, const FrameContext& context, const std::string& ego_frame, Detection& output) {
     return Guard([&] {

@@ -36,7 +36,8 @@ void Run(Pipeline& pipeline,const Sample& sample,TrackingFrame& out) {
     }
 }
 void CheckHistory(const Pipeline& pipeline,const Sample& sample,const GRAETrackerConfig& config) {
-    TrackingPlan plan;Ok(pipeline.manager().Prepare(sample.detections,sample.context,config,plan));
+    GeometryFrame geometry;Ok(DetectionsToReference(sample.detections,sample.context,config.ego_frame_id,pipeline.class_mapping(),geometry));
+    TrackingPlan plan;Ok(pipeline.manager().Prepare(std::move(geometry),pipeline.class_mapping(),plan));
     const auto& states=pipeline.manager().tracks();
     Check(plan.input.features.history.m==static_cast<int>(states.size()),"History M mismatch");
     for (std::size_t j=0;j<states.size();++j) for (std::size_t k=0;k<128;++k)
