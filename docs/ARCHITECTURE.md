@@ -21,7 +21,7 @@
 - `src/common/cuda.hpp` 仅提供设备作用域、设备/页锁定内存和 CUDA 错误封装，不提供算法框架。
 - `src/ops/cuda/` 提供**仅限内部**的通用 CUDA 机制：CUB InclusiveScan 与基于 keep flag/prefix 的稳定 Compact 输出索引。其 CUDA Object Library 仅在需要的后端内部链接，不导出 SDK ABI；点云、深度的 payload Scatter、过滤和模型数值规则仍归算法所有。
 - BEVFusionDet 的 `engine.cpp` 负责 TensorRT 固定端口约束，`runtime.cpp` 负责 Detector 生命周期与 Infer 编排；`branch_schedule.hpp` 管理实例私有双 Stream 和融合 Event；`module_probe.cpp` 仅构建诊断工具。
-- `tools/` 与 `examples/` 负责离线准备、测量、参考对照和接入演示，不是运行时依赖。
+- `tools/` 与 `examples/` 负责离线准备、测量、参考对照和接入演示，不是运行时依赖。`centerpoint_grae` / `bevfusion_det_grae` 仅通过公共 Infer、DetectionResult、FrameContext 和 ITracker::Update 组合；序列/位姿读取和 JSONL 在示例 helper 中，不进入算法层。检测器不持有 Tracker，不新增公共流水线 API；两个程序的模型和轨迹状态独立，序列边界显式 Reset。
 
 ## 生命周期与契约
 

@@ -111,7 +111,8 @@ def read_pcd(path):
 
 def calibrations(path, data_root, stamp):
     cfg = json.loads(path.read_text())
-    items = cfg.get("items", [])
+    # Local training exports use a bare list; Xtreme1 exports wrap it in items.
+    items = cfg if isinstance(cfg, list) else cfg.get("items", []) if isinstance(cfg, dict) else []
     if len(items) != len(SLOTS):
         raise ValueError(f"Expected five Xtreme1 camera calibration entries: {path}")
     converted, images = [], []

@@ -46,6 +46,7 @@ perception-sdk-version --version
 - [CenterPointVoxel](docs/CENTERPOINT_VOXEL.md)：模型包、PCD/BIN 示例、推理和模型契约。
 - [BEVFusionDet](docs/BEVFUSION_DET.md)：五路相机标定、输入约束、Engine 准备、Xtreme1 真实数据烟测。
 - [GRAE-3DMOT](docs/GRAE_3DMOT.md)：正式 Tracker、几何/推理/关联/轨迹管理、公共接口示例及连续帧诊断。GRAE 构建与资产命令见该文档，暂未验证 Orin。
+- [检测器 + GRAE 完整链路](docs/DETECTION_TRACKING.md)：CenterPointVoxel / BEVFusionDet 的真实传感器序列、公共 API 连续跟踪和 JSONL 输出，明确记录位姿来源。
 - [TensorRT 离线工具](docs/TENSORRT_TOOLS.md)：在目标 GPU 构建、检查和验证 Engine。
 - [Profiling / Benchmark](docs/BENCHMARK.md)：测量完整 `Infer`，生成 JSON/CSV 报告。
 

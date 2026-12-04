@@ -1,0 +1,30 @@
+# Application-level composition only; no private backend object libraries.
+add_library(detection_tracking_support STATIC examples/detection_tracking_support/support.cpp)
+perception_cpp(detection_tracking_support)
+target_link_libraries(detection_tracking_support PRIVATE ${yaml_target})
+if(PERCEPTION_ENABLE_CENTERPOINT_VOXEL)
+    add_executable(centerpoint_grae_demo examples/centerpoint_grae/main.cpp)
+    perception_cpp(centerpoint_grae_demo)
+    target_link_libraries(centerpoint_grae_demo PRIVATE Perception::perception detection_tracking_support)
+endif()
+if(PERCEPTION_ENABLE_BEVFUSION_DET)
+    find_package(JPEG REQUIRED)
+    add_executable(bevfusion_det_grae_demo examples/bevfusion_det_grae/main.cpp
+        examples/bevfusion_det_support/prepared_frame.cpp)
+    perception_cpp(bevfusion_det_grae_demo)
+    target_link_libraries(bevfusion_det_grae_demo PRIVATE Perception::perception detection_tracking_support ${yaml_target} JPEG::JPEG)
+endif()
+if(BUILD_TESTING)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    foreach(backend centerpoint bevfusion_det)
+        if(TARGET ${backend}_grae_demo)
+            string(TOUPPER "${backend}" backend_upper)
+            set(PERCEPTION_${backend_upper}_GRAE_SMOKE_CONFIG "" CACHE FILEPATH "External JSON job for real ${backend} + GRAE smoke (absent: SKIP)")
+            add_test(NAME ${backend}_grae_chain COMMAND ${Python3_EXECUTABLE}
+                ${PROJECT_SOURCE_DIR}/tests/detection_tracking_smoke.py
+                --executable $<TARGET_FILE:${backend}_grae_demo>
+                --config "${PERCEPTION_${backend_upper}_GRAE_SMOKE_CONFIG}")
+            set_tests_properties(${backend}_grae_chain PROPERTIES LABELS gpu SKIP_RETURN_CODE 77 TIMEOUT 240)
+        endif()
+    endforeach()
+endif()

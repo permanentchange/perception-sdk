@@ -37,6 +37,22 @@ class InstalledConsumerExampleTest(unittest.TestCase):
         self.assertIn("Perception_GRAE3DMOT_FOUND", self.read("cmake/PerceptionConfig.cmake.in"))
         self.assertNotIn("TARGET_OBJECTS", cmake)
 
+    def test_detector_tracker_composition_uses_public_interfaces(self):
+        for backend, factory in (("centerpoint", "CreateCenterPointVoxel"), ("bevfusion_det", "CreateBEVFusionDet")):
+            source = self.read(f"examples/{backend}_grae/main.cpp")
+            self.assertIn(factory, source)
+            self.assertIn("tracker_config.object_classes=detector->object_classes()", source)
+            self.assertIn("detector->Infer(", source)
+            self.assertIn("tracker->Update(", source)
+            self.assertIn("tracker->Reset()", source)
+            for private in ("pipeline.hpp", "NvInfer", "src/algorithms", "mock://"):
+                self.assertNotIn(private, source)
+        cmake = self.read("cmake/DetectionTrackingExamples.cmake")
+        self.assertIn("Perception::perception", cmake)
+        self.assertNotIn("TARGET_OBJECTS", cmake)
+        self.assertIn("if(PERCEPTION_ENABLE_CENTERPOINT_VOXEL)", cmake)
+        self.assertIn("if(PERCEPTION_ENABLE_BEVFUSION_DET)", cmake)
+
     def test_stream_reuses_detector_and_never_publishes_failure(self):
         main = self.read("examples/streaming_bevfusion_det/main.cpp")
         self.assertEqual(main.count("CreateBEVFusionDet("), 2)  # initial + InvalidState recovery

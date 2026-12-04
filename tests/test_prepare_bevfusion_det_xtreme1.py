@@ -30,7 +30,7 @@ class AdapterTest(unittest.TestCase):
                     "camera_external": lidar2cam.ravel(order="F").tolist(), "rowMajor": False}
             stamps = ["1234567", "1234568"]
             for stamp in stamps:
-                (data/"camera_config"/f"{stamp}.json").write_text(json.dumps({"items": [item] * 5}))
+                (data/"camera_config"/f"{stamp}.json").write_text(json.dumps({"items": [item] * 5} if stamp == stamps[0] else [item] * 5))
                 for i in range(5):
                     Image.new("RGB", (16, 16), (i, 20, 30)).save(data/f"camera_image_{i}"/f"{stamp}.jpg")
             pcd1 = b"# .PCD v0.7\nVERSION 0.7\nFIELDS x y z intensity\nSIZE 4 4 4 1\nTYPE F F F U\nCOUNT 1 1 1 1\nWIDTH 3\nHEIGHT 1\nPOINTS 3\nDATA binary\n"

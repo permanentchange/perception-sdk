@@ -350,6 +350,10 @@ build/grae/grae_3dmot_demo models/grae_3dmot/deployment.example.yaml
 
 安装后消费者首次链接因当前环境只配置了 TensorRT 8.6 路径、找不到 libnvinfer.so.10 而失败；按前述 LD_LIBRARY_PATH 命令指定 10.3 后，重新链接和真实执行均通过，无需修改打包策略。测试日志在忽略目录 `build/stage5-*.log`，检测器日志在 `test_outputs/grae-stage5-detector-regression-btoi4gzg/`。以上只验收接口与流程，不代表 MOT 精度或生产验收。
 
+## 阶段 6：真实检测器链路
+
+已在 examples 层通过原有公共 API 接入 CenterPointVoxel 与 BEVFusionDet，真实 PCD / LiDAR+Camera → Infer → GRAE Update → JSONL；不修改检测器或跟踪算法。两条链路均完成非空首帧和有历史的真实 TensorRT 推理。部署资产、类别命名声明、原始时间戳/场景来源、显式静止自车假设和逐帧结果见 [完整链路文档](DETECTION_TRACKING.md)。
+
 ## 本阶段之外
 
-尚未接入 CenterPointVoxel/BEVFusionDet 实际数据的完整跟踪链路。未进行 MOT 指标、PyTorch/TensorRT 数值精度专项验证、性能优化、长时稳定性或 Orin 验证；没有进行 CUDA 致命设备故障注入。
+尚未验收真实移动自车及完整实车场景。未进行 MOT 指标、PyTorch/TensorRT 数值精度专项验证、性能优化、长时稳定性或 Orin 验证；没有进行 CUDA 致命设备故障注入。
