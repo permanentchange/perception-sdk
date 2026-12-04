@@ -1,0 +1,64 @@
+#include "../examples/bevfusion_det_support/prepared_frame.hpp"
+#include <yaml-cpp/yaml.h>
+#include <cstdio>
+#include <jpeglib.h>
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+namespace fs=std::filesystem;
+void Check(bool ok) {if (!ok) throw std::runtime_error("prepared-frame contract failed");}
+struct Fixture {
+    fs::path root=fs::temp_directory_path()/(
+        "prepared-frame-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    Fixture() {Check(fs::create_directory(root));}
+    ~Fixture() {std::error_code ignored;fs::remove_all(root,ignored);}
+};
+void WriteJpeg(const fs::path& path) {
+    FILE* file=std::fopen(path.string().c_str(),"wb");Check(file);
+    jpeg_compress_struct encoder{};jpeg_error_mgr error{};
+    encoder.err=jpeg_std_error(&error);jpeg_create_compress(&encoder);jpeg_stdio_dest(&encoder,file);
+    encoder.image_width=2;encoder.image_height=1;encoder.input_components=3;encoder.in_color_space=JCS_RGB;
+    jpeg_set_defaults(&encoder);jpeg_start_compress(&encoder,TRUE);
+    unsigned char pixels[]={120,120,120,120,120,120};JSAMPROW row=pixels;
+    jpeg_write_scanlines(&encoder,&row,1);jpeg_finish_compress(&encoder);
+    jpeg_destroy_compress(&encoder);std::fclose(file);
+}
+}
+int main() {
+    try {
+        using namespace perception;
+        using namespace bevfusion_example;
+        Fixture fixture;WriteJpeg(fixture.root/"camera.jpg");
+        const float point[]={1,2,3,4,1};
+        {std::ofstream file(fixture.root/"points.bin",std::ios::binary);file.write(reinterpret_cast<const char*>(point),sizeof(point));Check(file.good());}
+        BEVFusionDetConfig config;config.ego_frame_id="vehicle";config.model_frame_id="lidar";
+        config.disabled_camera_ids={"disabled"};
+        const auto path=fixture.root/"frame.yaml";
+        const auto write=[&](bool separate) {
+            std::ofstream file(path);
+            file<<"timestamp_ns: 1700000000000000100\npoints: points.bin\n";
+            if (separate) file<<"lidar_timestamp_ns: 1700000000000000090\n";
+            file<<"images:\n- {id: disabled, file: missing.jpg}\n- id: camera_image_0\n  file: camera.jpg\n";
+            if (separate) file<<"  timestamp_ns: 1700000000000000080\n";
+            Check(file.good());
+        };
+        write(true);auto owned=LoadPreparedFrame(path,config);
+        auto moved=std::move(owned);const auto view=moved.View(config,17);
+        Check(view.context.header.timestamp_ns==1700000000000000100LL && view.context.header.sequence_id==17 && view.context.header.frame_id=="vehicle");
+        Check(view.point_cloud.header.timestamp_ns==1700000000000000090LL && view.point_cloud.header.sequence_id==17 && view.point_cloud.header.frame_id=="lidar");
+        Check(view.point_cloud.buffer.data==moved.xyzih.data() && view.point_cloud.point_count==1 && view.point_cloud.point_stride==20 && moved.xyzih[3]==4);
+        Check(view.images.size()==1 && view.images[0].timestamp_ns==1700000000000000080LL && view.images[0].pixel_format==PixelFormat::RGB8);
+        Check(view.images[0].planes[0].buffer.data==moved.cameras[0].rgb.data() && view.images[0].planes[0].buffer.size_bytes==6 && view.images[0].planes[0].row_stride_bytes==6);
+        write(false);const auto legacy=LoadPreparedFrame(path,config).timestamp_ns;
+        const auto old=LoadPreparedFrame(path,config);const auto old_view=old.View(config,0);
+        Check(old_view.point_cloud.header.timestamp_ns==legacy && old_view.images[0].timestamp_ns==legacy);
+        {std::ofstream jobs(fixture.root/"jobs.yaml");jobs<<"- {id: a, frame: frame.yaml, phase: test, warmup: 1, repeat: 2}\n";}
+        const auto jobs=LoadPreparedJobs(fixture.root/"jobs.yaml");
+        Check(jobs.size()==1 && jobs[0].first=="a" && jobs[0].second==path);
+        std::cout<<"PASS shared prepared reader: independent/legacy times, disabled cameras, relative paths and borrowed storage\n";
+        return 0;
+    } catch (const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
+}

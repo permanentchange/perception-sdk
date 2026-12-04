@@ -6,7 +6,7 @@ find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS BEVFusionDet)
 # production C++ applications supplying a FrameBundle directly.
 find_package(yaml-cpp CONFIG REQUIRED)
 find_package(JPEG REQUIRED)
-add_executable(bevfusion_det_consumer main.cpp)
+add_executable(bevfusion_det_consumer main.cpp ../bevfusion_det_support/prepared_frame.cpp)
 target_compile_features(bevfusion_det_consumer PRIVATE cxx_std_17)
 if(TARGET yaml-cpp::yaml-cpp)
     set(yaml_target yaml-cpp::yaml-cpp)

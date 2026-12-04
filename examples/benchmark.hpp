@@ -5,7 +5,7 @@
 // Inference itself is always invoked through a public detector interface.
 #include <perception/profiling.hpp>
 #include <perception/version.hpp>
-#include <perception/types/results.hpp>
+#include "result_json.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -27,28 +27,6 @@ inline int BenchmarkCount(const char* text,int minimum) {
     const std::string value=text;std::size_t used=0;const auto n=std::stoll(value,&used);
     if(used!=value.size() || n<minimum || n>1000000) throw std::invalid_argument("Invalid benchmark iteration count");
     return static_cast<int>(n);
-}
-inline std::string Quote(const std::string& value) {
-    std::ostringstream out;out<<'"';
-    for(unsigned char c:value) {
-        if(c=='"'||c=='\\') out<<'\\'<<c;
-        else if(c<32) out<<"\\u00"<<std::hex<<std::setw(2)<<std::setfill('0')<<int(c)<<std::dec;
-        else out<<c;
-    }
-    out<<'"';return out.str();
-}
-inline void WriteDetections(std::ostream& out,const DetectionResult& result) {
-    out<<'[';bool first=true;
-    for(const auto& d:result.objects) {
-        if(!first)out<<',';
-        first=false;
-        const auto& b=d.box;
-        out<<"{\"class_id\":"<<d.class_id<<",\"score\":"<<d.score<<",\"box\":["
-           <<b.center.x<<','<<b.center.y<<','<<b.center.z<<','<<b.length<<','<<b.width<<','<<b.height<<','<<b.yaw<<"],\"velocity\":";
-        if(d.velocity)out<<'['<<d.velocity->x<<','<<d.velocity->y<<']';else out<<"null";
-        out<<'}';
-    }
-    out<<']';
 }
 inline void WriteGpu(std::ostream& out,int device) {
 #ifdef PERCEPTION_DEMO_CUDA

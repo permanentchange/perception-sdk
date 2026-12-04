@@ -1,6 +1,6 @@
 // [EXAMPLE ONLY / APP INTEGRATION] Manifest validation and result publishing.
 #include "support.hpp"
-#include "../benchmark.hpp" // reuse Quote / WriteDetections; no benchmark executed
+#include "../result_json.hpp"
 #include <yaml-cpp/yaml.h>
 #include <cmath>
 #include <iostream>
