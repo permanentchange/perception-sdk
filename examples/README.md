@@ -27,7 +27,7 @@
 | [grae_3dmot](grae_3dmot/README.md) | 正式公共 ITracker、连续帧 Update、Ego 输出与 Reset；真实 TensorRT | 第一次集成 GRAE，构造输入仅用于演示 |
 | [centerpoint_grae](../docs/DETECTION_TRACKING.md) | 真实 PCD 序列 → CenterPoint → 正式 GRAETracker → JSONL | 公共接口组合；位姿缺失时必须显式启用静止模式 |
 | [bevfusion_det_grae](../docs/DETECTION_TRACKING.md) | 复用 prepared 点云、图像、jobs，真实 Infer → Update | LiDAR+Camera 连续跟踪；不直接调用私有 Pipeline |
-| [consumer](consumer/CMakeLists.txt) | 安装包/Mock/no-backend 合约检测 | CMake 包验证，不是传感器接入样例 |
+| [consumer](consumer/CMakeLists.txt) | 安装包/Mock/no-backend 合约检测，按已安装包的 GRAE 能力选择工厂断言 | CMake 包验证，不是传感器接入样例 |
 | [mock_demo.cpp](mock_demo.cpp) / [mock_fixture.hpp](mock_fixture.hpp) | **测试专用 Mock**；输出合成结果 | 不能作为真实 BEVFusionDet 或 OCC/Tracker 后端例证 |
 | [benchmark.hpp](benchmark.hpp) | Examples 计时、报告辅助逻辑 | 不属于 SDK `Infer` 接口 |
 
