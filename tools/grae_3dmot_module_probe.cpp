@@ -1,6 +1,7 @@
 // Runs the actual private C++ runtime, without trtexec or Python inference.
 #include "algorithms/grae_3dmot/runtime.hpp"
 #include "algorithms/grae_3dmot/config.hpp"
+#include "algorithms/grae_3dmot/features.hpp"
 #include <cuda_runtime_api.h>
 #include <perception/grae_3dmot.hpp>
 #include <algorithm>
@@ -121,6 +122,66 @@ void SpecialCases(Runtime& runtime, const fs::path& small) {
            out.affinity_logits.values == first.affinity_logits.values, "Cascade wiring differs from explicit chain");
     std::cout << "PASS empty/first-frame/capacity/shape/transaction/retry/cascade wiring\n";
 }
+void GeometrySmoke(Runtime& runtime) {
+    // Diagnostic fixtures only: caller-supplied snapshots are never generated
+    // by the production geometry/features module or maintained as tracks.
+    GRAETrackerConfig config;
+    config.object_classes = {{42,"car"},{7,"truck"},{100,"barrier"}};
+    FrameContext context;
+    context.header = {1700000000123456789LL,23,"ego"};
+    context.ego_pose = EgoPose{context.header.timestamp_ns,"diagnostic_reference",
+        {{10,-3,1},{std::cos(0.075),std::sin(0.075),0,0}}};
+    DetectionResult detections{context.header,{
+        {{{1,2,0.5f},4,2,1.5f,0.3f},42,0.9f,Vector2f{1,0.2f}},
+        {{{2,1,1},1,1,1,0},100,0.8f,std::nullopt},
+        {{{4,3,1},8,2.5f,3,-0.2f},7,0.7f,std::nullopt}}};
+    PreparedInput first;
+    Success(PrepareInputs(detections,context,config,{},first));
+    Expect(first.detections.objects.size()==2 && first.detections.objects[1].original_detection_index==2 &&
+           first.detections.objects[0].model_class_index==0 && first.detections.objects[1].model_class_index==6 &&
+           first.detections.filtered_detection_indices==std::vector<std::size_t>({1}), "Geometry mapping/filter indices");
+    Output out;
+    Success(runtime.Cascade(first.features.spatial,first.features.history,out));
+    Check("geometry first-frame instance",out.instance_feature,{2,128});
+    Check("geometry first-frame motion",out.motion_feature,{2,128});
+    Check("geometry first-frame affinity",out.affinity_logits,{2,0});
+    Expect(out.motion_feature.values==out.instance_feature.values,"Geometry first-frame copy");
+    Detection restored;
+    Success(GeometryToEgo(first.detections.objects[0],context,"ego",restored));
+    Expect(std::abs(restored.box.center.x-1)<1e-5 && std::abs(restored.box.yaw-0.3f)<1e-5,"SDK/full-pose round trip");
+    std::vector<TrackSnapshot> history(3);
+    for (std::size_t j=0;j<history.size();++j) {
+        history[j].predicted=first.detections.objects[j%2];
+        // These positions are explicitly supplied as already predicted fixtures.
+        history[j].predicted.center.x+=0.5*double(j+1);
+        history[j].predicted.observation_time_ns=context.header.timestamp_ns-static_cast<std::int64_t>(j+1)*250000000;
+        for (std::size_t k=0;k<128;++k) history[j].motion_feature[k]=static_cast<float>(j*128+k)/512;
+    }
+    PreparedInput prepared;
+    Success(PrepareInputs(detections,context,config,history,prepared));
+    Tensor spatial;
+    Success(runtime.Spatial(prepared.features.spatial,spatial));
+    Check("geometry standalone spatial",spatial,{2,128});
+    TemporalOutput temporal;
+    Success(runtime.Temporal({2,spatial,prepared.features.history},temporal));
+    Check("geometry standalone temporal motion",temporal.motion_feature,{2,128});
+    Check("geometry standalone temporal affinity",temporal.affinity_logits,{2,3});
+    Success(runtime.Cascade(prepared.features.spatial,prepared.features.history,out));
+    Check("geometry cascade motion",out.motion_feature,{2,128});
+    Check("geometry cascade affinity",out.affinity_logits,{2,3});
+    Expect(out.instance_feature.values==spatial.values && out.motion_feature.values==temporal.motion_feature.values &&
+           out.affinity_logits.values==temporal.affinity_logits.values,"Geometry cascade wiring");
+    detections.objects.clear();
+    Success(PrepareInputs(detections,context,config,history,prepared));
+    Success(runtime.Cascade(prepared.features.spatial,prepared.features.history,out));
+    Check("geometry empty instance",out.instance_feature,{0,128});
+    Check("geometry empty motion",out.motion_feature,{0,128});
+    Check("geometry empty affinity with history",out.affinity_logits,{0,3});
+    Success(PrepareInputs(detections,context,config,{},prepared));
+    Success(runtime.Cascade(prepared.features.spatial,prepared.features.history,out));
+    Check("geometry empty first frame",out.affinity_logits,{0,0});
+    std::cout << "PASS SDK DetectionResult/FrameContext -> geometry/features -> real Spatial/Temporal/Cascade\n";
+}
 } // namespace
 int main(int argc, char** argv) {
     try {
@@ -131,8 +192,8 @@ int main(int argc, char** argv) {
             const std::string arg = argv[i];
             if (arg == "--help") {
                 std::cout << "grae_3dmot_module_probe --model model.yaml [--deployment deployment.yaml] --device 0 "
-                             "--mode load|spatial|temporal|cascade|suite [--input directory]\n"
-                             "suite input is the reference root; other modes take one nN_mM directory.\n";
+                             "--mode load|spatial|temporal|cascade|suite|geometry [--input directory]\n"
+                             "suite input is the reference root; spatial/temporal/cascade take one nN_mM directory. geometry uses SDK fixtures.\n";
                 return 0;
             }
             Expect(i + 1 < argc, "Missing argument value: " + arg);
@@ -144,7 +205,7 @@ int main(int argc, char** argv) {
             else if (arg == "--mode") mode = value;
             else throw std::runtime_error("Unknown argument: " + arg);
         }
-        Expect(mode == "load" || mode == "spatial" || mode == "temporal" || mode == "cascade" || mode == "suite", "Unknown mode");
+        Expect(mode == "load" || mode == "spatial" || mode == "temporal" || mode == "cascade" || mode == "suite" || mode == "geometry", "Unknown mode");
         if (model.empty()) { std::cout << "SKIP: no external model config supplied (--model)\n"; return 77; }
         if (!deployment.empty()) {
             GRAETrackerConfig config; Success(LoadGRAETrackerConfig(deployment,config));
@@ -165,6 +226,7 @@ int main(int argc, char** argv) {
         Success(Runtime::Create(model,device,runtime));
         std::cout << "PASS CUDA initialization, Spatial/Temporal engine loading and tensor/profile contracts\n";
         if (mode == "load") return 0;
+        if (mode == "geometry") { GeometrySmoke(*runtime); return 0; }
         Expect(!input.empty(), "--input required for inference");
         if (mode == "suite") {
             for (const auto* size : {"n1_m1","n64_m48","n1_m1"})

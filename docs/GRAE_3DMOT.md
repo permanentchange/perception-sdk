@@ -1,12 +1,14 @@
 # GRAE-3DMOT TensorRT Runtime
 
-本阶段实现独立的私有 C++ Runtime，不实现完整 Tracker。启用 `PERCEPTION_ENABLE_GRAE_3DMOT=ON` 后，`LoadGRAETrackerConfig` 真实加载部署和模型配置；`CreateGRAETracker` 仍返回 `NotSupported`。关闭 GRAE 时保留原不可用行为，Mock 使用原有独立实现。所有公开头文件与 API 保持不变。
+当前已实现私有 CPU Geometry/Features 和 C++ TensorRT Runtime，不实现完整 Tracker。启用 `PERCEPTION_ENABLE_GRAE_3DMOT=ON` 后，`LoadGRAETrackerConfig` 真实加载部署和模型配置；`CreateGRAETracker` 仍返回 `NotSupported`。关闭 GRAE 时保留原不可用行为，Mock 使用原有独立实现。所有公开头文件与 API 保持不变。
 
 模型来源为 [GRAE-3DMOT 固定提交](https://github.com/altkddhfcjs/GRAE-3DMOT/tree/63def8bde5e199a4e77fdf4fab76a4b3511fe132)。仅消费已经构建的 TensorRT 10.3 FP16 mixed Engine，外部 IO 为 FP32；不导出 ONNX，不重建 Engine。
 
 ## 模块职责
 
-- `config.hpp/.cpp`：检查模型 schema、固定类别顺序、128 维特征、N/M Profile、Engine 文件以及部署配置；相对路径从所属 YAML 文件目录解析，失败保留原对象。公共 `object_classes` 为独立类别表，本阶段不执行类别映射。
+- `config.hpp/.cpp`：检查模型 schema、固定类别顺序、128 维特征、N/M Profile、Engine 文件以及部署配置；相对路径从所属 YAML 文件目录解析，失败保留原对象。公共 `object_classes` 为独立类别表，Geometry 按名称映射业务 ID，不直接作为 one-hot 索引。
+- `geometry.hpp/.cpp`：SDK Ego 检测到固定参考系、完整四元数、WLH 尺寸、可选速度、类别映射与来源索引；提供逆变换及严格 upright 导出辅助函数。
+- `features.hpp/.cpp`：纯 CPU 特征构建和 `PrepareInputs`，消费外部历史快照，不维护轨迹状态，不调用 Engine。
 - `engine.hpp/.cpp`：GRAE 专属 TensorRT 10 name-based adapter；检查真实 Engine 的精确端口数量、名称、方向、FP32 dtype、device/linear 格式、动态维度声明和唯一 Profile 的 MIN/OPT/MAX。检查 Context 推导出的输出 Shape，然后执行 `enqueueV3`。
 - `runtime.hpp/.cpp`：每实例持有设备、单 CUDA Stream、两个 Engine/Context 和可复用设备 Buffer，提供私有 Spatial、Temporal、Cascade 入口。级联使用拥有存储的 Host 中间结果，按同一 Stream 同步传递；成功输出拥有自身存储，失败保留旧结果。校验失败可重试，CUDA/推理失败后需重建实例。仅支持同实例串行调用。
 - `tools/grae_3dmot_module_probe.cpp`：链接同一 Runtime Object Library，真实执行 C++ 推理；不调用 trtexec 或 Python。私有符号不导出，未新增 SDK API。
@@ -103,7 +105,7 @@ ctest --test-dir build/grae-all --output-on-failure
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-## 本次实测结果（2026-12-04）
+## Runtime 阶段实测结果（2026-12-04，上一阶段）
 
 基于 `origin/main b883d8b`，Ubuntu x86_64、RTX 4090/SM89、CUDA 12.8.61、TensorRT 10.3.0.26，使用已有外部 Engine 和 reference。所有 C++ 构建启用严格警告。
 
@@ -124,6 +126,85 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 
 这批结果仅验证流程、契约与基本生命周期，不代表跟踪精度或模型数值精度验收。现有检测器烟测日志位于本机忽略目录 `test_outputs/grae-detector-regression-dlit9v9y/`，CTest 结果位于各构建目录的 `Testing/Temporary/LastTest.log`。
 
+## 阶段 3：几何特征与 SDK 适配
+
+数据流为 `DetectionResult + FrameContext + GRAETrackerConfig + TrackSnapshot[] → PrepareInputs → PreparedInput → Runtime::Cascade`。全部位于 GRAE 私有目录，不改变公共 API、检测器或 TensorRT Engine/Runtime。CPU 模块编译为内部 Object Library，仅在启用 GRAE 时链接进 SDK；CPU 测试可在 no-backend/Mock 构建单独链接，不向 Mock 库混入真实后端。
+
+`ObjectGeometry` 保存完整姿态、三维中心、局部 WLH 尺寸、分数、业务/模型类别、实际观测时间、可选速度及原始检测索引。`header` 表示几何所在坐标系及几何时刻。`GeometryFrame` 在 N=0 时仍保存参考帧，并记录被过滤的原始索引。`TrackSnapshot.predicted.header` 必须等于当前固定参考帧 header；位置已经由调用方预测，`observation_time_ns` 是上一次实际观测时间，不能用预测时间覆盖。`motion_feature` 为固定 128 维数组，按输入轨迹顺序原样复制。
+
+最小内部调用方式（不作为公共 SDK 接口安装）：
+
+```cpp
+perception::grae::PreparedInput prepared;
+auto status = perception::grae::PrepareInputs(detections, context, config, snapshots, prepared);
+perception::grae::Output output;
+if (status.ok()) {
+    status = runtime.Cascade(prepared.features.spatial, prepared.features.history, output);
+}
+// output 第 i 行对应 prepared.detections.objects[i].original_detection_index；
+// affinity 第 j 列对应 snapshots[j]。成功后才消费 output。
+```
+
+### 与官方输入语义的对应及必要适配
+
+依据本地固定提交的 `trainer/predictor.py::spatial_feature/temporal_feature/setup_instance/_test_mini_seq`、`tools/convert_dataset.py`、`dataset/nuscenes_dataset.py`、`models/main.py`：
+
+- 官方直接消费 NuScenes 序列中的中心、四元数、WLH 尺寸及类别。本 SDK 从 upright Ego box 构造 `q_ego_from_box = [cos(yaw/2),0,0,sin(yaw/2)]`，再用 `q_reference_from_ego * q_ego_from_box` 左乘变换；中心为 `R*p+t`，局部尺寸保持不变，重排为 `[width,length,height]`。几何中心不做半高度偏移。
+- 参考系来自当前 EgoPose 的 `reference_frame_id`，不绑定 NuScenes Global、Odom 或固定字符串。Detection/Context 的时间、sequence_id、frame_id 必须一致；EgoPose 时间必须匹配。位姿必须存在且有限，四元数范数误差允许 1e-6，计算时仅归一化舍入误差，**不翻转 q/-q 符号**。调用方应保持参考系和位姿四元数符号约定稳定；本阶段不评估不同参考系下的模型精度。
+- 完整姿态保留到特征输入。`GeometryToEgo` 先做逆变换，仅当目标局部 Z 与 Ego +Z 平行（1e-6 容差）时返回 upright box，否则 `UnsupportedFormat`；不把倾斜框静默投影为无损 yaw。检测对象本身无 header，未来结果 header 应采用已验证的 `context.header`。未知速度保持 `nullopt`。对 SDK 已提供的 XY 物理速度，本适配器明确采用源平面运动假设 `(vx,vy,0)` 再旋转，`Velocity.source_plane_assumption=true` 记录该假设，垂向零不是实测值；不加平移、不估计速度。逆向只输出 SDK 能表达的 XY 分量。
+- 按配置类别名称建立非连续业务 ID→固定模型索引的映射，精确匹配七个类别。已声明但不支持的类别过滤并记录原索引；未声明 ID 返回 `InvalidArgument`。历史快照必须已是受支持类别且业务/模型索引一致，历史顺序保持不变。不执行官方数据准备阶段的 NMS、0.1 过滤或 predictor 的匹配阈值。
+- `coordinate_info` 为 `[center(3), quaternion(4), WLH(3), score(1), one_hot(7)]`。`spatial_info[i,j]` 为 `[center_i-center_j, quaternion_i-quaternion_j, WLH_i-WLH_j, score_j, one_hot_i-one_hot_j, distance]`。四元数分量直接相减；距离为 `sqrt(hypot(dx,dy,dz))`，即平方和的四次方根。
+- Temporal 临时向量为 `[center(3), quaternion(4), WLH(3), score(1), age_seconds(1)]`。先以 int64 纳秒做 `current-observation`，转换为双精度秒再转 FP32，然后逐分量计算 detection−track。当前 SDK 检测 age=0；历史 age 使用实际观测时间。`temporal_dist[j,i]=sqrt(hypot(dx,dy))`，忽略 Z，保持 **M×N**。历史 feature 不融合、不更新。
+- 几何变换使用双精度，最终 Tensor 为连续 FP32；溢出/非有限值明确拒绝。N 上限在类别过滤后检查，不截断支持类别；M 上限按提供快照数检查。首帧不构造 Temporal 临时关系，仅保留 Runtime 要求的零轴 Tensor 描述；N=0 使用原 Runtime 空输入路径。缺失位姿即使在空帧中也报错。
+
+### SmartCudaa 编译与验证
+
+沿用前文资产软链接与 GRAE-only CMake 命令，**直接使用已有 SM89 FP16 Engine**。增加的 CPU 单元测试无需模型、YAML、GPU 或 TensorRT：
+
+```bash
+cmake -S . -B build/grae-features-cpu \
+  -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF \
+  -DPERCEPTION_ENABLE_CONFIG_TESTS=OFF -DPERCEPTION_BUILD_EXAMPLES=OFF \
+  -DPERCEPTION_STRICT_WARNINGS=ON
+cmake --build build/grae-features-cpu --target grae_features_test -j8
+ctest --test-dir build/grae-features-cpu -R '^grae_features$' --output-on-failure
+
+# 重新配置已有 GRAE 构建以注册新测试
+cmake -S . -B build/grae
+cmake --build build/grae -j8
+ctest --test-dir build/grae --output-on-failure
+
+# 无需 --input 或 reference 文件：从合法 SDK 数据生成真实特征
+build/grae/grae_3dmot_module_probe \
+  --model models/grae_3dmot/model.example.yaml --device 0 --mode geometry
+
+# 回归上一阶段 + 新几何测试；三模块构建方法见上文
+cmake --build build/grae-all -j8
+ctest --test-dir build/grae-all --output-on-failure
+python3 -m unittest discover -s tests -p 'test_*.py'
+```
+
+`geometry` 模式仅在诊断工具中构造测试用检测、Context 和外部历史快照：非平凡平移/倾斜姿态、非连续类别 ID、类别过滤、N=2/M=0、N=2/M=3、N=0/M=3 和 N=M=0，分别调用真实 Spatial、Temporal 和 Cascade，并检查 Shape 与有限值。诊断 fixture 的历史位置及 128 维 Feature 是明确构造的测试输入，不属于正式轨迹生成、预测或更新逻辑。`--deployment` 保持上一阶段的配置加载检查用途；geometry fixture 使用工具中明确指定的测试类别表。
+
+### 阶段 3 实测结果（2026-12-04）
+
+在上一阶段提交 `78229b4` 上继续开发，RTX 4090、CUDA 12.8.61、TensorRT 10.3.0.26，严格 C++ 警告开启：
+
+| 检查 | 结果 |
+|---|---|
+| CPU/no-backend CTest | 10/10 PASS，包含新 `grae_features` |
+| 独立 CPU Geometry/Features（关闭 YAML 配置测试，ASan+UBSan） | 1/1 PASS，无 sanitizer 报错 |
+| GRAE-only CTest | 12/12 PASS，0 FAIL、0 SKIP，保留上一阶段全部测试 |
+| Mock CTest | 12/12 PASS |
+| 三模块联合构建 CTest | 19/19 PASS，含原检测器 CPU/GPU 测试，0 FAIL、0 SKIP |
+| Python 测试，含新架构边界 | 24/24 PASS |
+| 新几何特征真实推理 | 首帧、历史、空输入及三个执行入口均 PASS；输出 `[2,128]`、`[2,3]` 等 Shape 正确，无 NaN/Inf；GPU 0 CTest 和 GPU 1 直接执行均 PASS |
+| 原检测器 C++ 推理回归 | BEVFusionDet 两帧均 Infer 成功，CenterPoint 对已有点云 Infer 成功（空检测）；日志在 `test_outputs/grae-stage3-detector-regression-9eykm_ll/` |
+| 诊断 SKIP/FAIL 分支 | 新几何 CTest 未配置资产时 SKIP；直接运行无模型/隐藏 GPU 返回 77；显式缺失配置返回 FAIL/1，均符合预期 |
+| 公共 API、Engine/Runtime、资产 | 公共头文件、原检测器、Mock、Engine/Runtime、官方源码无修改；GRAE 私有符号未导出，无新增模型资产 |
+
+CPU 预期值检查覆盖平移、Yaw/非平面姿态、非交换四元数乘法顺序、正逆向往返、倾斜 upright 拒绝、WLH/wxyz 顺序、七类映射/不支持类过滤/未声明 ID、完整 Spatial/Temporal 特征排列、3D 与 XY 四次方根距离、1 ns 时间差、历史 Feature 顺序、空轴、容量及失败保留原对象。未进行模型精度或性能专项验收。
+
 ## 本阶段之外
 
-不实现 Geometry、Ego/Odom、Detection 转换、类别映射执行、运动预测、Sigmoid/关联、LAPJV、Track Manager、ID 或历史管理，不实现 `ITracker::Update` 或检测器到 Tracker 的链路。未进行 PyTorch/TensorRT 数值精度专项验证、性能优化、长时稳定性或 Orin 验证。
+不实现运动预测、速度估算、Sigmoid/关联分数融合、LAPJV、Track Manager、ID 或历史 Feature 更新/管理，不实现 `ITracker::Update` 或检测器到 Tracker 的链路。未进行 PyTorch/TensorRT 数值精度专项验证、性能优化、长时稳定性或 Orin 验证。

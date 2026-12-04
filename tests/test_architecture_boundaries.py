@@ -82,6 +82,20 @@ class ArchitectureBoundaryTest(unittest.TestCase):
         for dependency in ("spconv", "Protobuf", "enable_language(CUDA)"):
             self.assertNotIn(dependency, common)
 
+    def test_grae_geometry_features_are_cpu_only(self) -> None:
+        for name in ("geometry.hpp", "geometry.cpp", "features.hpp", "features.cpp"):
+            contents = self.read("src/algorithms/grae_3dmot/" + name)
+            for dependency in ("NvInfer", "cuda_runtime", "yaml-cpp", "Eigen", '"engine.hpp"'):
+                self.assertNotIn(dependency, contents)
+        for name in ("engine.hpp", "engine.cpp"):
+            contents = self.read("src/algorithms/grae_3dmot/" + name)
+            self.assertNotIn('"geometry.hpp"', contents)
+            self.assertNotIn('"features.hpp"', contents)
+            self.assertNotIn("DetectionResult", contents)
+        root = self.read("CMakeLists.txt")
+        self.assertIn("add_test(NAME grae_features", root)
+        self.assertIn("$<TARGET_OBJECTS:grae_3dmot_cpu>", self.read("cmake/GRAE3DMOT.cmake"))
+
     def test_single_backend_deb_is_not_centerpoint_only(self) -> None:
         root_cmake = self.read("CMakeLists.txt")
         deb_cmake = self.read("cmake/PerceptionDeb.cmake")
