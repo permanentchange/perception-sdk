@@ -6,7 +6,7 @@
 
 - 目标设备：Ubuntu 22.04 x86_64 NVIDIA GPU 或 Jetson Orin；TensorRT **10.3+、主版本 10**，兼容的 CUDA、libspconv 与 GPU 架构。
 - 资产：三个 TensorRT Engine（camera、bev_features、query_decoder）、一个 libspconv ONNX（lidar_sparse）以及轻量 `model.yaml`。Engine 应在目标设备/相容环境构建。
-- 模型配置需声明 `kind: bevfusion_det`、`deployment_format_version: 1`、五个相机槽、类别、固定 Tensor 名/Shape/类型及 BEV→Query 连接。运行时验证 Engine 端口契约，**不自动下载、重建或替换模型资产**。
+- 模型配置需声明 `kind: bevfusion_det`、`deployment_format_version: 1`、五个相机槽、类别、固定 Tensor 名/Shape/类型及 BEV→Query 连接。运行时同时验证真实 Engine 与 YAML、固定算法布局的完整 Rank/各轴 Shape，不能仅凭元素数量相同接受轴重排，**不自动下载、重建或替换模型资产**。
 - 可复用已有模型配置；如为旧的完整导出 YAML，可用 `tools/convert_bevfusion_det_model.py --model-config /path/model.yaml --output /path/runtime-model.yaml` 转为轻量配置。
 
 在目标设备上从已有 ONNX 导出构建 Engine（此命令不进行参考数值验收）：
@@ -24,6 +24,8 @@ FP16 允许 TensorRT 混合精度，Camera/BEV/Query 的 I/O 仍为 Float32（Qu
 ## 配置、输入和输出
 
 部署 YAML 模板见 `models/bevfusion_det/runtime.example.yaml`。必须填写真实标定和模型路径，不应直接运行空模板。
+
+CPU reference 与 GPU 入口共用输入描述检查：拒绝未知内存/标量类型、非法或重叠字段、短 Buffer 及溢出的容量计算。图像只需覆盖 `(height-1)*row_stride+width*3` 字节，最后一行无需尾部 padding。即将发布的检测若包含非正尺寸、非法 score 或其他违反公共结果契约的数据，返回 InferenceFailed 并保留旧结果，不通过 clamp 或补最小尺寸修正。
 
 | 项目 | 约定 |
 |---|---|

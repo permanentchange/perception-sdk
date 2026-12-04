@@ -109,6 +109,9 @@ void Test() {
     view=View(good);view.point_count=0;Reject([&]{(void)gpu.Forward(view,stream.value);});
     view=View(good);view.fields.push_back(view.fields[0]);Reject([&]{(void)gpu.Forward(view,stream.value);});
     view=View(good);view.buffer.size_bytes=1;Reject([&]{(void)gpu.Forward(view,stream.value);});
+    view=View(good);view.buffer.memory_type=static_cast<MemoryType>(99);Reject([&]{(void)gpu.Forward(view,stream.value);});
+    view=View(good);view.fields[1].offset_bytes=0;Reject([&]{(void)gpu.Forward(view,stream.value);});
+    view=View(good);view.fields[0].scalar_type=static_cast<ScalarType>(99);Reject([&]{(void)gpu.Forward(view,stream.value);});
     Compare(gpu,View(good),stream.value,true); // Recovery after errors and bitmap reuse.
     CudaVoxelizer other;Compare(other,View(good),stream.value);
 }

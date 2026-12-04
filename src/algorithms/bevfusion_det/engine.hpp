@@ -26,7 +26,7 @@ public:
     ~Engine();
     Engine(const Engine&)=delete;
     Engine& operator=(const Engine&)=delete;
-    void Expect(const std::string& name,bool input,const std::string& dtype,std::size_t elements) const;
+    void Expect(const std::string& name,bool input,const std::string& dtype,const std::vector<std::int64_t>& shape) const;
     void Run(cudaStream_t stream);
     void Upload(const std::string& name,const void* data,cudaStream_t stream);
     void Download(const std::string& name,std::vector<float>& out,cudaStream_t stream,

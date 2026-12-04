@@ -77,7 +77,7 @@ void Test(unsigned width,unsigned height,unsigned disabled_mask) {
         std::fill(expected.begin()+kTotal,expected.end(),123.f);
         for(std::size_t n=0;n<5;++n) {
             if(!plan.cameras[n].valid)continue;
-            source[n].assign(stride*height+13,0xa5);
+            source[n].assign((height-1)*stride+std::size_t(width)*3+13,0xa5);
             auto* data=source[n].data()+13;
             for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x)for(unsigned c=0;c<3;++c) {
                 unsigned value=(17*x+31*y+67*n+53*c)%256;
@@ -93,7 +93,7 @@ void Test(unsigned width,unsigned height,unsigned disabled_mask) {
                 std::memcpy(pinned[n].data(),source[n].data(),source[n].size());
                 data=pinned[n].as<unsigned char>()+13;
             }
-            im.planes={{{data,stride*height,use_pinned?MemoryType::HostPinned:MemoryType::Host,-1},stride}};
+            im.planes={{{data,(height-1)*stride+std::size_t(width)*3,use_pinned?MemoryType::HostPinned:MemoryType::Host,-1},stride}};
             images[n]=&im;
             Preprocess(im,plan.preprocess[n],reference,expected.data()+n*kSlot,kSlot);
             if(frame==1)CheckHorizontal(im,plan.preprocess[n],reference,stream.value);
@@ -130,6 +130,7 @@ void Test(unsigned width,unsigned height,unsigned disabled_mask) {
         views[n].planes[0].buffer.data=nullptr;reject();views[n]=good;
         views[n].planes[0].buffer.memory_type=MemoryType::CudaDevice;reject();views[n]=good;
         views[n].planes[0].buffer.device_id=0;reject();views[n]=good;
+        views[n].planes[0].buffer.memory_type=static_cast<MemoryType>(99);reject();views[n]=good;
     }
     ExpectFailure([&]{gpu->Forward(images,nullptr,kTotal,stream.value);});
     ExpectFailure([&]{gpu->Forward(images,output.as<float>(),kTotal-1,stream.value);});

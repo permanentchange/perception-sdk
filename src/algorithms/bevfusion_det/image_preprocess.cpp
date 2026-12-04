@@ -67,11 +67,7 @@ void CudaImagePreprocessor::Validate(const std::array<const ImageView*,5>& image
         Require(images[n],"Missing enabled camera image");
         // Same metadata contract as the retained CPU Preprocess reference.
         const auto& im=*images[n];const auto& plan=slot.plan;
-        Require(im.pixel_format==PixelFormat::RGB8 && im.planes.size()==1,"Expected single plane RGB8");
-        const auto& p=im.planes[0];
-        Require(plan.width>0 && plan.height>0 && im.width==plan.width && im.height==plan.height,"Image/calibration dimensions differ");
-        Require(p.buffer.data && p.buffer.memory_type!=MemoryType::CudaDevice && p.buffer.device_id==-1,"Expected host RGB8 image");
-        Require(p.row_stride_bytes>=im.width*3 && p.row_stride_bytes<=SIZE_MAX/im.height && p.buffer.size_bytes>=p.row_stride_bytes*im.height,"Image buffer too short");
+        ValidateImageInput(im,plan.width,plan.height);
     }
 }
 void CudaImagePreprocessor::Forward(const std::array<const ImageView*,5>& images,float* output,

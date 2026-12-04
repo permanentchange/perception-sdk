@@ -41,20 +41,31 @@ Engine::Engine(const std::string& file,const YAML::Node& graph):impl_(std::make_
             const auto type=engine->getTensorDataType(name.c_str());std::string dtype=type==nvinfer1::DataType::kFLOAT?"float32":type==nvinfer1::DataType::kINT64?"int64":"unsupported";
             Require(spec["dtype"].as<std::string>()==dtype,"Engine dtype mismatch: "+name,ErrorCode::ModelLoadFailed);
             Require(dtype!="unsupported","Unsupported engine dtype: "+name,ErrorCode::ModelLoadFailed);
-            auto dims=engine->getTensorShape(name.c_str());std::vector<std::int64_t> shape;std::size_t size=1;
-            for(int k=0;k<dims.nbDims;++k){Require(dims.d[k]>0,"Dynamic engine unsupported for BEVFusionDet",ErrorCode::ModelLoadFailed);shape.push_back(dims.d[k]);size*=dims.d[k];}
-            Require(shape==spec["shape"].as<std::vector<std::int64_t>>() && engine->getTensorFormat(name.c_str())==nvinfer1::TensorFormat::kLINEAR && engine->getTensorLocation(name.c_str())==nvinfer1::TensorLocation::kDEVICE,"Engine shape/format mismatch: "+name,ErrorCode::ModelLoadFailed);
+            const auto dims=engine->getTensorShape(name.c_str());
+            std::vector<std::int64_t> shape;
+            std::size_t size=1;
+            for (int k=0;k<dims.nbDims;++k) {
+                Require(dims.d[k]>0,"Dynamic engine unsupported for BEVFusionDet",ErrorCode::ModelLoadFailed);
+                const auto axis=static_cast<std::size_t>(dims.d[k]);
+                Require(size<=SIZE_MAX/axis,"Engine tensor size overflow",ErrorCode::ModelLoadFailed);
+                shape.push_back(dims.d[k]);
+                size*=axis;
+            }
+            RequireTensorShape(shape,spec["shape"].as<std::vector<std::int64_t>>(),name);
+            Require(engine->getTensorFormat(name.c_str())==nvinfer1::TensorFormat::kLINEAR && engine->getTensorLocation(name.c_str())==nvinfer1::TensorLocation::kDEVICE,"Engine shape/format mismatch: "+name,ErrorCode::ModelLoadFailed);
+            Require(size<=SIZE_MAX/(dtype=="int64"?8:4),"Engine tensor byte overflow",ErrorCode::ModelLoadFailed);
             auto& p=ports[name];p.shape=shape;p.dtype=dtype;p.input=input;p.bytes=size*(dtype=="int64"?8:4);p.storage.Reserve(p.bytes);
             Require(context->setTensorAddress(name.c_str(),p.storage.data()),"Bind failed",ErrorCode::ModelLoadFailed);
         }
     }
 Engine::~Engine()=default;
-void Engine::Expect(const std::string& name,bool input,const std::string& dtype,std::size_t elements) const {
-        auto it=ports.find(name);
-        Require(it!=ports.end()&&it->second.input==input&&it->second.dtype==dtype&&
-                it->second.bytes==elements*(dtype=="int64"?8:4),
-                "Incompatible inference tensor: "+name,ErrorCode::ModelLoadFailed);
-    }
+void Engine::Expect(const std::string& name,bool input,const std::string& dtype,
+                    const std::vector<std::int64_t>& shape) const {
+    const auto it=ports.find(name);
+    Require(it!=ports.end() && it->second.input==input && it->second.dtype==dtype,
+            "Incompatible inference tensor: "+name,ErrorCode::ModelLoadFailed);
+    RequireTensorShape(it->second.shape,shape,name);
+}
 void Engine::Run(cudaStream_t stream){auto& context=impl_->context;auto& logger=impl_->logger;Require(context->enqueueV3(stream),"TensorRT execution failed: "+logger.Error(),ErrorCode::InferenceFailed);PERCEPTION_CUDA(cudaPeekAtLastError());}
 void Engine::Upload(const std::string& n,const void* data,cudaStream_t s) {auto& p=ports.at(n);PERCEPTION_CUDA(cudaMemcpyAsync(p.storage.data(),data,p.bytes,cudaMemcpyHostToDevice,s));}
 void Engine::Download(const std::string& n,std::vector<float>& out,cudaStream_t s,

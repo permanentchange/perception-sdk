@@ -15,19 +15,67 @@ Mat4 Transform(const RigidTransform& t) {
     out(0,3)=t.translation.x;out(1,3)=t.translation.y;out(2,3)=t.translation.z;
     Require(out.allFinite(),"Nonfinite transform");return out;
 }
-const Voxels& Voxelize(const PointCloudView& cloud,VoxelWorkspace& work) {
-    Require(cloud.buffer.memory_type!=MemoryType::CudaDevice && cloud.buffer.device_id==-1,"BEVFusionDet requires host points");
+void RequireTensorShape(const std::vector<std::int64_t>& actual,
+                        const std::vector<std::int64_t>& expected,const std::string& name) {
+    Require(actual==expected,"Incompatible tensor shape: "+name,ErrorCode::ModelLoadFailed);
+}
+namespace {
+std::size_t ScalarBytes(ScalarType type) {
+    switch (type) {
+    case ScalarType::Int8: case ScalarType::UInt8: return 1;
+    case ScalarType::Int16: case ScalarType::UInt16: return 2;
+    case ScalarType::Int32: case ScalarType::UInt32: case ScalarType::Float32: return 4;
+    case ScalarType::Int64: case ScalarType::UInt64: case ScalarType::Float64: return 8;
+    }
+    return 0;
+}
+void HostBuffer(const BufferView& buffer, std::size_t bytes) {
+    Require(buffer.memory_type==MemoryType::Host || buffer.memory_type==MemoryType::HostPinned,
+            "BEVFusionDet supports Host/HostPinned buffers only",ErrorCode::UnsupportedFormat);
+    Require(buffer.device_id==-1 && buffer.data && buffer.size_bytes>=bytes,"Invalid/short host buffer");
+}
+} // namespace
+std::array<std::size_t,5> ValidatePointInput(const PointCloudView& cloud) {
     Require(cloud.point_count>0 && cloud.point_count<=10000000,"Point count must be in [1,10000000]");
-    Require(cloud.point_stride>=20 && cloud.point_stride<=4096,"Invalid point stride");
-    Require(cloud.buffer.data && cloud.buffer.size_bytes>=cloud.point_count*cloud.point_stride,"Point buffer is too short");
+    Require(cloud.point_stride>=20 && cloud.point_stride<=4096 &&
+            cloud.point_count<=SIZE_MAX/cloud.point_stride,"Invalid/overflowing point stride/count");
+    HostBuffer(cloud.buffer,cloud.point_count*cloud.point_stride);
+    std::set<std::string> seen;
+    for (std::size_t i=0;i<cloud.fields.size();++i) {
+        const auto& field=cloud.fields[i];const auto bytes=ScalarBytes(field.scalar_type);
+        const auto lower=[](char c){return c>='a' && c<='z';};
+        Require(!field.name.empty() && lower(field.name.front()) &&
+                std::all_of(field.name.begin(),field.name.end(),[&](char c){return lower(c) || (c>='0' && c<='9') || c=='_';}) &&
+                seen.insert(field.name).second && bytes>0 && field.offset_bytes<=cloud.point_stride &&
+                bytes<=cloud.point_stride-field.offset_bytes,"Invalid/duplicate point field");
+        for (std::size_t j=0;j<i;++j) {
+            const auto& other=cloud.fields[j];
+            Require(field.offset_bytes>=other.offset_bytes+ScalarBytes(other.scalar_type) ||
+                    other.offset_bytes>=field.offset_bytes+bytes,"Overlapping point fields");
+        }
+    }
     const std::array<std::string,5> names={"x","y","z","intensity","has_intensity"};
-    std::array<std::size_t,5> offsets{};std::set<std::string> seen;
-    for(const auto& f:cloud.fields) Require(seen.insert(f.name).second,"Duplicate point field");
-    for(int c=0;c<5;++c) {
+    std::array<std::size_t,5> offsets{};
+    for (std::size_t c=0;c<names.size();++c) {
         const auto it=std::find_if(cloud.fields.begin(),cloud.fields.end(),[&](const auto& f){return f.name==names[c];});
-        Require(it!=cloud.fields.end() && it->scalar_type==ScalarType::Float32 && it->offset_bytes<=cloud.point_stride-4,"Missing/invalid Float32 point field: "+names[c]);
+        Require(it!=cloud.fields.end() && it->scalar_type==ScalarType::Float32,
+                "Missing/invalid Float32 point field: "+names[c]);
         offsets[c]=it->offset_bytes;
     }
+    return offsets;
+}
+void ValidateImageInput(const ImageView& image,unsigned width,unsigned height) {
+    Require(image.pixel_format==PixelFormat::RGB8 && image.planes.size()==1,"Expected single plane RGB8");
+    Require(width>0 && height>0 && image.width==width && image.height==height,"Image/calibration dimensions differ");
+    Require(std::size_t(width)<=SIZE_MAX/3,"Image row size overflow");
+    const std::size_t row=std::size_t(width)*3;
+    const auto& plane=image.planes[0];
+    Require(plane.row_stride_bytes>=row && std::size_t(height-1)<=(SIZE_MAX-row)/plane.row_stride_bytes,
+            "Invalid/overflowing image stride");
+    HostBuffer(plane.buffer,std::size_t(height-1)*plane.row_stride_bytes+row);
+}
+const Voxels& Voxelize(const PointCloudView& cloud,VoxelWorkspace& work) {
+    const auto offsets=ValidatePointInput(cloud);
     auto& out=work.voxels;auto& sums=work.sums;
     out.points.clear();out.means.clear();out.coors.clear();out.counts.clear();sums.clear();
     // At most 160000 occupied slots; load factor <= 1/2, no node allocation.
@@ -140,11 +188,8 @@ PreprocessPlan MakePreprocessPlan(unsigned width,unsigned height) {
     return plan;
 }
 void Preprocess(const ImageView& im,const PreprocessPlan& plan,ImageWorkspace& work,float* out,std::size_t size) {
-    Require(im.pixel_format==PixelFormat::RGB8 && im.planes.size()==1,"Expected single plane RGB8");
+    ValidateImageInput(im,plan.width,plan.height);
     const auto& p=im.planes[0];
-    Require(plan.width>0 && plan.height>0 && im.width==plan.width && im.height==plan.height,"Image/calibration dimensions differ");
-    Require(p.buffer.data && p.buffer.memory_type!=MemoryType::CudaDevice && p.buffer.device_id==-1,"Expected host RGB8 image");
-    Require(p.row_stride_bytes>=im.width*3 && p.row_stride_bytes<=SIZE_MAX/im.height && p.buffer.size_bytes>=p.row_stride_bytes*im.height,"Image buffer too short");
     Require(out && size>=3*224*384,"Preprocess output buffer too short",ErrorCode::InternalError);
     const int ch=plan.crop_height,left=plan.left,top=plan.top;
     const auto& cx=plan.horizontal;const auto& cy=plan.vertical;
@@ -235,8 +280,14 @@ DetectionResult Decode(const std::map<std::string,std::vector<float>>& p,const B
         d.box.yaw=std::remainder(yaw,2.f*float(M_PI));if(d.box.yaw>=float(M_PI))d.box.yaw-=2.f*float(M_PI);
         Require(std::isfinite(d.score)&&std::isfinite(d.box.yaw),"Nonfinite prediction",ErrorCode::InferenceFailed);
         // Keep query order; the optional threshold only filters final decoded detections.
-        if(cfg.score_threshold==0.0f || d.score>=cfg.score_threshold)
+        if(cfg.score_threshold==0.0f || d.score>=cfg.score_threshold) {
+            const auto& box=d.box;
+            Require(std::isfinite(box.center.x) && std::isfinite(box.center.y) && std::isfinite(box.center.z) &&
+                    box.length>0 && box.width>0 && box.height>0 &&
+                    box.yaw>=-float(M_PI) && box.yaw<float(M_PI) && d.class_id>=0 && d.class_id<9 &&
+                    d.score>=0 && d.score<=1,"Invalid public detection",ErrorCode::InferenceFailed);
             out.objects.push_back(d); // velocity deliberately absent
+        }
     }return out;
 }
 void SaveNpy(const std::filesystem::path& path,const void* data,const std::vector<std::int64_t>& shape,const std::string& dtype) {

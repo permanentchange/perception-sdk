@@ -16,6 +16,11 @@ inline void Require(bool condition,const std::string& message,ErrorCode c=ErrorC
     if(!condition) throw Failure(c,message);
 }
 Mat4 Transform(const RigidTransform&);
+void RequireTensorShape(const std::vector<std::int64_t>& actual,
+                        const std::vector<std::int64_t>& expected,const std::string& name);
+// Shared CPU/GPU-entry metadata checks. Payload and numerical policies stay local.
+std::array<std::size_t,5> ValidatePointInput(const PointCloudView&);
+void ValidateImageInput(const ImageView&, unsigned width, unsigned height);
 struct Camera {
     Mat4 cam2lidar=Mat4::Identity(), K=Mat4::Identity(), aug=Mat4::Identity(), lidar2img=Mat4::Identity();
     bool valid{false};

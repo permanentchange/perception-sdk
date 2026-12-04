@@ -169,7 +169,7 @@ void TestImagePlans() {
         }
         CHECK(plan.horizontal.data()==coefficients);
         auto bad=image;bad.width++;CHECK(Fails([&]{Preprocess(bad,plan,work,actual.data(),actual.size());}));
-        bad=image;bad.planes[0].buffer.size_bytes--;CHECK(Fails([&]{Preprocess(bad,plan,work,actual.data(),actual.size());}));
+        bad=image;bad.planes[0].buffer.size_bytes=(bad.height-1)*bad.planes[0].row_stride_bytes+std::size_t(bad.width)*3-1;CHECK(Fails([&]{Preprocess(bad,plan,work,actual.data(),actual.size());}));
         bad=image;bad.pixel_format=PixelFormat::BGR8;CHECK(Fails([&]{Preprocess(bad,plan,work,actual.data(),actual.size());}));
         Preprocess(image,plan,work,actual.data(),actual.size());
     }

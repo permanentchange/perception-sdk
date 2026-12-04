@@ -11,24 +11,6 @@
 namespace perception::bevfusion_det {
 using gpu::DeviceBytes;
 using gpu::PinnedBytes;
-namespace {
-std::array<std::size_t,5> Layout(const PointCloudView& cloud) {
-    Require(cloud.buffer.memory_type!=MemoryType::CudaDevice && cloud.buffer.device_id==-1,"BEVFusionDet requires host points");
-    Require(cloud.point_count>0 && cloud.point_count<=10000000,"Point count must be in [1,10000000]");
-    Require(cloud.point_stride>=20 && cloud.point_stride<=4096,"Invalid point stride");
-    Require(cloud.buffer.data && cloud.buffer.size_bytes>=cloud.point_count*cloud.point_stride,"Point buffer is too short");
-    const std::array<std::string,5> names={"x","y","z","intensity","has_intensity"};
-    std::array<std::size_t,5> offsets{};std::set<std::string> seen;
-    for(const auto& f:cloud.fields)Require(seen.insert(f.name).second,"Duplicate point field");
-    for(int c=0;c<5;++c) {
-        const auto it=std::find_if(cloud.fields.begin(),cloud.fields.end(),[&](const auto& f){return f.name==names[c];});
-        Require(it!=cloud.fields.end() && it->scalar_type==ScalarType::Float32 && it->offset_bytes<=cloud.point_stride-4,
-                "Missing/invalid Float32 point field: "+names[c]);
-        offsets[c]=it->offset_bytes;
-    }
-    return offsets;
-}
-}
 struct CudaVoxelizer::Impl {
     DeviceBytes input,points,keys_in,keys_out,ids_in,ids_out,flags,prefix,starts;
     DeviceBytes means,features,coors,counts,occupancy,metadata,temp;
@@ -50,7 +32,7 @@ struct CudaVoxelizer::Impl {
 CudaVoxelizer::CudaVoxelizer():impl_(std::make_unique<Impl>()) {}
 CudaVoxelizer::~CudaVoxelizer()=default;
 DeviceVoxels CudaVoxelizer::Forward(const PointCloudView& cloud,cudaStream_t stream,profiling::GpuProfiler* profile) {
-    const auto offsets=Layout(cloud);auto& w=*impl_;const int n=static_cast<int>(cloud.point_count);
+    const auto offsets=ValidatePointInput(cloud);auto& w=*impl_;const int n=static_cast<int>(cloud.point_count);
     try {
         w.Reserve(cloud.point_count);
         std::size_t scan_bytes=0,sort_bytes=0;

@@ -73,22 +73,22 @@ public:
             camera=std::make_unique<Engine>(model.files.at("camera"),model.manifest["graphs"]["camera"]);
             bev=std::make_unique<Engine>(model.files.at("bev_features"),model.manifest["graphs"]["bev_features"]);
             query=std::make_unique<Engine>(model.files.at("query_decoder"),model.manifest["graphs"]["query_decoder"]);
-            // The graph is fixed-shape: check actual buffer sizes before any
+            // The graph is fixed-shape: check actual ranks and axes before any
             // host upload or custom CUDA kernel can access them.
-            camera->Expect("images",true,"float32",5*3*224*384);
-            camera->Expect("sparse_depth",true,"float32",5*224*384);
-            camera->Expect("camera_mask",true,"float32",5);
-            camera->Expect("camera_features",false,"float32",5*80*28*48);
-            camera->Expect("depth_probabilities",false,"float32",5*58*28*48);
-            bev->Expect("lidar_bev",true,"float32",256*40*60);
-            bev->Expect("camera_bev",true,"float32",80*80*120);
-            bev->Expect("local_scores",false,"float32",21600);
-            query->Expect("query_ids",true,"int64",200);
-            query->Expect("center",false,"float32",2*200);
-            query->Expect("dim",false,"float32",3*200);
-            query->Expect("height",false,"float32",200);
-            query->Expect("rot",false,"float32",2*200);
-            query->Expect("score",false,"float32",9*200);
+            camera->Expect("images",true,"float32",{5,3,224,384});
+            camera->Expect("sparse_depth",true,"float32",{5,1,224,384});
+            camera->Expect("camera_mask",true,"float32",{5});
+            camera->Expect("camera_features",false,"float32",{5,80,28,48});
+            camera->Expect("depth_probabilities",false,"float32",{5,58,28,48});
+            bev->Expect("lidar_bev",true,"float32",{1,256,40,60});
+            bev->Expect("camera_bev",true,"float32",{1,80,80,120});
+            bev->Expect("local_scores",false,"float32",{1,9,40,60});
+            query->Expect("query_ids",true,"int64",{1,200});
+            query->Expect("center",false,"float32",{1,2,200});
+            query->Expect("dim",false,"float32",{1,3,200});
+            query->Expect("height",false,"float32",{1,1,200});
+            query->Expect("rot",false,"float32",{1,2,200});
+            query->Expect("score",false,"float32",{1,9,200});
             Require(std::count_if(camera->ports.begin(),camera->ports.end(),[](const auto& p){return p.second.input;})==3&&
                     std::count_if(bev->ports.begin(),bev->ports.end(),[](const auto& p){return p.second.input;})==2,
                     "Unexpected inference inputs",ErrorCode::ModelLoadFailed);
