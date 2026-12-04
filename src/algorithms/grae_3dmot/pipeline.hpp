@@ -11,10 +11,10 @@ public:
     Status Reset();
     const TrackManager& manager() const {return manager_;}
 private:
-    Pipeline()=default;
+    Pipeline(const GRAETrackerConfig& config, std::unique_ptr<Runtime> runtime)
+        : config_(config), runtime_(std::move(runtime)), manager_(runtime_->limits()) {}
     GRAETrackerConfig config_;
     std::unique_ptr<Runtime> runtime_;
     TrackManager manager_;
-    bool valid_{true};
 };
 } // namespace perception::grae

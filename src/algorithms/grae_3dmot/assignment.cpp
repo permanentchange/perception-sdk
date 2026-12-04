@@ -7,7 +7,7 @@ namespace perception::grae {
 Status SolveAssignment(const std::vector<double>& costs, std::size_t rows, std::size_t columns,
                        double limit, Assignment& output) {
     try {
-        Require(rows<=128 && columns<=256 && costs.size()==rows*columns && std::isfinite(limit) && limit>=0 && limit<=1,
+        Require(rows<=kMaxDetections && columns<=kMaxTracks && costs.size()==rows*columns && std::isfinite(limit) && limit>=0 && limit<=1,
                 "Invalid GRAE assignment dimensions/cost limit",ErrorCode::InvalidArgument);
         for (auto c:costs) Require(!std::isnan(c) && c>=0,"Invalid assignment cost",ErrorCode::InvalidArgument);
         Assignment next{std::vector<int>(rows,-1),std::vector<int>(columns,-1)};

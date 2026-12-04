@@ -1,6 +1,7 @@
 #pragma once
 // Internal synchronous runtime. Same-instance calls must be serial.
 #include <perception/status.hpp>
+#include "contract.hpp"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -34,6 +35,8 @@ public:
     ~Runtime();
     Runtime(const Runtime&) = delete;
     Runtime& operator=(const Runtime&) = delete;
+    Limits limits() const noexcept;
+    Status CheckHealth() const;
     Status Spatial(const SpatialInput&, Tensor& output);
     Status Temporal(const TemporalInput&, TemporalOutput& output);
     Status Cascade(const SpatialInput&, const HistoryInput&, Output& output);

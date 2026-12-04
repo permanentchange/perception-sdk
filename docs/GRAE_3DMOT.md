@@ -22,7 +22,7 @@ Spatial 端口为 `coordinate_info [N,18]`、`spatial_info [N,N,19]`、`spatial_
 
 Temporal 为 `instance_feature [N,128]`、`temporal_info [N,M,12]`、**`temporal_dist [M,N]`**、`tracked_feature [M,128]` → `motion_feature [N,128]`、**`affinity_logits [N,M]`**。Runtime 保留原始 Logits，由 Association 做 Sigmoid 和匹配。
 
-模型配置声明范围 N=1/64/128、M=1/48/256，创建时与真实 Engine Profile 比较。运行时拒绝越界、错误 Shape/元素数和非有限输入，不截断。内部 Tensor 的 Shape 必须完整，包括零维轴；`N=0` 时返回 `[0,128]` 特征与 `[0,M]` affinity；`M=0,N>0` 时仅运行 Spatial，motion 等于 instance，affinity 为 `[N,0]`。直接调用 Temporal 且 M=0 时拷贝输入 instance。空输入不会提交给 TensorRT。
+模型配置声明范围 N=1/64/128、M=1/48/256，创建时与真实 Engine Profile 比较。固定模型维度、类别顺序及支持上限集中于私有 `contract.hpp`。兼容的较小 Profile 仍受支持；Runtime 在验证真实 Engine 后，把实际 N/M 最大值传给 Features 和 TrackManager，当前输入及下一历史状态都必须符合该容量，超出时不提交时间、ID 或输出。业务类别 ID 支持完整有符号 int32_t，只有模型类别索引受 0..6 限制。运行时拒绝越界、错误 Shape/元素数和非有限输入，不截断。内部 Tensor 的 Shape 必须完整，包括零维轴；`N=0` 时返回 `[0,128]` 特征与 `[0,M]` affinity；`M=0,N>0` 时仅运行 Spatial，motion 等于 instance，affinity 为 `[N,0]`。直接调用 Temporal 且 M=0 时拷贝输入 instance。空输入不会提交给 TensorRT。
 
 ## 资产与构建（SmartCudaa 同样适用）
 
@@ -225,7 +225,7 @@ CPU 预期值检查覆盖平移、Yaw/非平面姿态、非交换四元数乘法
 5. `TrackManager::Apply` 在临时结果上执行匹配、Feature/速度更新、新 ID 分配、老化和输出策略。**包括新增轨迹在内的下一历史容量必须≤256**；N≤128，均不截断。
 6. 所有可能分配内存及失败的检查完成后，以不抛异常的移动一次提交 state、时间、ID 计数和输出。失败保持这些对象不变，可修正输入后重试同一未来时刻。Plan 绑定实例及 revision，提交或 Reset 后旧 Plan 拒绝再次使用；调用方不得修改 Plan。
 
-Runtime 执行失败沿用原错误机制；不可恢复错误要求重建 Pipeline。OutOfMemory 保留状态，是否能重试由 Runtime 自身有效状态决定。Reset 先通过原 Runtime 的零输入路径检查资源状态（不执行 Engine），成功后才清理 CPU 状态；不会用 CPU Reset 冒充 GPU Context 恢复。
+Runtime 是执行健康状态的唯一权威来源，Pipeline 不重复分类 TensorRT/CUDA 错误。Reset 直接查询私有 Runtime 状态后清理 CPU 状态，不构造零 Tensor、不执行 Engine、不重新加载模型。输入错误及排空成功的主机 OutOfMemory 保留状态并可重试；GPU 分配/执行错误或主动排空失败使 Runtime 失效，后续 Update/Reset 返回 InvalidState 并要求重建。排空失败优先返回相应 CUDA 错误（包括 DeviceLost），以固定容量诊断保存原异常信息；析构仍尽力清理，不调用 cudaDeviceReset。`grae_runtime_errors` 只测试给定错误码的传播，不制造真实 GPU 故障。
 
 ### Assignment 与两阶段关联
 

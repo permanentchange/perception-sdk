@@ -11,7 +11,7 @@ Status Associate(const GeometryFrame& detections,const std::vector<TrackSnapshot
                  const Tensor& logits,Association& output) {
     try {
         const auto n=detections.objects.size(),m=tracks.size();
-        Require(n<=128 && m<=256 && logits.shape==std::vector<std::int64_t>({static_cast<std::int64_t>(n),static_cast<std::int64_t>(m)}) && logits.values.size()==n*m,
+        Require(n<=kMaxDetections && m<=kMaxTracks && logits.shape==std::vector<std::int64_t>({static_cast<std::int64_t>(n),static_cast<std::int64_t>(m)}) && logits.values.size()==n*m,
                 "Invalid association logits shape/capacity",ErrorCode::InvalidArgument);
         auto validate=[&](const ObjectGeometry& g) {
             ValidateGeometry(g);

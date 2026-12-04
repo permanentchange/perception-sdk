@@ -58,23 +58,23 @@ struct Runtime::Impl {
     }
     void Capacity(int n, int m) const {
         Require(n >= 0 && n <= model.n.max && m >= 0 && m <= model.m.max,
-                "GRAE N/M outside configured engine capacity (N<=128, M<=256)", ErrorCode::InvalidArgument);
+                "GRAE N/M outside loaded Engine profile capacity", ErrorCode::InvalidArgument);
     }
     void Validate(const SpatialInput& in) const {
         Capacity(in.n, 0);
         const auto n = in.n;
-        Check(in.coordinate_info, {n,18}, "coordinate_info");
-        Check(in.spatial_info, {n,n,19}, "spatial_info");
+        Check(in.coordinate_info, {n,kCoordinateDimension}, "coordinate_info");
+        Check(in.spatial_info, {n,n,kSpatialDimension}, "spatial_info");
         Check(in.spatial_dist, {n,n}, "spatial_dist");
     }
     void Validate(int n, const HistoryInput& in) const {
         Capacity(n, in.m);
-        Check(in.temporal_info, {n,in.m,12}, "temporal_info");
+        Check(in.temporal_info, {n,in.m,kTemporalDimension}, "temporal_info");
         Check(in.temporal_dist, {in.m,n}, "temporal_dist (M,N)");
-        Check(in.tracked_feature, {in.m,128}, "tracked_feature");
+        Check(in.tracked_feature, {in.m,kFeatureDimension}, "tracked_feature");
     }
     Tensor Spatial(const SpatialInput& in) {
-        if (in.n == 0) return {{0,128},{}};
+        if (in.n == 0) return {{0,kFeatureDimension},{}};
         auto outputs = spatial->Run(in.n, 1, {{"coordinate_info", &in.coordinate_info},
             {"spatial_info", &in.spatial_info}, {"spatial_dist", &in.spatial_dist}}, stream.get());
         auto result = std::move(outputs.at("instance_feature"));
@@ -82,7 +82,7 @@ struct Runtime::Impl {
         return result;
     }
     TemporalOutput Temporal(int n, const Tensor& feature, const HistoryInput& in) {
-        if (n == 0) return {{{0,128},{}}, {{0,in.m},{}}};
+        if (n == 0) return {{{0,kFeatureDimension},{}}, {{0,in.m},{}}};
         if (in.m == 0) return {feature, {{n,0},{}}};
         auto outputs = temporal->Run(n, in.m, {{"instance_feature", &feature}, {"temporal_info", &in.temporal_info},
             {"temporal_dist", &in.temporal_dist}, {"tracked_feature", &in.tracked_feature}}, stream.get());
@@ -96,7 +96,8 @@ struct Runtime::Impl {
             gpu::DeviceScope scope(device);
             operation();
             return {};
-        } catch (const gpu::CudaFailure& e) { valid = false; return {e.code, e.what()}; }
+        } catch (const DrainFailure& e) { valid = false; return {e.code, e.what()}; }
+          catch (const gpu::CudaFailure& e) { valid = false; return {e.code, e.what()}; }
           catch (const Failure& e) {
             if (e.code != ErrorCode::InvalidArgument) valid = false;
             return {e.code, e.what()};
@@ -106,6 +107,11 @@ struct Runtime::Impl {
 };
 Runtime::Runtime() = default;
 Runtime::~Runtime() = default;
+Limits Runtime::limits() const noexcept { return {impl_->model.n.max, impl_->model.m.max}; }
+Status Runtime::CheckHealth() const {
+    if (!impl_->valid) return {ErrorCode::InvalidState, "GRAE Runtime failed; recreate instance"};
+    return {};
+}
 Status Runtime::Create(const std::string& path, int device, std::unique_ptr<Runtime>& output) {
     try {
         Require(device >= 0, "Invalid GPU device", ErrorCode::InvalidArgument);
@@ -131,7 +137,7 @@ Status Runtime::Spatial(const SpatialInput& in, Tensor& output) {
 Status Runtime::Temporal(const TemporalInput& in, TemporalOutput& output) {
     return impl_->Execute([&] {
         impl_->Validate(in.n, in.history);
-        Check(in.instance_feature, {in.n,128}, "instance_feature");
+        Check(in.instance_feature, {in.n,kFeatureDimension}, "instance_feature");
         auto next = impl_->Temporal(in.n, in.instance_feature, in.history);
         output = std::move(next);
     });

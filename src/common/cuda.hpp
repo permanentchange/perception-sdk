@@ -8,13 +8,17 @@
 #include <utility>
 
 namespace perception::gpu {
+inline ErrorCode CudaErrorCode(cudaError_t e) noexcept {
+    if (e==cudaErrorMemoryAllocation) return ErrorCode::OutOfMemory;
+    if (e==cudaErrorIllegalAddress || e==cudaErrorAssert || e==cudaErrorLaunchFailure ||
+        e==cudaErrorLaunchTimeout || e==cudaErrorECCUncorrectable) return ErrorCode::DeviceLost;
+    return ErrorCode::CudaError;
+}
 struct CudaFailure : std::runtime_error {
     ErrorCode code;
     CudaFailure(cudaError_t e,const char* op)
         : std::runtime_error(std::string(op)+": "+cudaGetErrorString(e)),
-          code(e==cudaErrorMemoryAllocation?ErrorCode::OutOfMemory:
-              (e==cudaErrorIllegalAddress || e==cudaErrorAssert || e==cudaErrorLaunchFailure ||
-               e==cudaErrorLaunchTimeout || e==cudaErrorECCUncorrectable)?ErrorCode::DeviceLost:ErrorCode::CudaError) {}
+          code(CudaErrorCode(e)) {}
 };
 inline void CudaCheck(cudaError_t e,const char* op) { if(e!=cudaSuccess) throw CudaFailure(e,op); }
 #define PERCEPTION_CUDA(expr) ::perception::gpu::CudaCheck((expr),#expr)

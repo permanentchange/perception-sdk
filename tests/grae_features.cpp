@@ -17,7 +17,7 @@ void Near(double value, double expected, double tolerance = 1e-6) {
 void Success(const Status& s) { if (!s.ok()) throw std::runtime_error(s.message); }
 GRAETrackerConfig Config() {
     GRAETrackerConfig c;
-    c.object_classes = {{42,"car"},{5,"pedestrian"},{0,"truck"},{9,"barrier"},
+    c.object_classes = {{-42,"car"},{5,"pedestrian"},{0,"truck"},{9,"barrier"},
                         {19,"bicycle"},{12,"bus"},{8,"motorcycle"},{30,"trailer"}};
     return c;
 }
@@ -27,14 +27,19 @@ FrameContext Context() {
     return c;
 }
 DetectionResult Detections(const FrameContext& c) {
-    return {c.header, {{{{0,0,0},4,2,1,0},42,0.2f,std::nullopt},
+    return {c.header, {{{{0,0,0},4,2,1,0},-42,0.2f,std::nullopt},
                        {{{3,4,12},2,1,3,static_cast<float>(kPi/2)},5,0.7f,std::nullopt}}};
 }
 void GeometryTest() {
     const auto config = Config();
+    ClassMapping extremes;
+    Success(BuildClassMapping({{-1,"car"},{std::numeric_limits<std::int32_t>::min(),"pedestrian"},
+                               {std::numeric_limits<std::int32_t>::max(),"barrier"}},extremes));
+    Expect(extremes.at(-1)==0 && extremes.at(std::numeric_limits<std::int32_t>::min())==1 &&
+           extremes.at(std::numeric_limits<std::int32_t>::max())==-1,"signed business IDs are independent of model sentinels");
     ClassMapping mapping;
     Success(BuildClassMapping(config.object_classes,mapping));
-    Expect(mapping.at(42)==0 && mapping.at(5)==1 && mapping.at(0)==6 && mapping.at(9)==-1 &&
+    Expect(mapping.at(-42)==0 && mapping.at(5)==1 && mapping.at(0)==6 && mapping.at(9)==-1 &&
            mapping.at(19)==2 && mapping.at(12)==3 && mapping.at(8)==4 && mapping.at(30)==5,"class mapping order");
     auto c = Context();
     const double h = std::sqrt(0.5);
@@ -48,7 +53,7 @@ void GeometryTest() {
     Success(DetectionsToReference(detections,c,config,g));
     Expect(g.header.frame_id == "local_reference" && g.objects.size()==2 && g.filtered_detection_indices==std::vector<std::size_t>({1}),"filter/frame");
     const auto& a = g.objects[0];
-    Expect(a.original_detection_index==0 && g.objects[1].original_detection_index==2 && a.class_id==42 && a.model_class_index==0,"index/class preservation");
+    Expect(a.original_detection_index==0 && g.objects[1].original_detection_index==2 && a.class_id==-42 && a.model_class_index==0,"index/class preservation");
     Near(a.center.x,8); Near(a.center.y,-4); Near(a.center.z,5);
     Near(a.rotation.w,h); Near(a.rotation.x,0); Near(a.rotation.y,0); Near(a.rotation.z,h);
     Near(a.size_wlh.x,2); Near(a.size_wlh.y,4); Near(a.size_wlh.z,1);
@@ -109,7 +114,7 @@ void GeometryTest() {
         Expect(!DetectionsToReference(wrong,c,config,g).ok(),"invalid detection");
     }
     const auto old_map=mapping;
-    auto duplicate=config.object_classes; duplicate.push_back({42,"unknown"});
+    auto duplicate=config.object_classes; duplicate.push_back({-42,"unknown"});
     Expect(BuildClassMapping(duplicate,mapping).code==ErrorCode::InvalidConfig && mapping==old_map,"transactional duplicate class validation");
     std::cout << "PASS geometry transforms, upright boundary, metadata and class mapping\n";
 }
@@ -153,6 +158,10 @@ void FeatureTest() {
     Expect(features.spatial.coordinate_info.shape==std::vector<std::int64_t>({0,18}) && features.history.temporal_dist.shape==std::vector<std::int64_t>({3,0}),"N=0 M>0");
     Success(BuildFeatures(frame,{},features)); Expect(features.history.temporal_info.values.empty(),"N=M=0");
     const auto unchanged=prepared.features.spatial.coordinate_info.values;
+    Expect(PrepareInputs(detections,c,config,{},prepared,{1,64}).code==ErrorCode::InvalidArgument &&
+           prepared.features.spatial.coordinate_info.values==unchanged,"actual N profile preserves output");
+    Expect(PrepareInputs(detections,c,config,tracks,prepared,{8,2}).code==ErrorCode::InvalidArgument &&
+           prepared.features.spatial.coordinate_info.values==unchanged,"actual M profile preserves output");
     for (int kind=0;kind<6;++kind) {
         auto bad=tracks;
         if (kind==0) bad[0].predicted.observation_time_ns=kTime+1;

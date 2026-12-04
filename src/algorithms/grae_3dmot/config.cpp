@@ -40,12 +40,12 @@ Status LoadModel(const std::string& path, Model& output) {
         model.spatial_engine = Resolve(base, root["spatial_engine"].as<std::string>());
         model.temporal_engine = Resolve(base, root["temporal_engine"].as<std::string>());
         Keys(root["profiles"], {"N", "M"});
-        model.n = ReadProfile(root["profiles"]["N"], 128);
-        model.m = ReadProfile(root["profiles"]["M"], 256);
+        model.n = ReadProfile(root["profiles"]["N"], kMaxDetections);
+        model.m = ReadProfile(root["profiles"]["M"], kMaxTracks);
         model.feature_dimension = root["feature_dimension"].as<int>();
-        Require(model.feature_dimension == 128, "GRAE feature dimension must be 128", ErrorCode::InvalidConfig);
+        Require(model.feature_dimension == kFeatureDimension, "GRAE feature dimension must be 128", ErrorCode::InvalidConfig);
         model.classes = root["classes"].as<std::vector<std::string>>();
-        const std::vector<std::string> expected{"car", "pedestrian", "bicycle", "bus", "motorcycle", "trailer", "truck"};
+        const std::vector<std::string> expected(kClasses.begin(), kClasses.end());
         Require(model.classes == expected, "GRAE class order mismatch", ErrorCode::InvalidConfig);
         for (const auto& file : {model.spatial_engine, model.temporal_engine}) {
             Require(fs::is_regular_file(file) && fs::file_size(file) > 0,
@@ -77,7 +77,7 @@ Status LoadGRAETrackerConfig(const std::string& path, GRAETrackerConfig& output)
             grae::Keys(item, {"id", "name"});
             const auto id = item["id"].as<std::int32_t>();
             const auto name = item["name"].as<std::string>();
-            grae::Require(id >= 0 && !name.empty() && ids.insert(id).second && names.insert(name).second,
+            grae::Require(!name.empty() && ids.insert(id).second && names.insert(name).second,
                           "Invalid/duplicate object class", ErrorCode::InvalidConfig);
             config.object_classes.push_back({id, name});
         }

@@ -37,7 +37,7 @@ Status AllocateTrackId(std::uint64_t& next, std::uint64_t& assigned);
 // and caller output together. Plans are instance-bound and invalid after commit/reset.
 class TrackManager {
 public:
-    TrackManager()=default;
+    explicit TrackManager(Limits limits = {}) : limits_(limits) {}
     TrackManager(const TrackManager&)=delete;
     TrackManager& operator=(const TrackManager&)=delete;
     Status Prepare(const DetectionResult&,const FrameContext&,const GRAETrackerConfig&,TrackingPlan&) const;
@@ -51,6 +51,7 @@ public:
     std::uint64_t next_id() const {return next_id_;}
     const std::optional<FrameHeader>& last_header() const {return last_header_;}
 private:
+    const Limits limits_;
     std::vector<TrackState> tracks_;
     std::uint64_t next_id_{1},revision_{0};
     std::optional<FrameHeader> last_header_;

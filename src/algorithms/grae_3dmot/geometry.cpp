@@ -92,22 +92,21 @@ void ValidateGeometry(const ObjectGeometry& g) {
     Require(!g.header.frame_id.empty() && g.header.timestamp_ns >= 0 && g.observation_time_ns >= 0 &&
             g.observation_time_ns <= g.header.timestamp_ns && Finite(g.center) && Finite(g.size_wlh) &&
             g.size_wlh.x > 0 && g.size_wlh.y > 0 && g.size_wlh.z > 0 &&
-            std::isfinite(g.score) && g.score >= 0 && g.score <= 1 && g.class_id >= 0 &&
-            g.model_class_index >= 0 && g.model_class_index < 7 && (!g.velocity || Finite(g.velocity->value)),
+            std::isfinite(g.score) && g.score >= 0 && g.score <= 1 &&
+            g.model_class_index >= 0 && g.model_class_index < kClassCount && (!g.velocity || Finite(g.velocity->value)),
             "Invalid GRAE geometry/time/class/velocity", ErrorCode::InvalidArgument);
     (void)Unit(g.rotation);
 }
 Status BuildClassMapping(const ClassTable& table, ClassMapping& output) {
     return Guard([&] {
         Require(!table.empty(), "Empty object_classes", ErrorCode::InvalidConfig);
-        const std::array<std::string,7> names{"car","pedestrian","bicycle","bus","motorcycle","trailer","truck"};
         ClassMapping next;
         std::set<std::string> seen;
         for (const auto& c : table) {
-            Require(c.id >= 0 && !c.name.empty() && seen.insert(c.name).second && next.count(c.id) == 0,
+            Require(!c.name.empty() && seen.insert(c.name).second && next.count(c.id) == 0,
                     "Invalid/duplicate object_classes", ErrorCode::InvalidConfig);
-            const auto it = std::find(names.begin(),names.end(),c.name);
-            next.emplace(c.id,it == names.end() ? -1 : static_cast<int>(it-names.begin()));
+            const auto it = std::find(kClasses.begin(),kClasses.end(),c.name);
+            next.emplace(c.id,it == kClasses.end() ? -1 : static_cast<int>(it-kClasses.begin()));
         }
         output = std::move(next);
     });
@@ -135,7 +134,7 @@ Status DetectionsToReference(const DetectionResult& detections, const FrameConte
             const auto found = mapping.find(detection.class_id);
             Require(found != mapping.end(), "Undeclared detection class_id", ErrorCode::InvalidArgument);
             if (found->second < 0) { next.filtered_detection_indices.push_back(i); continue; }
-            Require(next.objects.size() < 128, "GRAE N exceeds 128 after class filtering", ErrorCode::InvalidArgument);
+            Require(next.objects.size() < kMaxDetections, "GRAE N exceeds 128 after class filtering", ErrorCode::InvalidArgument);
             ObjectGeometry object;
             object.header = detections.header;
             const auto& b = detection.box;

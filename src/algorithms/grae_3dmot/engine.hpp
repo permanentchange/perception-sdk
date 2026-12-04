@@ -4,8 +4,20 @@
 #include "common/cuda.hpp"
 #include <map>
 #include <memory>
+#include <exception>
 
 namespace perception::grae {
+// Fixed storage avoids allocating diagnostic strings while handling host OOM.
+struct DrainFailure : std::exception {
+    ErrorCode code;
+    DrainFailure(std::exception_ptr original, cudaError_t drained) noexcept;
+    const char* what() const noexcept override { return message.data(); }
+private:
+    std::array<char,2048> message{};
+};
+// Rethrow the initiating failure unless draining revealed a CUDA failure.
+// Kept separate so classification can be tested without faulting a GPU.
+[[noreturn]] void RethrowAfterDrain(std::exception_ptr original, cudaError_t drained);
 // GRAE-only TensorRT adapter. Must be constructed/called/destroyed on its device.
 class Engine {
 public:

@@ -22,6 +22,11 @@ add_executable(grae_3dmot_module_probe tools/grae_3dmot_module_probe.cpp tools/g
 perception_cpp(grae_3dmot_module_probe)
 target_link_libraries(grae_3dmot_module_probe PRIVATE ${yaml_target} CUDA::cudart ${TENSORRT_LIBRARY})
 if(BUILD_TESTING)
+    add_executable(grae_runtime_errors_test tests/grae_runtime_errors.cpp
+        $<TARGET_OBJECTS:grae_3dmot_backend> $<TARGET_OBJECTS:grae_3dmot_cpu>)
+    perception_cpp(grae_runtime_errors_test)
+    target_link_libraries(grae_runtime_errors_test PRIVATE ${yaml_target} CUDA::cudart ${TENSORRT_LIBRARY})
+    add_test(NAME grae_runtime_errors COMMAND grae_runtime_errors_test)
     set(PERCEPTION_GRAE_DEPLOYMENT_CONFIG "" CACHE FILEPATH "GRAE deployment config for public API CTest (absent: SKIP)")
     add_executable(grae_tracker_api_test tests/grae_tracker_api.cpp)
     perception_cpp(grae_tracker_api_test)

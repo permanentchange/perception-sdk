@@ -18,7 +18,7 @@ void Near(double a,double b) {Check(std::abs(a-b)<1e-4,"numeric expectation fail
 FrameContext Context(std::int64_t time,std::uint64_t seq=0) {
     FrameContext c;c.header={time,seq,"vehicle"};c.ego_pose=EgoPose{time,"fixed_reference",{}};return c;
 }
-Detection Det(float x=0,int cls=42) {return {{{x,0,1},4,2,1.5f,0},cls,.9f,std::nullopt};}
+Detection Det(float x=0,int cls=-1) {return {{{x,0,1},4,2,1.5f,0},cls,.9f,std::nullopt};}
 void Update(ITracker& tracker,const FrameContext& c,std::vector<Detection> detections,TrackingResult& out) {
     Ok(tracker.Update({c.header,std::move(detections)},c,out));
     Check(out.header.timestamp_ns==c.header.timestamp_ns && out.header.sequence_id==c.header.sequence_id &&
@@ -71,7 +71,7 @@ void FactoryTest(const GRAETrackerConfig& config,std::unique_ptr<ITracker>& trac
     auto supplied=config;
     Ok(CreateGRAETracker(supplied,tracker));
     supplied.object_classes.clear();
-    Check(tracker && tracker->supported_class_ids()==std::vector<std::int32_t>({7,42,100}),"sparse supported business IDs in declaration order");
+    Check(tracker && tracker->supported_class_ids()==std::vector<std::int32_t>({7,-1,100}),"sparse supported business IDs in declaration order");
     const auto* classes=&tracker->object_classes();const auto* supported=&tracker->supported_class_ids();
     Check(classes->size()==4 && classes->at(0).id==7 && classes->at(1).name=="car" && classes->at(2).name=="barrier","cached configured business classes");
     ITracker* original=tracker.get();
@@ -92,7 +92,7 @@ void FactoryTest(const GRAETrackerConfig& config,std::unique_ptr<ITracker>& trac
 void ContinuousTest(ITracker& tracker) {
     TrackingResult out;
     auto c=Context(kTime,10);Update(tracker,c,{Det()},out);
-    Check(out.objects.size()==1 && out.objects[0].track_id==1 && out.objects[0].class_id==42 && !out.objects[0].velocity,"first frame unknown velocity/ID");
+    Check(out.objects.size()==1 && out.objects[0].track_id==1 && out.objects[0].class_id==-1 && !out.objects[0].velocity,"first frame unknown velocity/ID");
     Near(out.objects[0].box.length,4);Near(out.objects[0].box.width,2);Near(out.objects[0].box.center.z,1);
     // Same reference target moves +.5m; Ego translates +1m and rotates +90deg.
     c=Context(kTime+1000000000,11);
@@ -116,7 +116,7 @@ void ContinuousTest(ITracker& tracker) {
     Check(out.objects.size()==1 && out.objects[0].track_id==1,"recovery after empty/error frames");
     Near(out.objects[0].velocity->x,.5);
     Update(tracker,Context(kTime+4000000000,14),{Det(2),Det(10,9)},out);
-    Check(out.objects.size()==1 && out.objects[0].class_id==42,"unsupported class filtered");
+    Check(out.objects.size()==1 && out.objects[0].class_id==-1,"unsupported class filtered");
     std::cout<<"PASS public Update headers, Ego pose/box/velocity, ID, empty/error/capacity recovery\n";
 }
 void ConversionRollbackTest(ITracker& tracker) {
@@ -129,7 +129,7 @@ void ConversionRollbackTest(ITracker& tracker) {
     const auto status=tracker.Update({tilted.header,{Det(5,7)}},tilted,out);
     Check(status.code==ErrorCode::UnsupportedFormat && Same(out,saved),"tilted predicted output must roll back whole transaction");
     Update(tracker,Context(kTime+500000000,2),{Det(5,7)},out);
-    Check(out.objects.size()==2 && Find(out,2).class_id==7 && Find(out,1).class_id==42,"same-time retry preserves next ID and old track");
+    Check(out.objects.size()==2 && Find(out,2).class_id==7 && Find(out,1).class_id==-1,"same-time retry preserves next ID and old track");
     Near(Find(out,1).score,.09);Check(!Find(out,1).velocity,"predicted score/unknown velocity");
     Update(tracker,Context(kTime+1000000000,3),{Det(.25f),Det(5,7)},out);
     Check(out.objects.size()==2 && Find(out,1).velocity,"matched after conversion rollback");
@@ -160,7 +160,7 @@ int main(int argc,char** argv) {
         }
         Check(cuda_status==cudaSuccess,"CUDA device enumeration failed");
         config.ego_frame_id="vehicle";
-        config.object_classes={{7,"truck"},{42,"car"},{9,"barrier"},{100,"pedestrian"}};
+        config.object_classes={{7,"truck"},{-1,"car"},{9,"barrier"},{100,"pedestrian"}};
         std::unique_ptr<ITracker> tracker;
         FactoryTest(config,tracker);ContinuousTest(*tracker);ConversionRollbackTest(*tracker);IndependentTest(config,*tracker);
         std::cout<<"PASS real public API Spatial/Temporal continuous-frame tracking\n";return 0;

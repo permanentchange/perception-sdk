@@ -20,9 +20,9 @@ void CheckTensor(const Tensor& tensor,std::initializer_list<std::int64_t> shape)
             "Invalid tracking inference tensor shape",ErrorCode::InvalidArgument);
     for (auto x:tensor.values) Require(std::isfinite(x),"Non-finite tracking inference feature",ErrorCode::InvalidArgument);
 }
-std::array<float,128> Row(const Tensor& tensor,std::size_t index) {
-    std::array<float,128> result{};
-    std::copy_n(tensor.values.begin()+index*128,128,result.begin());return result;
+std::array<float,kFeatureDimension> Row(const Tensor& tensor,std::size_t index) {
+    std::array<float,kFeatureDimension> result{};
+    std::copy_n(tensor.values.begin()+index*kFeatureDimension,kFeatureDimension,result.begin());return result;
 }
 } // namespace
 Status AllocateTrackId(std::uint64_t& next,std::uint64_t& assigned) {
@@ -39,7 +39,8 @@ Status TrackManager::Prepare(const DetectionResult& detections,const FrameContex
             Require(geometry.header.timestamp_ns>last_header_->timestamp_ns,"Tracking time must strictly increase",ErrorCode::InvalidArgument);
             Require(geometry.header.frame_id==last_header_->frame_id,"Tracking reference changed; Reset required",ErrorCode::InvalidArgument);
         }
-        Require(tracks_.size()<=256,"Stored track capacity exceeded",ErrorCode::InvalidState);
+        Require(ValidLimits(limits_),"Invalid tracking profile limits",ErrorCode::InvalidConfig);
+        Require(tracks_.size()<=static_cast<std::size_t>(limits_.m),"Stored track capacity exceeded",ErrorCode::InvalidState);
         TrackingPlan plan;plan.owner=this;plan.revision=revision_;plan.predicted=tracks_;
         std::vector<TrackSnapshot> snapshots;
         for (auto& track:plan.predicted) {
@@ -58,10 +59,10 @@ Status TrackManager::Prepare(const DetectionResult& detections,const FrameContex
                 if (g.score>0.12f) {source.push_back(g.original_detection_index);selected.objects.push_back(detections.objects[g.original_detection_index]);}
                 else filtered.push_back(g.original_detection_index);
             }
-            Success(PrepareInputs(selected,context,config,snapshots,plan.input));
+            Success(PrepareInputs(selected,context,config,snapshots,plan.input,limits_));
             for (auto& g:plan.input.detections.objects) g.original_detection_index=source.at(g.original_detection_index);
             std::sort(filtered.begin(),filtered.end());plan.input.detections.filtered_detection_indices=std::move(filtered);
-        } else Success(PrepareInputs(detections,context,config,snapshots,plan.input));
+        } else Success(PrepareInputs(detections,context,config,snapshots,plan.input,limits_));
         output=std::move(plan);
     });
 }
@@ -71,9 +72,9 @@ Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,Trac
         Require(plan.owner==this && plan.revision==revision_,"Stale/foreign tracking plan",ErrorCode::InvalidState);
         const auto& frame=plan.input.detections;
         const auto n=frame.objects.size(),m=plan.predicted.size();
-        Require(n<=128 && m<=256,"Tracking plan capacity exceeded",ErrorCode::InvalidArgument);
-        CheckTensor(inference.instance_feature,{static_cast<std::int64_t>(n),128});
-        CheckTensor(inference.motion_feature,{static_cast<std::int64_t>(n),128});
+        Require(n<=static_cast<std::size_t>(limits_.n) && m<=static_cast<std::size_t>(limits_.m),"Tracking plan capacity exceeded",ErrorCode::InvalidArgument);
+        CheckTensor(inference.instance_feature,{static_cast<std::int64_t>(n),kFeatureDimension});
+        CheckTensor(inference.motion_feature,{static_cast<std::int64_t>(n),kFeatureDimension});
         CheckTensor(inference.affinity_logits,{static_cast<std::int64_t>(n),static_cast<std::int64_t>(m)});
         std::vector<TrackSnapshot> snapshots;for (const auto& t:plan.predicted) snapshots.push_back(t.snapshot);
         Association association;Success(Associate(frame,snapshots,inference.affinity_logits,association));
@@ -97,7 +98,7 @@ Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,Trac
                     const Vector3d velocity{(g.center.x-old.last_observed_center.x)/dt,(g.center.y-old.last_observed_center.y)/dt,0};
                     next.snapshot.predicted.velocity=Velocity{velocity,true};
                 }
-                for (std::size_t k=0;k<128;++k)
+                for (std::size_t k=0;k<kFeatureDimension;++k)
                     next.snapshot.motion_feature[k]=static_cast<float>(old.snapshot.motion_feature[k]*(1-*confidence)+next.snapshot.motion_feature[k] * (*confidence));
             } else Success(AllocateTrackId(next_id,next.id));
             ValidateGeometry(next.snapshot.predicted);
@@ -118,7 +119,7 @@ Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,Trac
         }
         std::stable_sort(fresh.begin(),fresh.end(),[](const auto& a,const auto& b){return a.geometry.score>b.geometry.score;});
         result.objects.insert(result.objects.end(),fresh.begin(),fresh.end());
-        Require(next_tracks.size()<=256,"Next historical state exceeds M_MAX=256",ErrorCode::InvalidArgument);
+        Require(next_tracks.size()<=static_cast<std::size_t>(limits_.m),"Next historical state exceeds actual Temporal profile capacity",ErrorCode::InvalidArgument);
         // All allocations/validation precede this no-throw commit.
         std::optional<FrameHeader> header=frame.header;
         static_assert(std::is_nothrow_move_assignable_v<decltype(tracks_)>);

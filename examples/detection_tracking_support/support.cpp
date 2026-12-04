@@ -41,7 +41,7 @@ template<class Object> void ObjectValid(const Object& object) {
     Check(std::isfinite(b.center.x) && std::isfinite(b.center.y) && std::isfinite(b.center.z) &&
           std::isfinite(b.length) && b.length>0 && std::isfinite(b.width) && b.width>0 &&
           std::isfinite(b.height) && b.height>0 && std::isfinite(b.yaw) &&
-          b.yaw>=-3.14159265358979323846f && b.yaw<3.14159265358979323846f && object.class_id>=0 &&
+          b.yaw>=-3.14159265358979323846f && b.yaw<3.14159265358979323846f &&
           std::isfinite(object.score) && object.score>=0 && object.score<=1,"Invalid/non-finite output object");
     if (object.velocity) Check(std::isfinite(object.velocity->x) && std::isfinite(object.velocity->y),"Non-finite output velocity");
 }

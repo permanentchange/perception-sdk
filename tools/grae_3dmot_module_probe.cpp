@@ -115,6 +115,7 @@ void SpecialCases(Runtime& runtime, const fs::path& small) {
     bad_temporal.history.temporal_dist.shape = {2,3};
     Expect(runtime.Temporal(bad_temporal,first).code == ErrorCode::InvalidArgument, "Reversed temporal_dist not rejected");
     Expect(out.instance_feature.values == old && out.affinity_logits.shape == std::vector<std::int64_t>({spatial.n,0}), "Failure changed output");
+    Expect(runtime.CheckHealth().ok(),"Rejected input invalidated Runtime");
     // A rejected input leaves the runtime usable. Compare wiring against an explicit two-call chain.
     Tensor feature; Success(runtime.Spatial(spatial,feature));
     Success(runtime.Temporal({spatial.n,feature,temporal.history},first));
@@ -226,6 +227,8 @@ int main(int argc, char** argv) {
         if (mode == "tracking") { ProbeTracking(model,device); return 0; }
         std::unique_ptr<Runtime> runtime;
         Success(Runtime::Create(model,device,runtime));
+        Expect(runtime->limits().n==checked_model.n.max && runtime->limits().m==checked_model.m.max &&
+               runtime->CheckHealth().ok(),"Validated engine limits/health");
         std::cout << "PASS CUDA initialization, Spatial/Temporal engine loading and tensor/profile contracts\n";
         if (mode == "load") return 0;
         if (mode == "geometry") { GeometrySmoke(*runtime); return 0; }

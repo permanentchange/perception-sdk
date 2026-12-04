@@ -1,7 +1,7 @@
 #pragma once
 // Private CPU geometry adapter; no detector, GPU or third-party math dependency.
 #include <perception/grae_3dmot.hpp>
-#include <array>
+#include "contract.hpp"
 #include <cstddef>
 #include <map>
 #include <optional>
@@ -32,7 +32,7 @@ struct GeometryFrame {
 };
 struct TrackSnapshot {
     ObjectGeometry predicted; // caller predicts into current reference frame/time
-    std::array<float,128> motion_feature{};
+    std::array<float,kFeatureDimension> motion_feature{};
 };
 // -1 means a declared but unsupported class, not an unknown class ID.
 using ClassMapping = std::map<std::int32_t,int>;

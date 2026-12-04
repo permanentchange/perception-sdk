@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <sstream>
 
 namespace {
@@ -38,15 +39,15 @@ int main(int argc, char** argv) {
         grae::Model model;
         Expect(grae::LoadModel(model_file.string(),model).ok(),"model load failed");
         Expect(model.spatial_engine == (temp.path/"assets/grae_spatial.engine").string() && model.n.max == 128 && model.m.opt == 48,"relative model path/profile wrong");
-        const std::string deployment = "model_config: model.yaml\ndevice_id: 1\nego_frame_id: ego\nobject_classes:\n  - {id: 7, name: car}\n  - {id: 12, name: pedestrian}\n";
+        const std::string deployment = "model_config: model.yaml\ndevice_id: 1\nego_frame_id: ego\nobject_classes:\n  - {id: -2147483648, name: car}\n  - {id: 12, name: pedestrian}\n";
         Write(deploy_file,deployment);
         GRAETrackerConfig config;
         Expect(LoadGRAETrackerConfig(deploy_file.string(),config).ok(),"deployment load failed");
-        Expect(config.model_config_path == model_file.string() && config.device_id == 1 && config.object_classes[0].id == 7,"deployment mismatch");
+        Expect(config.model_config_path == model_file.string() && config.device_id == 1 && config.object_classes[0].id == std::numeric_limits<std::int32_t>::min(),"deployment mismatch");
         for (const auto& bad : {
                 Changed(deployment,"device_id: 1","device_id: -1"),
                 Changed(deployment,"ego_frame_id: ego","ego_frame_id: ''"),
-                Changed(deployment,"id: 12","id: 7"),
+                Changed(deployment,"id: 12","id: -2147483648"),
                 Changed(deployment,"name: pedestrian","name: car"),
                 Changed(deployment,"model_config: model.yaml","model_config: ''"),
                 deployment + "device_id: 2\n", deployment + "unknown: true\n",
@@ -68,6 +69,9 @@ int main(int argc, char** argv) {
             Expect(grae::LoadModel(model_file.string(),model).code == ErrorCode::InvalidConfig,"bad model accepted");
             Expect(model.feature_dimension == 128 && model.n.max == 128,"failed load modified model");
         }
+        auto smaller=Changed(Changed(Changed(Changed(model_text,"opt: 64","opt: 4"),"max: 128","max: 8"),"opt: 48","opt: 8"),"max: 256","max: 64");
+        Write(model_file,smaller);
+        Expect(grae::LoadModel(model_file.string(),model).ok() && model.n.max==8 && model.m.max==64,"smaller profiles remain supported");
         Write(model_file,model_text); Write(deploy_file,deployment);
         fs::remove(temp.path/"assets/grae_temporal.engine");
         Expect(LoadGRAETrackerConfig(deploy_file.string(),config).code == ErrorCode::ModelLoadFailed,"missing engine not rejected");

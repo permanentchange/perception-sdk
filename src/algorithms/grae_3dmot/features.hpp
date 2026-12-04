@@ -13,9 +13,9 @@ struct PreparedInput {
 };
 // Exact predictor.py port order. All objects must share the current reference
 // frame/header; history.predicted is caller-owned prediction, never updated here.
-Status BuildFeatures(const GeometryFrame&, const std::vector<TrackSnapshot>&, Features& output);
+Status BuildFeatures(const GeometryFrame&, const std::vector<TrackSnapshot>&, Features& output, Limits limits = {});
 // SDK adapter + class mapping + feature construction. The caller can pass
 // features.spatial/history directly to Runtime::Cascade, or its separate entries.
 Status PrepareInputs(const DetectionResult&, const FrameContext&, const GRAETrackerConfig&,
-                     const std::vector<TrackSnapshot>&, PreparedInput& output);
+                     const std::vector<TrackSnapshot>&, PreparedInput& output, Limits limits = {});
 } // namespace perception::grae

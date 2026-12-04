@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <fstream>
 #include <mutex>
+#include <cstdio>
 
 namespace perception::grae {
 namespace {
@@ -21,11 +22,11 @@ private:
 // Symbols -1=N and -2=M are local contract notation, not TensorRT dimensions.
 struct Spec { const char* name; bool input; std::vector<int> axes; };
 std::vector<Spec> Specs(bool spatial) {
-    if (spatial) return {{"coordinate_info", true, {-1,18}}, {"spatial_info", true, {-1,-1,19}},
-                         {"spatial_dist", true, {-1,-1}}, {"instance_feature", false, {-1,128}}};
-    return {{"instance_feature", true, {-1,128}}, {"temporal_info", true, {-1,-2,12}},
-            {"temporal_dist", true, {-2,-1}}, {"tracked_feature", true, {-2,128}},
-            {"motion_feature", false, {-1,128}}, {"affinity_logits", false, {-1,-2}}};
+    if (spatial) return {{"coordinate_info", true, {-1,kCoordinateDimension}}, {"spatial_info", true, {-1,-1,kSpatialDimension}},
+                         {"spatial_dist", true, {-1,-1}}, {"instance_feature", false, {-1,kFeatureDimension}}};
+    return {{"instance_feature", true, {-1,kFeatureDimension}}, {"temporal_info", true, {-1,-2,kTemporalDimension}},
+            {"temporal_dist", true, {-2,-1}}, {"tracked_feature", true, {-2,kFeatureDimension}},
+            {"motion_feature", false, {-1,kFeatureDimension}}, {"affinity_logits", false, {-1,-2}}};
 }
 nvinfer1::Dims Shape(const Spec& spec, int n, int m, bool declaration = false) {
     nvinfer1::Dims dims{};
@@ -109,6 +110,22 @@ Engine::Engine(const Model& model, bool spatial) : impl_(std::make_unique<Impl>(
     } catch (const Failure& e) { throw Failure(ErrorCode::ModelLoadFailed, e.what()); }
 }
 Engine::~Engine() = default;
+DrainFailure::DrainFailure(std::exception_ptr original, cudaError_t drained) noexcept
+    : code(gpu::CudaErrorCode(drained)) {
+    const char* initiating = "unknown exception";
+    try { std::rethrow_exception(original); }
+    catch (const std::exception& e) {
+        std::snprintf(message.data(),message.size(),"GRAE execution failure drain: %s; initiating failure: %.1600s",
+                      cudaGetErrorString(drained),e.what());
+        return;
+    } catch (...) {}
+    std::snprintf(message.data(),message.size(),"GRAE execution failure drain: %s; initiating failure: %s",
+                  cudaGetErrorString(drained),initiating);
+}
+[[noreturn]] void RethrowAfterDrain(std::exception_ptr original, cudaError_t drained) {
+    if (drained == cudaSuccess) std::rethrow_exception(original);
+    throw DrainFailure(original, drained);
+}
 std::map<std::string, Tensor> Engine::Run(int n, int m, const std::map<std::string, const Tensor*>& inputs, cudaStream_t stream) {
     auto& p = *impl_;
     std::map<std::string, Tensor> outputs;
@@ -137,9 +154,10 @@ std::map<std::string, Tensor> Engine::Run(int n, int m, const std::map<std::stri
         PERCEPTION_CUDA(cudaStreamSynchronize(stream));
         return outputs;
     } catch (...) {
-        // Destruction cannot throw; the initiating API error is propagated by Runtime.
-        (void)cudaStreamSynchronize(stream);
-        throw;
+        // outputs and caller inputs remain alive until this active drain finishes.
+        const auto original = std::current_exception();
+        const auto drained = cudaStreamSynchronize(stream);
+        RethrowAfterDrain(original, drained);
     }
 }
 } // namespace perception::grae

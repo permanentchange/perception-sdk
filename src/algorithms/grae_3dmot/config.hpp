@@ -1,7 +1,7 @@
 #pragma once
 // Private GRAE model contract; never installed as SDK API.
 #include <perception/grae_3dmot.hpp>
-#include <array>
+#include "contract.hpp"
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -18,7 +18,7 @@ struct Profile { int min{1}, opt{1}, max{1}; };
 struct Model {
     std::string spatial_engine, temporal_engine;
     Profile n, m;
-    int feature_dimension{128};
+    int feature_dimension{kFeatureDimension};
     std::vector<std::string> classes;
 };
 // Transactional: failure preserves output; no GPU required.

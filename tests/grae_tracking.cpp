@@ -16,9 +16,9 @@ Tensor TensorOf(std::initializer_list<std::int64_t> shape,float value=0) {
     std::size_t size=1;for (auto d:shape) size*=static_cast<std::size_t>(d);
     return {shape,std::vector<float>(size,value)};
 }
-GRAETrackerConfig Config() {GRAETrackerConfig c;c.object_classes={{42,"car"},{7,"pedestrian"},{3,"barrier"}};return c;}
+GRAETrackerConfig Config() {GRAETrackerConfig c;c.object_classes={{-42,"car"},{7,"pedestrian"},{3,"barrier"}};return c;}
 FrameContext Context(std::int64_t ns) {FrameContext c;c.header={ns,0,"ego"};c.ego_pose=EgoPose{ns,"reference",{}};return c;}
-Detection Det(float x=0,float score=0.9f,int cls=42) {return {{{x,0,1},4,2,1.5f,0},cls,score,std::nullopt};}
+Detection Det(float x=0,float score=0.9f,int cls=-42) {return {{{x,0,1},4,2,1.5f,0},cls,score,std::nullopt};}
 Output Inference(const TrackingPlan& p,float feature=4,float logit=0) {
     const auto n=p.input.features.spatial.n,m=p.input.features.history.m;
     return {TensorOf({n,128},feature),TensorOf({n,128},feature),TensorOf({n,m},logit)};
@@ -138,6 +138,28 @@ void ManagerTest() {
     Check(AllocateTrackId(counter,assigned).code==ErrorCode::InvalidState && assigned==std::numeric_limits<std::uint64_t>::max(),"ID overflow rejected");
     std::cout<<"PASS IDs, velocity/observation time, prediction, feature blend, output policy, ageing/reset/transaction\n";
 }
+void ProfileCapacityTest() {
+    // A smaller engine allows N=4/M=6; the plan uses the same limits as Runtime.
+    TrackManager manager({4,6});TrackingFrame out;
+    auto first=Plan(manager,kTime,std::vector<Detection>(4,Det()));
+    Ok(manager.Apply(first,Inference(first,4,-1000),out));
+    auto second=Plan(manager,kTime+1000000000,{Det(1000),Det(1000)});
+    Ok(manager.Apply(second,Inference(second,4,-1000),out));
+    Check(manager.tracks().size()==6 && manager.next_id()==7,"actual M profile at boundary");
+    auto over=Plan(manager,kTime+2000000000,{Det(2000)});
+    const auto time=manager.last_header()->timestamp_ns;const auto id=manager.next_id();
+    const auto old_output=out.objects;
+    Check(manager.Apply(over,Inference(over,4,-1000),out).code==ErrorCode::InvalidArgument,"reject next state above actual profile");
+    Check(manager.tracks().size()==6 && manager.next_id()==id && manager.last_header()->timestamp_ns==time &&
+          out.objects.size()==old_output.size() && out.objects[0].id==old_output[0].id,"profile overflow preserves state and output");
+    auto c=Context(kTime+2000000000);TrackingPlan rejected;
+    Check(manager.Prepare({c.header,std::vector<Detection>(5,Det())},c,Config(),rejected).code==ErrorCode::InvalidArgument,"actual N profile");
+    auto retry=Plan(manager,c.header.timestamp_ns,{});Ok(manager.Apply(retry,Inference(retry),out));
+    Check(manager.tracks().size()==6,"profile rejection permits retry at same time");
+    TrackManager invalid({0,6});
+    Check(invalid.Prepare({c.header,{}},c,Config(),rejected).code==ErrorCode::InvalidConfig,"invalid private profile");
+    std::cout<<"PASS smaller N/M profile limits, next-state rollback and retry\n";
+}
 void CapacityTest() {
     TrackManager manager;TrackingFrame out;
     auto initial_batch=Plan(manager,kTime,std::vector<Detection>(128,Det()));
@@ -169,6 +191,6 @@ void CapacityTest() {
 }
 } // namespace
 int main() {
-    try {AssignmentTest();AssociationTest();ManagerTest();CapacityTest();return 0;}
+    try {AssignmentTest();AssociationTest();ManagerTest();CapacityTest();ProfileCapacityTest();return 0;}
     catch (const std::exception& e) {std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
 }

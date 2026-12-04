@@ -46,7 +46,7 @@ FrameBundle 由 Context、一份点云和多路图像构成；各 header 使用�
 
 ## 5. 类别
 
-Object Classes 用int32_t ID，Detection与绑定该类别表的Tracker保持语义一致；ID不必连续，不能直接作为网络one-hot索引。OCC独立类别表，用uint8_t标签。实际表从实例查询、初始化后不变，不逐帧重复传输；保存结果时保存对应配置/类别表身份。不同表中的相同ID不保证同义。
+Object Classes 用完整有符号 int32_t ID（包括负数），Detection与绑定该类别表的Tracker保持语义一致；ID不必连续，不能直接作为网络one-hot索引。OCC独立类别表，用uint8_t标签。实际表从实例查询、初始化后不变，不逐帧重复传输；保存结果时保存对应配置/类别表身份。不同表中的相同ID不保证同义。
 
 OCC：0=Free，255=Unknown，1..254=占用语义类别。Unknown不是Free；栅格外无数据不代表Free；语义占用也不直接等于不可通行。模型不具有可见性/未知估计能力时不得伪造此能力。
 
