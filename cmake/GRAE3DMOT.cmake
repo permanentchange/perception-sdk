@@ -18,9 +18,11 @@ target_sources(perception PRIVATE $<TARGET_OBJECTS:grae_3dmot_backend> $<TARGET_
 target_compile_definitions(perception PRIVATE PERCEPTION_HAS_GRAE_3DMOT=1)
 target_link_libraries(perception PRIVATE ${yaml_target} CUDA::cudart ${TENSORRT_LIBRARY})
 # Internal diagnostics link the same object code; no private symbols are exported.
-add_executable(grae_3dmot_module_probe tools/grae_3dmot_module_probe.cpp tools/grae_3dmot_tracking_probe.cpp $<TARGET_OBJECTS:grae_3dmot_backend> $<TARGET_OBJECTS:grae_3dmot_cpu>)
-perception_cpp(grae_3dmot_module_probe)
-target_link_libraries(grae_3dmot_module_probe PRIVATE ${yaml_target} CUDA::cudart ${TENSORRT_LIBRARY})
+if(BUILD_TESTING OR PERCEPTION_BUILD_EXAMPLES)
+    add_executable(grae_3dmot_module_probe tools/grae_3dmot_module_probe.cpp tools/grae_3dmot_tracking_probe.cpp $<TARGET_OBJECTS:grae_3dmot_backend> $<TARGET_OBJECTS:grae_3dmot_cpu>)
+    perception_cpp(grae_3dmot_module_probe)
+    target_link_libraries(grae_3dmot_module_probe PRIVATE ${yaml_target} CUDA::cudart ${TENSORRT_LIBRARY})
+endif()
 if(BUILD_TESTING)
     add_executable(grae_runtime_errors_test tests/grae_runtime_errors.cpp
         $<TARGET_OBJECTS:grae_3dmot_backend> $<TARGET_OBJECTS:grae_3dmot_cpu>)

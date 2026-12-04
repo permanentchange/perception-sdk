@@ -14,20 +14,26 @@ jobs:
         compiler: [g++, clang++]
     steps:
       - uses: actions/checkout@v4
-      - name: Install YAML development dependency
-        run: sudo apt-get update && sudo apt-get install -y libyaml-cpp-dev libjpeg-dev clang python3-yaml python3-numpy python3-pil
+      - name: Install CPU test and example dependencies
+        run: sudo apt-get update && sudo apt-get install -y libyaml-cpp-dev libeigen3-dev libjpeg-dev clang python3-yaml python3-numpy python3-pil
       - name: Build and test Mock plus YAML contracts
         run: |
           cmake -S . -B build-mock -DPERCEPTION_BUILD_MOCK=ON -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
           cmake --build build-mock -j2
           cd build-mock
           ctest -N | grep centerpoint_config
+          for test in bevfusion_det_contract bevfusion_det_ops bevfusion_det_reference prepared_frame example_json; do
+            ctest -N | grep -E ": $test$"
+          done
           ctest --output-on-failure
       - name: No-backend isolation and independent installed consumers
         run: |
           cmake -S . -B build-empty -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
           cmake --build build-empty -j2
-          (cd build-empty && ctest --output-on-failure)
+          for test in bevfusion_det_contract bevfusion_det_ops bevfusion_det_reference; do
+            ctest --test-dir build-empty -N | grep -E ": $test$"
+          done
+          ctest --test-dir build-empty --output-on-failure
           cmake --install build-mock --prefix "$PWD/install-mock"
           cmake -S examples/consumer -B build-consumer-mock -DCMAKE_PREFIX_PATH="$PWD/install-mock" -DPERCEPTION_ACCEPT_MOCK=ON
           cmake --build build-consumer-mock -j2
@@ -54,6 +60,8 @@ jobs:
         run: python3 tests/compare_detections_test.py
       - name: Standalone model package conversion tests
         run: python3 tests/convert_centerpoint_model_test.py
+      - name: Offline DEB dependency contracts
+        run: python3 -B tests/deb_spconv_test.py
       - name: Minimal CenterPoint public API example
         run: |
           # Link only to the installed no-backend package for CPU CLI checks.
@@ -93,7 +101,10 @@ jobs:
           # Compile only against installed public headers; GPU/model assets not needed.
           for source in examples/bevfusion_det_support/prepared_frame.cpp \
                         examples/minimal_bevfusion_det/main.cpp \
-                        examples/streaming_bevfusion_det/main.cpp; do
+                        examples/streaming_bevfusion_det/main.cpp \
+                        examples/grae_3dmot/main.cpp \
+                        examples/centerpoint_grae/main.cpp \
+                        examples/bevfusion_det_grae/main.cpp; do
             output="build-empty/$(basename "$(dirname "$source")")-$(basename "$source").o"
             ${{ matrix.compiler }} -std=c++17 -Wall -Wextra -Wpedantic -Werror \
               -I "$PWD/install-empty/include" \
@@ -113,6 +124,16 @@ jobs:
             done
           done
           python3 -B tests/installed_bevfusion_det_consumer.py --help >/dev/null
+      - name: Production no-backend build has no developer targets or dependencies
+        run: |
+          cmake -S . -B build-production -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF \
+            -DBUILD_TESTING=OFF -DPERCEPTION_BUILD_EXAMPLES=OFF \
+            -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} \
+            -DCMAKE_DISABLE_FIND_PACKAGE_Python3=ON -DCMAKE_DISABLE_FIND_PACKAGE_JPEG=ON \
+            -DCMAKE_DISABLE_FIND_PACKAGE_Protobuf=ON -DCMAKE_DISABLE_FIND_PACKAGE_CUDAToolkit=ON
+          cmake --build build-production -j2
+          cmake --install build-production --prefix "$PWD/install-production"
+          ./install-production/bin/perception-sdk-version --version
       - name: Version metadata and rejection of CPU-only DEB builds
         run: |
           for kind in mock empty; do
