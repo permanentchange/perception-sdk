@@ -25,6 +25,18 @@ class InstalledConsumerExampleTest(unittest.TestCase):
                 self.assertIn("CreateBEVFusionDet(", main)
                 self.assertIn("detector->Infer(", main)
 
+    def test_grae_tracker_consumer_uses_shared_public_api(self):
+        cmake = self.read("examples/grae_3dmot/CMakeLists.txt")
+        self.assertIn("COMPONENTS GRAE3DMOT", cmake)
+        self.assertIn("PRIVATE Perception::perception", cmake)
+        for path in ("examples/grae_3dmot/main.cpp", "tests/grae_tracker_api.cpp"):
+            source = self.read(path)
+            self.assertIn("#include <perception/grae_3dmot.hpp>", source)
+            for private in ("src/algorithms", "pipeline.hpp", "runtime.hpp", "NvInfer", "mock://"):
+                self.assertNotIn(private, source)
+        self.assertIn("Perception_GRAE3DMOT_FOUND", self.read("cmake/PerceptionConfig.cmake.in"))
+        self.assertNotIn("TARGET_OBJECTS", cmake)
+
     def test_stream_reuses_detector_and_never_publishes_failure(self):
         main = self.read("examples/streaming_bevfusion_det/main.cpp")
         self.assertEqual(main.count("CreateBEVFusionDet("), 2)  # initial + InvalidState recovery

@@ -105,7 +105,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
         for name in ("engine", "runtime"):
             for suffix in ("hpp", "cpp"):
                 source = self.read(f"src/algorithms/grae_3dmot/{name}.{suffix}")
-                for business in ("TrackManager", '"association.hpp"', '"track_manager.hpp"'):
+                for business in ("TrackManager", "ITracker", "TrackingResult", '"association.hpp"', '"track_manager.hpp"'):
                     self.assertNotIn(business, source)
         self.assertIn('"runtime.hpp"', self.read("src/algorithms/grae_3dmot/features.hpp"))
         self.assertIn("add_test(NAME grae_tracking ", self.read("CMakeLists.txt"))

@@ -9,7 +9,11 @@ int main() {
     BEVFusionConfig fc;fc.model_config_path="keep";
     GRAETrackerConfig tc;tc.model_config_path="keep";
     CHECK(CreateBEVFusion(fc,f).code==ErrorCode::NotSupported && !f);
+#ifdef PERCEPTION_TEST_GRAE_RUNTIME
+    CHECK(CreateGRAETracker(tc,t).code==ErrorCode::InvalidConfig && !t);
+#else
     CHECK(CreateGRAETracker(tc,t).code==ErrorCode::NotSupported && !t);
+#endif
     CHECK(LoadBEVFusionConfig("anything",fc).code==ErrorCode::NotSupported && fc.model_config_path=="keep");
 #ifdef PERCEPTION_TEST_GRAE_RUNTIME
     CHECK(LoadGRAETrackerConfig("anything",tc).code==ErrorCode::InvalidConfig && tc.model_config_path=="keep");

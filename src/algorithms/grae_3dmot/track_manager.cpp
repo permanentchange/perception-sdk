@@ -65,7 +65,8 @@ Status TrackManager::Prepare(const DetectionResult& detections,const FrameContex
         output=std::move(plan);
     });
 }
-Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,TrackingFrame& output) {
+Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,TrackingFrame& output,
+                           const BeforeCommit& before_commit) {
     return Guard([&] {
         Require(plan.owner==this && plan.revision==revision_,"Stale/foreign tracking plan",ErrorCode::InvalidState);
         const auto& frame=plan.input.detections;
@@ -123,6 +124,7 @@ Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,Trac
         static_assert(std::is_nothrow_move_assignable_v<decltype(tracks_)>);
         static_assert(std::is_nothrow_move_assignable_v<decltype(last_header_)>);
         static_assert(std::is_nothrow_move_assignable_v<TrackingFrame>);
+        if (before_commit) Success(before_commit(result));
         tracks_=std::move(next_tracks);last_header_=std::move(header);next_id_=next_id;++revision_;
         output=std::move(result);
     });

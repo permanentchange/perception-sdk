@@ -6,7 +6,8 @@ namespace perception::grae {
 class Pipeline {
 public:
     static Status Create(const GRAETrackerConfig&,std::unique_ptr<Pipeline>& output);
-    Status Update(const DetectionResult&,const FrameContext&,TrackingFrame& output);
+    Status Update(const DetectionResult&,const FrameContext&,TrackingFrame& output,
+                  const TrackManager::BeforeCommit& before_commit = {});
     Status Reset();
     const TrackManager& manager() const {return manager_;}
 private:

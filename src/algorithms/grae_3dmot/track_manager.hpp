@@ -1,6 +1,7 @@
 #pragma once
 #include "features.hpp"
 #include "association.hpp"
+#include <functional>
 
 namespace perception::grae {
 struct TrackState {
@@ -40,7 +41,11 @@ public:
     TrackManager(const TrackManager&)=delete;
     TrackManager& operator=(const TrackManager&)=delete;
     Status Prepare(const DetectionResult&,const FrameContext&,const GRAETrackerConfig&,TrackingPlan&) const;
-    Status Apply(const TrackingPlan&,const Output& inference,TrackingFrame& output);
+    // Called on the complete candidate before the no-throw commit. Must not
+    // reenter this manager. A failure leaves state, plan and output unchanged.
+    using BeforeCommit = std::function<Status(const TrackingFrame&)>;
+    Status Apply(const TrackingPlan&,const Output& inference,TrackingFrame& output,
+                 const BeforeCommit& before_commit = {});
     Status Reset(); // new lifetime starts at ID=1 and accepts a new reference/time
     const std::vector<TrackState>& tracks() const {return tracks_;}
     std::uint64_t next_id() const {return next_id_;}

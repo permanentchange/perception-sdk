@@ -7,9 +7,9 @@ C++17 原生感知推理库，支持 Ubuntu 22.04 / NVIDIA GPU（x86_64、Jetson
 | CenterPointVoxel | 点云 | Detection | CUDA / TensorRT / libspconv |
 | BEVFusionDet | 点云 + 5 路 RGB 图像 | Detection | CUDA / TensorRT 10.3+ / libspconv |
 | BEVFusion | 联合传感器 | Detection + Occupancy | 预留接口，返回 NotSupported |
-| GRAE-3DMOT | Detection + FrameContext | Tracking | 公开 Tracker 返回 NotSupported；私有连续帧跟踪流程已实现 |
+| GRAE-3DMOT | Detection + FrameContext | Tracking | 正式 ITracker；TensorRT 10.3+，默认关闭，已验证 x86_64 / SM89 |
 
-BEVFusionDet 为 **Detection-only**，不伪造 OCC 或速度；两种真实后端可分别构建或一起构建。对外 API 不依赖 CUDA、TensorRT 头文件；同步 `Infer`、同实例串行调用，成功结果拥有自己的存储。
+BEVFusionDet 为 **Detection-only**，不伪造 OCC 或速度；三个真实后端可分别构建或一起构建。对外 API 不依赖 CUDA、TensorRT 头文件；同步 `Infer` / `Update`、同实例串行调用，成功结果拥有自己的存储。
 
 ## 安装与构建
 
@@ -25,7 +25,7 @@ bash install_orin.sh --check-only
 bash install_orin.sh
 ~~~
 
-两种真实后端默认启用。按需选择其中一种：
+安装脚本默认启用两个检测器后端。GRAE 默认关闭，按 [GRAE 文档](docs/GRAE_3DMOT.md) 使用 CMake 单独启用。检测器可按需选择其中一种：
 
 ~~~bash
 PERCEPTION_ENABLE_BEVFUSION_DET=OFF bash install_orin.sh
@@ -45,11 +45,11 @@ perception-sdk-version --version
 
 - [CenterPointVoxel](docs/CENTERPOINT_VOXEL.md)：模型包、PCD/BIN 示例、推理和模型契约。
 - [BEVFusionDet](docs/BEVFUSION_DET.md)：五路相机标定、输入约束、Engine 准备、Xtreme1 真实数据烟测。
-- [GRAE-3DMOT Runtime](docs/GRAE_3DMOT.md)：私有几何/推理/关联/轨迹管理和连续帧诊断（公共 Tracker 待集成）。
+- [GRAE-3DMOT](docs/GRAE_3DMOT.md)：正式 Tracker、几何/推理/关联/轨迹管理、公共接口示例及连续帧诊断。GRAE 构建与资产命令见该文档，暂未验证 Orin。
 - [TensorRT 离线工具](docs/TENSORRT_TOOLS.md)：在目标 GPU 构建、检查和验证 Engine。
 - [Profiling / Benchmark](docs/BENCHMARK.md)：测量完整 `Infer`，生成 JSON/CSV 报告。
 
-业务应用通过 `find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)` 或 `COMPONENTS BEVFusionDet` 选择真实后端，并链接 `Perception::perception`。示例见 `examples/minimal_centerpoint/` 和 `examples/bevfusion_det/`。
+业务应用通过 `find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)` 、`COMPONENTS BEVFusionDet` 或 `COMPONENTS GRAE3DMOT` 选择真实后端，并链接 `Perception::perception`。示例见 `examples/minimal_centerpoint/` 、`examples/bevfusion_det/` 和 `examples/grae_3dmot/`。
 
 ## 开发与验证
 

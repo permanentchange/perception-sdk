@@ -1,8 +1,8 @@
-# Configuration can be loaded; CreateGRAETracker still returns NotSupported.
+# Real GRAETracker: requires PERCEPTION_ENABLE_GRAE_3DMOT=ON and compatible engines.
 model_config: model.example.yaml
 device_id: 0
 ego_frame_id: ego
-# Public classes are independent of the fixed model class order; no mapping runs yet.
+# Business class IDs are mapped by name to the fixed model class order.
 object_classes:
   - {id: 0, name: car}
   - {id: 1, name: pedestrian}

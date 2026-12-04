@@ -116,6 +116,12 @@ void ManagerTest() {
     auto retry=Plan(manager,old_time+1000000000,{});auto bad=Inference(retry);bad.motion_feature.shape={1,128};
     Check(!manager.Apply(retry,bad,out).ok(),"bad inference shape");
     Check(manager.next_id()==old_id && manager.last_header()->timestamp_ns==old_time && out.objects[0].id==old_output_id,"transactional failure");
+    const auto reject=[](const TrackingFrame&) -> Status {return {ErrorCode::UnsupportedFormat,"output conversion rejected"};};
+    Check(manager.Apply(retry,Inference(retry),out,reject).code==ErrorCode::UnsupportedFormat,"before-commit rejection");
+    Check(manager.next_id()==old_id && manager.last_header()->timestamp_ns==old_time && out.objects[0].id==old_output_id,"callback rejection rollback");
+    const auto no_memory=[](const TrackingFrame&) -> Status {throw std::bad_alloc();};
+    Check(manager.Apply(retry,Inference(retry),out,no_memory).code==ErrorCode::OutOfMemory,"conversion allocation failure");
+    Check(manager.next_id()==old_id && manager.last_header()->timestamp_ns==old_time && out.objects[0].id==old_output_id,"callback exception rollback");
     Ok(manager.Apply(retry,Inference(retry),out));
     Check(manager.Apply(retry,Inference(retry),out).code==ErrorCode::InvalidState,"stale plan");
     for (int step=1;step<=12;++step) {auto p=Plan(manager,old_time+(step+1)*1000000000LL,{});Ok(manager.Apply(p,Inference(p),out));}

@@ -1,0 +1,74 @@
+#include <perception/grae_3dmot.hpp>
+#include "pipeline.hpp"
+#include "config.hpp"
+#include <type_traits>
+
+namespace perception {
+namespace {
+class GRAETracker final : public ITracker {
+public:
+    GRAETracker(GRAETrackerConfig config,std::unique_ptr<grae::Pipeline> pipeline,
+                std::vector<std::int32_t> supported)
+        : config_(std::move(config)),pipeline_(std::move(pipeline)),supported_(std::move(supported)) {}
+
+    Status Update(const DetectionResult& detections,const FrameContext& context,
+                  TrackingResult& output) override {
+        try {
+            TrackingResult candidate;
+            grae::TrackingFrame internal;
+            // Conversion can fail (in particular for predicted tilted boxes).
+            // Pipeline invokes this only after constructing/validating the full
+            // candidate state, and commits only if conversion succeeds.
+            const auto status=pipeline_->Update(detections,context,internal,
+                [&](const grae::TrackingFrame& frame) -> Status {
+                    candidate.header=context.header;
+                    candidate.objects.reserve(frame.objects.size());
+                    for (const auto& estimate:frame.objects) {
+                        Detection detection;
+                        const auto converted=grae::GeometryToEgo(estimate.geometry,context,config_.ego_frame_id,detection);
+                        if (!converted.ok()) return converted;
+                        candidate.objects.push_back({estimate.id,detection.box,detection.class_id,
+                                                     detection.score,detection.velocity});
+                    }
+                    return {};
+                });
+            if (!status.ok()) return status;
+            static_assert(std::is_nothrow_move_assignable_v<TrackingResult>);
+            output=std::move(candidate);
+            return {};
+        } catch (const std::bad_alloc&) {return {ErrorCode::OutOfMemory,"GRAE tracker output allocation failed"};}
+          catch (const std::exception& e) {return {ErrorCode::InternalError,e.what()};}
+    }
+    Status Reset() override {return pipeline_->Reset();}
+    const ClassTable& object_classes() const noexcept override {return config_.object_classes;}
+    const std::vector<std::int32_t>& supported_class_ids() const noexcept override {return supported_;}
+private:
+    const GRAETrackerConfig config_;
+    std::unique_ptr<grae::Pipeline> pipeline_;
+    const std::vector<std::int32_t> supported_;
+};
+} // namespace
+
+Status CreateGRAETracker(const GRAETrackerConfig& config,std::unique_ptr<ITracker>& instance) {
+    try {
+        grae::Require(!config.model_config_path.empty(),"Empty GRAE model config path",ErrorCode::InvalidConfig);
+        grae::Require(!config.ego_frame_id.empty(),"Empty GRAE Ego frame",ErrorCode::InvalidConfig);
+        grae::Require(config.device_id>=0,"Negative GRAE device ID",ErrorCode::InvalidConfig);
+        grae::ClassMapping mapping;
+        auto status=grae::BuildClassMapping(config.object_classes,mapping);
+        if (!status.ok()) return status;
+        // Stable declaration order, independent of sparse business IDs and model order.
+        std::vector<std::int32_t> supported;
+        for (const auto& entry:config.object_classes)
+            if (mapping.at(entry.id)>=0) supported.push_back(entry.id);
+        std::unique_ptr<grae::Pipeline> pipeline;
+        status=grae::Pipeline::Create(config,pipeline);
+        if (!status.ok()) return status;
+        auto candidate=std::make_unique<GRAETracker>(config,std::move(pipeline),std::move(supported));
+        instance=std::move(candidate);
+        return {};
+    } catch (const grae::Failure& e) {return {e.code,e.what()};}
+      catch (const std::bad_alloc&) {return {ErrorCode::OutOfMemory,"GRAE tracker allocation failed"};}
+      catch (const std::exception& e) {return {ErrorCode::InternalError,e.what()};}
+}
+} // namespace perception

@@ -15,13 +15,14 @@ Status Pipeline::Create(const GRAETrackerConfig& config,std::unique_ptr<Pipeline
       catch (const std::bad_alloc&) {return {ErrorCode::OutOfMemory,"GRAE pipeline allocation failed"};}
       catch (const std::exception& e) {return {ErrorCode::InternalError,e.what()};}
 }
-Status Pipeline::Update(const DetectionResult& detections,const FrameContext& context,TrackingFrame& output) {
+Status Pipeline::Update(const DetectionResult& detections,const FrameContext& context,TrackingFrame& output,
+                        const TrackManager::BeforeCommit& before_commit) {
     if (!valid_) return {ErrorCode::InvalidState,"GRAE Runtime failed; recreate Pipeline"};
     TrackingPlan plan;auto status=manager_.Prepare(detections,context,config_,plan);
     if (!status.ok()) return status;
     Output inference;status=runtime_->Cascade(plan.input.features.spatial,plan.input.features.history,inference);
     if (!status.ok()) {if (status.code!=ErrorCode::InvalidArgument && status.code!=ErrorCode::OutOfMemory) valid_=false;return status;}
-    return manager_.Apply(plan,inference,output);
+    return manager_.Apply(plan,inference,output,before_commit);
 }
 Status Pipeline::Reset() {
     if (!valid_) return {ErrorCode::InvalidState,"GRAE Runtime failed; recreate Pipeline"};

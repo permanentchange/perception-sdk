@@ -1,6 +1,6 @@
-# GRAE-3DMOT TensorRT Runtime
+# GRAE-3DMOT Tracker 与 TensorRT Runtime
 
-当前已实现私有连续帧跟踪：CPU Geometry/Features/Association/Assignment/Track Manager 与 C++ TensorRT Runtime；公共 ITracker 集成留到下一阶段。启用 `PERCEPTION_ENABLE_GRAE_3DMOT=ON` 后，`LoadGRAETrackerConfig` 真实加载部署和模型配置；`CreateGRAETracker` 仍返回 `NotSupported`。关闭 GRAE 时保留原不可用行为，Mock 使用原有独立实现。所有公开头文件与 API 保持不变。
+当前已实现正式公共 `ITracker`：启用 `PERCEPTION_ENABLE_GRAE_3DMOT=ON` 后，`LoadGRAETrackerConfig` 加载配置，`CreateGRAETracker` 初始化真实 Engine，并通过 `Update` 连续跟踪、返回当前 Ego 坐标系的 `TrackingResult`，支持 `Reset`。私有 Geometry/Features/Association/Assignment/Track Manager/Pipeline 继续复用。关闭 GRAE 时保留 `NotSupported`，Mock 使用原有独立实现。所有公共头文件和 API 签名保持不变。
 
 模型来源为 [GRAE-3DMOT 固定提交](https://github.com/altkddhfcjs/GRAE-3DMOT/tree/63def8bde5e199a4e77fdf4fab76a4b3511fe132)。仅消费已经构建的 TensorRT 10.3 FP16 mixed Engine，外部 IO 为 FP32；不导出 ONNX，不重建 Engine。
 
@@ -13,13 +13,14 @@
 - `runtime.hpp/.cpp`：每实例持有设备、单 CUDA Stream、两个 Engine/Context 和可复用设备 Buffer，提供私有 Spatial、Temporal、Cascade 入口。级联使用拥有存储的 Host 中间结果，按同一 Stream 同步传递；成功输出拥有自身存储，失败保留旧结果。校验失败可重试，CUDA/推理失败后需重建实例。仅支持同实例串行调用。
 - `association.hpp/.cpp`、`assignment.hpp/.cpp`：纯 CPU 融合关联、类别约束、两阶段全局分配。
 - `track_manager.hpp/.cpp`：纯 CPU 轨迹预测、观测速度估算、历史特征更新、ID 与 age 生命周期及事务提交。
-- `pipeline.hpp/.cpp`：私有连续帧入口，调用原 Geometry/Features/Runtime，不实现公共 `ITracker`。
+- `pipeline.hpp/.cpp`：私有连续帧入口，调用原 Geometry/Features/Runtime，支持提交前候选结果校验。
+- `tracker.cpp`：正式 `ITracker` 封装与工厂，缓存业务类别与支持 ID，用 `GeometryToEgo` 转换公共输出；不重复实现跟踪算法。
 - `tools/grae_3dmot_module_probe.cpp`、`tools/grae_3dmot_tracking_probe.cpp`：链接同一 Runtime Object Library，真实执行 C++ 推理；不调用 trtexec 或 Python。私有符号不导出，未新增 SDK API。
 - `cmake/GpuRuntimeDependencies.cmake`：CUDA Runtime、TensorRT nvinfer 和 yaml-cpp；检测器的 CUDA kernel、libspconv、Protobuf、插件依赖仍在 `GpuDependencies.cmake` 中。
 
 Spatial 端口为 `coordinate_info [N,18]`、`spatial_info [N,N,19]`、`spatial_dist [N,N]` → `instance_feature [N,128]`。
 
-Temporal 为 `instance_feature [N,128]`、`temporal_info [N,M,12]`、**`temporal_dist [M,N]`**、`tracked_feature [M,128]` → `motion_feature [N,128]`、**`affinity_logits [N,M]`**。Logits 不做 Sigmoid 或匹配。
+Temporal 为 `instance_feature [N,128]`、`temporal_info [N,M,12]`、**`temporal_dist [M,N]`**、`tracked_feature [M,128]` → `motion_feature [N,128]`、**`affinity_logits [N,M]`**。Runtime 保留原始 Logits，由 Association 做 Sigmoid 和匹配。
 
 模型配置声明范围 N=1/64/128、M=1/48/256，创建时与真实 Engine Profile 比较。运行时拒绝越界、错误 Shape/元素数和非有限输入，不截断。内部 Tensor 的 Shape 必须完整，包括零维轴；`N=0` 时返回 `[0,128]` 特征与 `[0,M]` affinity；`M=0,N>0` 时仅运行 Spatial，motion 等于 instance，affinity 为 `[N,0]`。直接调用 Temporal 且 M=0 时拷贝输入 instance。空输入不会提交给 TensorRT。
 
@@ -30,6 +31,7 @@ Temporal 为 `instance_feature [N,128]`、`temporal_info [N,M,12]`、**`temporal
 ```bash
 export GRAE_ASSETS="$HOME/workspace/openmmlab/grae-deploy/artifacts"
 export TRT_ROOT="$HOME/TensorRT-10.3.0.26/targets/x86_64-linux-gnu"
+export LD_LIBRARY_PATH="$TRT_ROOT/lib:/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 mkdir -p models/grae_3dmot/assets
 ln -s "$GRAE_ASSETS/trt10.3-sm89-fp16/grae_spatial.engine" models/grae_3dmot/assets/
 ln -s "$GRAE_ASSETS/trt10.3-sm89-fp16/grae_temporal.engine" models/grae_3dmot/assets/
@@ -41,6 +43,7 @@ cmake -S . -B build/grae -DCMAKE_BUILD_TYPE=Release \
   -DPERCEPTION_ENABLE_GRAE_3DMOT=ON \
   -DCUDAToolkit_ROOT=/usr/local/cuda \
   -DTENSORRT_ROOT="$TRT_ROOT" \
+  -DPERCEPTION_GRAE_DEPLOYMENT_CONFIG="$PWD/models/grae_3dmot/deployment.example.yaml" \
   -DPERCEPTION_GRAE_MODEL_CONFIG="$PWD/models/grae_3dmot/model.example.yaml" \
   -DPERCEPTION_GRAE_REFERENCE_DIR="$GRAE_ASSETS/reference"
 cmake --build build/grae -j8
@@ -101,6 +104,7 @@ cmake -S . -B build/grae-all -DCMAKE_BUILD_TYPE=Release \
   -DPERCEPTION_ENABLE_BEVFUSION_DET=ON -DPERCEPTION_ENABLE_GRAE_3DMOT=ON \
   -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_CUDA_ARCHITECTURES=89 \
   -DTENSORRT_ROOT="$TRT_ROOT" \
+  -DPERCEPTION_GRAE_DEPLOYMENT_CONFIG="$PWD/models/grae_3dmot/deployment.example.yaml" \
   -DPERCEPTION_GRAE_MODEL_CONFIG="$PWD/models/grae_3dmot/model.example.yaml" \
   -DPERCEPTION_GRAE_REFERENCE_DIR="$GRAE_ASSETS/reference"
 cmake --build build/grae-all -j8
@@ -210,7 +214,7 @@ CPU 预期值检查覆盖平移、Yaw/非平面姿态、非交换四元数乘法
 
 ## 阶段 4：Association 与 Track Manager
 
-`Pipeline::Create(config, instance)` 创建一次 Runtime，`Pipeline::Update(detections, context, result)` 串行处理连续帧；返回的是私有 `TrackingFrame`，几何与 header 均在 EgoPose 指定的固定参考系，尚不转换为公共 `TrackingResult`。`Pipeline::Reset` 保留模型资源并开始新生命周期。所有接口仅在 `src/algorithms/grae_3dmot/` 中，不新增 SDK 公共 API，`CreateGRAETracker` 继续返回 `NotSupported`。
+阶段 4 建立了私有流程（公共接口现已在阶段 5 接入）。`Pipeline::Create(config, instance)` 创建一次 Runtime，`Pipeline::Update(detections, context, result)` 串行处理连续帧；返回的是私有 `TrackingFrame`，几何与 header 均在 EgoPose 指定的固定参考系，尚不转换为公共 `TrackingResult`。`Pipeline::Reset` 保留模型资源并开始新生命周期。这些私有接口仅在 `src/algorithms/grae_3dmot/` 中，不作为 SDK 公共 API 安装。
 
 ### 数据流与事务
 
@@ -263,6 +267,7 @@ cmake -S . -B build/grae -DCMAKE_BUILD_TYPE=Release \
   -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=ON \
   -DPERCEPTION_STRICT_WARNINGS=ON \
   -DTENSORRT_ROOT="$HOME/TensorRT-10.3.0.26/targets/x86_64-linux-gnu" \
+  -DPERCEPTION_GRAE_DEPLOYMENT_CONFIG="$PWD/models/grae_3dmot/deployment.example.yaml" \
   -DPERCEPTION_GRAE_MODEL_CONFIG="$PWD/models/grae_3dmot/model.example.yaml" \
   -DPERCEPTION_GRAE_REFERENCE_DIR="$HOME/workspace/openmmlab/grae-deploy/artifacts/reference"
 cmake --build build/grae -j8
@@ -299,6 +304,52 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 
 CPU 覆盖非贪心全局最优、矩形矩阵、可选未匹配目标函数、禁止边、cost_limit、确定性同价处理、Sigmoid/融合/类别约束、高低分原始索引、低于 0.12 的历史匹配、Feature 加权、速度与实际 dt 预测、真实观测位置、预测输出分数隔离、ID 延续/耗尽、age 精确边界、所有类别不支持、Reset/旧 Plan 拒绝、N 和下一历史 M 容量及失败回滚。没有进行 CUDA 设备故障注入、MOT 指标、数值精度或性能验收。
 
+## 阶段 5：正式公共 Tracker
+
+`LoadGRAETrackerConfig → CreateGRAETracker → ITracker::Update → TrackingResult` 是正式入口，完整示例见 [examples/grae_3dmot](../examples/grae_3dmot/README.md)。创建失败保留原实例，模型加载失败不会替换为 Mock。`object_classes()` 返回创建时复制的完整业务表；`supported_class_ids()` 缓存按配置声明顺序排列的受支持业务 ID，不包含不支持的类别，不要求 ID 连续。两个查询返回的引用在实例生命周期内稳定。
+
+公共封装只持有配置、Pipeline 和类别元数据。每次 Update 的数据流为：原 Pipeline Prepare → 真实 Runtime → TrackManager 构造候选状态/内部 TrackingFrame → 公共候选输出转换 → 提交。为保留旧诊断入口，私有 `Pipeline::Update` / `TrackManager::Apply` 增加一个默认空的提交前回调；所有容量检查、候选状态及 Header 分配完成后调用回调。回调使用原 `GeometryToEgo`，完整转换所有对象和当前 `context.header`；任何 Status 错误或分配异常都在提交前返回。随后仅使用编译期检查为 noexcept 的移动，提交状态及公共输出。不复制整个 Pipeline，不 Reset 回滚，不修改 Runtime。
+
+公共结果保留内部顺序、Track ID、业务 class_id 和预测分数，Box/速度返回当前 Ego 坐标系，未知速度仍为 nullopt。内部参考系 Header 不直接作为公共 Header。完整四元数在内部保持；无法表示为 upright yaw 的倾斜框仍返回 `UnsupportedFormat`。该失败保留时间、轨迹、ID 计数和调用者旧结果，允许修正姿态后重试同一时刻。
+
+`Reset` 复用 Pipeline：检查 Runtime 健康后清空轨迹、时序、参考系和历史 Feature，ID 从 1 开始；健康 Engine 不重载，不可恢复 Runtime 错误不返回虚假的成功。多个 Tracker 实例完全独立，同实例所有调用按串行约定执行。
+
+### 编译和公共 API 验证
+
+前文 GRAE-only 命令已包含 `PERCEPTION_GRAE_DEPLOYMENT_CONFIG`；该路径指部署 YAML，而原 module probe 的 `PERCEPTION_GRAE_MODEL_CONFIG` 指模型 YAML。重新配置已存在构建时也需设置新选项：
+
+```bash
+cmake -S . -B build/grae \
+  -DPERCEPTION_GRAE_DEPLOYMENT_CONFIG="$PWD/models/grae_3dmot/deployment.example.yaml"
+cmake --build build/grae -j8
+ctest --test-dir build/grae --output-on-failure
+build/grae/grae_tracker_api_test models/grae_3dmot/deployment.example.yaml
+build/grae/grae_3dmot_demo models/grae_3dmot/deployment.example.yaml
+```
+
+示例仅包含公共 SDK 头文件并链接 `Perception::perception`，不链接私有对象。公共 API 测试也只通过这些接口执行跟踪；CUDA Runtime 仅用于无设备时返回 SKIP 的预检，不执行推理。未指定部署配置时新 CTest 明确 SKIP；显式提供无效配置、损坏 Engine 或执行失败返回 FAIL，绝不伪造 Affinity。
+
+### 阶段 5 实测结果（2026-12-04）
+
+开发基线为远程 `f235303`；Ubuntu x86_64、RTX 4090/SM89、CUDA 12.8.61、TensorRT 10.3.0.26，严格 C++ 警告开启，沿用已有 Engine：
+
+| 检查 | 结果 |
+|---|---|
+| CPU/no-backend CTest | 11/11 PASS，含提交前回调返回错误/抛出 bad_alloc 后的状态与输出保持、同 Plan 重试 |
+| GRAE-only CTest | 15/15 PASS，0 FAIL、0 SKIP，保留全部旧测试，新增 `grae_tracker_api` |
+| Mock CTest | 13/13 PASS |
+| 三模块联合 CTest | 22/22 PASS，0 FAIL、0 SKIP，含原检测器 GPU 测试 |
+| Python 测试 | 26/26 PASS，包含 8 项架构边界及公共消费者隔离 |
+| 独立 CPU Geometry/Features/Tracking，ASan+UBSan | 2/2 PASS，无 sanitizer 报错 |
+| 真实公共 API 连续帧测试 | GPU 0 CTest、GPU 1 直接执行均 PASS；含真实工厂、坏配置/损坏 Engine 保留原实例、稀疏类别、Ego 输出/速度/ID、空帧/时序/容量错误、倾斜输出转换回滚及同时间戳重试、独立实例、Reset |
+| 公共示例、安装后独立消费者 | 均 PASS，三帧保持 ID=1，Reset 成功；ldd 确认加载单独安装前缀的 libperception 与 TensorRT 10.3 |
+| 安装组件隔离 | no-backend、显式接受的 Mock 包均拒绝 `COMPONENTS GRAE3DMOT`，符合预期 |
+| SKIP/FAIL 分支 | 未配置部署 YAML 的公共 CTest 为 SKIP；无配置/隐藏 GPU 返回 77；显式缺失配置返回 FAIL/1，符合预期 |
+| 原检测器完整 C++ 烟测 | 联合构建 BEVFusionDet 两帧 Infer 成功，CenterPoint 对已有点云 Infer 成功（空检测） |
+| API、依赖与资产隔离 | 公共头文件、原检测器、Mock、原 Geometry/Features/Engine/Runtime、DEB 策略均无修改；无私有 GRAE 导出符号，无新增模型资产 |
+
+安装后消费者首次链接因当前环境只配置了 TensorRT 8.6 路径、找不到 libnvinfer.so.10 而失败；按前述 LD_LIBRARY_PATH 命令指定 10.3 后，重新链接和真实执行均通过，无需修改打包策略。测试日志在忽略目录 `build/stage5-*.log`，检测器日志在 `test_outputs/grae-stage5-detector-regression-btoi4gzg/`。以上只验收接口与流程，不代表 MOT 精度或生产验收。
+
 ## 本阶段之外
 
-不实现公共 `ITracker::Update`、正式 `CreateGRAETracker` 工厂或检测器到 Tracker 的完整链路。未进行 PyTorch/TensorRT 数值精度专项验证、性能优化、长时稳定性或 Orin 验证。
+尚未接入 CenterPointVoxel/BEVFusionDet 实际数据的完整跟踪链路。未进行 MOT 指标、PyTorch/TensorRT 数值精度专项验证、性能优化、长时稳定性或 Orin 验证；没有进行 CUDA 致命设备故障注入。

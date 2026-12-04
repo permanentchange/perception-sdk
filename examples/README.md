@@ -24,6 +24,7 @@
 | [minimal_centerpoint](minimal_centerpoint/README.md) | 已安装真实 SDK：单帧点云输入与 Detection 输出 | 第一次集成 CenterPointVoxel |
 | [bevfusion_det](bevfusion_det/main.cpp) | 原有真实模型离线 batch/benchmark/单帧 Demo | 离线测试、性能测量，不是最小应用 API |
 | [centerpoint_voxel](centerpoint_voxel/main.cpp) | 原有真实模型输入验证、PCD batch、benchmark | 离线诊断、性能测量 |
+| [grae_3dmot](grae_3dmot/README.md) | 正式公共 ITracker、连续帧 Update、Ego 输出与 Reset；真实 TensorRT | 第一次集成 GRAE，构造输入仅用于演示 |
 | [consumer](consumer/CMakeLists.txt) | 安装包/Mock/no-backend 合约检测 | CMake 包验证，不是传感器接入样例 |
 | [mock_demo.cpp](mock_demo.cpp) / [mock_fixture.hpp](mock_fixture.hpp) | **测试专用 Mock**；输出合成结果 | 不能作为真实 BEVFusionDet 或 OCC/Tracker 后端例证 |
 | [benchmark.hpp](benchmark.hpp) | Examples 计时、报告辅助逻辑 | 不属于 SDK `Infer` 接口 |

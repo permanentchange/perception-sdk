@@ -9,7 +9,8 @@ endif()
 add_library(grae_3dmot_backend OBJECT
     src/algorithms/grae_3dmot/config.cpp
     src/algorithms/grae_3dmot/engine.cpp
-    src/algorithms/grae_3dmot/runtime.cpp src/algorithms/grae_3dmot/pipeline.cpp)
+    src/algorithms/grae_3dmot/runtime.cpp src/algorithms/grae_3dmot/pipeline.cpp
+    src/algorithms/grae_3dmot/tracker.cpp)
 perception_cpp(grae_3dmot_backend)
 target_include_directories(grae_3dmot_backend SYSTEM PRIVATE ${TENSORRT_INCLUDE_DIR})
 target_link_libraries(grae_3dmot_backend PRIVATE ${yaml_target} CUDA::cudart)
@@ -21,6 +22,12 @@ add_executable(grae_3dmot_module_probe tools/grae_3dmot_module_probe.cpp tools/g
 perception_cpp(grae_3dmot_module_probe)
 target_link_libraries(grae_3dmot_module_probe PRIVATE ${yaml_target} CUDA::cudart ${TENSORRT_LIBRARY})
 if(BUILD_TESTING)
+    set(PERCEPTION_GRAE_DEPLOYMENT_CONFIG "" CACHE FILEPATH "GRAE deployment config for public API CTest (absent: SKIP)")
+    add_executable(grae_tracker_api_test tests/grae_tracker_api.cpp)
+    perception_cpp(grae_tracker_api_test)
+    target_link_libraries(grae_tracker_api_test PRIVATE Perception::perception CUDA::cudart)
+    add_test(NAME grae_tracker_api COMMAND grae_tracker_api_test "${PERCEPTION_GRAE_DEPLOYMENT_CONFIG}")
+    set_tests_properties(grae_tracker_api PROPERTIES LABELS gpu SKIP_RETURN_CODE 77 TIMEOUT 180)
     set(PERCEPTION_GRAE_MODEL_CONFIG "" CACHE FILEPATH "External GRAE model config for real CTest (absent: SKIP)")
     set(PERCEPTION_GRAE_REFERENCE_DIR "" CACHE PATH "External reference root containing n1_m1 and n64_m48")
     set(grae_test_args --mode suite)
@@ -45,4 +52,4 @@ if(BUILD_TESTING)
     add_test(NAME grae_tracking_runtime COMMAND grae_3dmot_module_probe ${grae_tracking_args})
     set_tests_properties(grae_tracking_runtime PROPERTIES LABELS gpu SKIP_RETURN_CODE 77 TIMEOUT 180)
 endif()
-message(STATUS "GRAE: private TensorRT runtime enabled; public tracker remains unavailable")
+message(STATUS "GRAE: public TensorRT tracker enabled")

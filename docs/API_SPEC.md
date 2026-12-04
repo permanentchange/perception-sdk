@@ -1,6 +1,6 @@
 # 公共 C++ API 与行为
 
-源码项目版本为 0.3.0；发布版本以实际 Tag/包版本为准。以 `include/perception/` 的声明为准；数据含义见 [数据标准](DATA_SPEC.md)。真实 Detection-only 的 BEVFusionDet 已接入，联合 Detection+OCC 的 BEVFusion 和 GRAE 仍未实现正式后端。
+源码项目版本为 0.3.0；发布版本以实际 Tag/包版本为准。以 `include/perception/` 的声明为准；数据含义见 [数据标准](DATA_SPEC.md)。真实 Detection-only 的 BEVFusionDet 已接入，GRAE 提供正式 ITracker；联合 Detection+OCC 的 BEVFusion 仍为预留接口。
 
 ## 1. 独立执行边界
 
@@ -22,7 +22,7 @@ Status ITracker::Reset();
 
 ## 2. 配置与元数据
 
-各算法 Load*Config 接口把 YAML 加载为各自强类型配置，失败不覆盖原配置。CenterPoint 与 BEVFusionDet 有真实加载器，正式 BEVFusion/GRAE 加载器返回 NotSupported；Mock 加载器不解析 YAML。
+各算法 Load*Config 接口把 YAML 加载为各自强类型配置，失败不覆盖原配置。CenterPoint、BEVFusionDet 与 GRAE 有真实加载器，正式 BEVFusion 加载器返回 NotSupported；Mock 加载器不解析 YAML。
 
 CenterPointVoxelConfig公开model_config_path、device_id、ego_frame_id、optional score_threshold。路径指向算法manifest，部署YAML中的相对路径相对于部署YAML，直接构造相对路径相对于进程工作目录；manifest资产相对于manifest目录。score_threshold仅覆盖最终分数阈值，不覆盖解码和逐类阈值。不支持的旧manifest需显式转换，不能猜字段。
 
@@ -44,7 +44,7 @@ BEVFusion每次固定Detection+OCC，全部有效才成功。当前按单帧联�
 
 Tracker成功才提交时刻、历史和ID；可恢复输入错误不消耗时间步，允许修正后重试同一合法时刻或跳过失败帧。非Ok、非InvalidState、非DeviceLost的Update错误必须保留上次成功状态或已经安全回滚。无法保证状态一致则返回InvalidState，后续持续拒绝直到成功Reset/重建。真实定位跳变、回放跳转、时钟切换、数据流变化仍由调用者主动Reset。Reset保留模型配置和工作资源；失败则重建。
 
-这些约束不规定算法的轨迹保留、匹配或输出筛选。当前GRAE模型适配要求有效速度/位姿仍待真实数据验证，不能用零速度冒充缺失。
+这些约束不规定算法的轨迹保留、匹配或输出筛选。GRAE 要求每帧有效 EgoPose、匹配的 Ego 输入 Header 和严格递增的时间；未知速度保留 nullopt。参考系改变需 Reset。公开输出回到当前 Ego，无法表示为 upright yaw 的倾斜预测框返回 UnsupportedFormat，并保留状态和旧结果；修正后可重试同一时刻。Reset 后 ID 从 1 开始，健康 Runtime 无需重载；不可恢复 Runtime 错误需重新创建。真实数据跟踪精度仍待验证。
 
 ## 4. 错误码
 
@@ -75,9 +75,9 @@ message供诊断，程序不解析文本。具体执行中发生致命设备错�
 
 ## 6. 构建隔离与当前可用性
 
-Mock与真实后端互斥，安装目录分离。Mock需显式PERCEPTION_BUILD_MOCK和消费者PERCEPTION_ACCEPT_MOCK；生产工厂没有自动Mockfallback。真实 CenterPoint 消费者使用 `find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)`；BEVFusionDet 使用 `COMPONENTS BEVFusionDet`。真实组件请求拒绝 Mock/no-backend 包。该组件是构建能力声明，不替代动态依赖及模型加载检查。
+Mock与真实后端互斥，安装目录分离。Mock需显式PERCEPTION_BUILD_MOCK和消费者PERCEPTION_ACCEPT_MOCK；生产工厂没有自动Mockfallback。真实 CenterPoint 消费者使用 `find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)`；BEVFusionDet 使用 `COMPONENTS BEVFusionDet`；GRAE 使用 `COMPONENTS GRAE3DMOT`。真实组件请求拒绝 Mock/no-backend 包。该组件是构建能力声明，不替代动态依赖及模型加载检查。
 
-CenterPointVoxel 和 BEVFusionDet 均为真实后端，可选择单独或共同编译；Orin 已完成 BEVFusionDet 两帧真实推理烟测。独立的仅 BEVFusionDet DEB 路径需要目标机再验证。正式 BEVFusion/GRAE 工厂继续返回 NotSupported。只有同时关闭 CenterPoint 与 BEVFusionDet 才属于 no-backend 构建，不提供 CPU 检测算法。严格数值/标注精度和长期质量验收仍见 [验证记录](VALIDATION.md)。
+CenterPointVoxel、BEVFusionDet 和 GRAE 均为真实后端，可选择单独或共同编译；Orin 已完成 BEVFusionDet 两帧真实推理烟测。独立的仅 BEVFusionDet DEB 路径需要目标机再验证。正式 BEVFusion 工厂继续返回 NotSupported。GRAE 默认关闭，关闭时其工厂返回 NotSupported。只有同时关闭 CenterPoint、BEVFusionDet 与 GRAE 才属于 no-backend 构建，不提供 CPU 检测算法。严格数值/标注精度和长期质量验收仍见 [验证记录](VALIDATION.md)。
 
 MockCenterPoint接受mock://centerpoint_voxel，非空XYZ点云返回固定car；MockFusion固定输出人工Detection+2×3×4 OCC；MockTracker仅按同类同中心生成测试ID。测试类别不是正式模型类别，不验证模型精度或实际自车坐标转换。
 

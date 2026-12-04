@@ -8,8 +8,8 @@ Status LoadBEVFusionConfig(const std::string&,BEVFusionConfig&) {return {ErrorCo
 Status CreateBEVFusion(const BEVFusionConfig&,std::unique_ptr<IBEVFusion>&) {return {ErrorCode::NotSupported,"BEVFusion is not implemented in this build"};}
 #ifndef PERCEPTION_HAS_GRAE_3DMOT
 Status LoadGRAETrackerConfig(const std::string&,GRAETrackerConfig&) {return {ErrorCode::NotSupported,"GRAE is not implemented in this build"};}
-#endif
 Status CreateGRAETracker(const GRAETrackerConfig&,std::unique_ptr<ITracker>&) {return {ErrorCode::NotSupported,"GRAE is not implemented in this build"};}
+#endif
 #ifndef PERCEPTION_HAS_CENTERPOINT_VOXEL
 Status LoadCenterPointVoxelConfig(const std::string&,CenterPointVoxelConfig&) {return {ErrorCode::NotSupported,"CenterPoint backend was not built"};}
 Status CreateCenterPointVoxel(const CenterPointVoxelConfig&,std::unique_ptr<ILidarDetector>&) {return {ErrorCode::NotSupported,"CenterPoint backend was not built"};}
