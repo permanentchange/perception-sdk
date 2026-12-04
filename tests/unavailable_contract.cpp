@@ -11,7 +11,11 @@ int main() {
     CHECK(CreateBEVFusion(fc,f).code==ErrorCode::NotSupported && !f);
     CHECK(CreateGRAETracker(tc,t).code==ErrorCode::NotSupported && !t);
     CHECK(LoadBEVFusionConfig("anything",fc).code==ErrorCode::NotSupported && fc.model_config_path=="keep");
+#ifdef PERCEPTION_TEST_GRAE_RUNTIME
+    CHECK(LoadGRAETrackerConfig("anything",tc).code==ErrorCode::InvalidConfig && tc.model_config_path=="keep");
+#else
     CHECK(LoadGRAETrackerConfig("anything",tc).code==ErrorCode::NotSupported && tc.model_config_path=="keep");
+#endif
 #ifdef PERCEPTION_TEST_NO_CENTERPOINT
     std::unique_ptr<ILidarDetector> d;CenterPointVoxelConfig dc;dc.model_config_path="keep";
     CHECK(CreateCenterPointVoxel(dc,d).code==ErrorCode::NotSupported && !d);

@@ -59,6 +59,29 @@ class ArchitectureBoundaryTest(unittest.TestCase):
         self.assertIn("src/algorithms/bevfusion_det/engine.cpp", cmake)
         self.assertIn("src/algorithms/bevfusion_det/module_probe.cpp", cmake)
 
+    def test_grae_is_private_and_independent(self) -> None:
+        for path in (ROOT / "src/algorithms/grae_3dmot").iterdir():
+            if path.suffix not in (".hpp", ".cpp"):
+                continue
+            contents = path.read_text(encoding="utf-8")
+            for other in ("centerpoint_voxel/", "bevfusion_det/", "src/mock/"):
+                self.assertNotIn(other, contents)
+        for path in (ROOT / "include/perception").rglob("*.hpp"):
+            contents = path.read_text(encoding="utf-8")
+            for vendor in ("NvInfer", "cuda_runtime", "yaml-cpp"):
+                self.assertNotIn(vendor, contents)
+        engine = self.read("src/algorithms/grae_3dmot/engine.cpp")
+        for call in ("enqueueV3", "getProfileShape", "getTensorIOMode", "getTensorDataType"):
+            self.assertIn(call, engine)
+        self.assertIn('#include "common/cuda.hpp"', self.read("src/algorithms/grae_3dmot/engine.hpp"))
+        cmake = self.read("cmake/GRAE3DMOT.cmake")
+        self.assertIn("GpuRuntimeDependencies.cmake", cmake)
+        for dependency in ("spconv", "protobuf", "Protobuf", "CenterPoint.cmake", "BEVFusionDet.cmake"):
+            self.assertNotIn(dependency, cmake)
+        common = self.read("cmake/GpuRuntimeDependencies.cmake")
+        for dependency in ("spconv", "Protobuf", "enable_language(CUDA)"):
+            self.assertNotIn(dependency, common)
+
     def test_single_backend_deb_is_not_centerpoint_only(self) -> None:
         root_cmake = self.read("CMakeLists.txt")
         deb_cmake = self.read("cmake/PerceptionDeb.cmake")

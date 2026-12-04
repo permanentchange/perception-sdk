@@ -1,0 +1,11 @@
+# Upstream: altkddhfcjs/GRAE-3DMOT @ 63def8bde5e199a4e77fdf4fab76a4b3511fe132
+# Existing TensorRT 10.3 FP16 mixed engines; all external IO is FP32.
+schema_version: 1
+kind: grae_3dmot
+spatial_engine: assets/grae_spatial.engine
+temporal_engine: assets/grae_temporal.engine
+profiles:
+  N: {min: 1, opt: 64, max: 128}
+  M: {min: 1, opt: 48, max: 256}
+feature_dimension: 128
+classes: [car, pedestrian, bicycle, bus, motorcycle, trailer, truck]

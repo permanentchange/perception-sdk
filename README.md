@@ -7,7 +7,7 @@ C++17 原生感知推理库，支持 Ubuntu 22.04 / NVIDIA GPU（x86_64、Jetson
 | CenterPointVoxel | 点云 | Detection | CUDA / TensorRT / libspconv |
 | BEVFusionDet | 点云 + 5 路 RGB 图像 | Detection | CUDA / TensorRT 10.3+ / libspconv |
 | BEVFusion | 联合传感器 | Detection + Occupancy | 预留接口，返回 NotSupported |
-| GRAE-3DMOT | Detection + FrameContext | Tracking | 预留接口，返回 NotSupported |
+| GRAE-3DMOT | Detection + FrameContext | Tracking | Tracker 返回 NotSupported；可选私有 TensorRT Runtime 已实现 |
 
 BEVFusionDet 为 **Detection-only**，不伪造 OCC 或速度；两种真实后端可分别构建或一起构建。对外 API 不依赖 CUDA、TensorRT 头文件；同步 `Infer`、同实例串行调用，成功结果拥有自己的存储。
 
@@ -45,6 +45,7 @@ perception-sdk-version --version
 
 - [CenterPointVoxel](docs/CENTERPOINT_VOXEL.md)：模型包、PCD/BIN 示例、推理和模型契约。
 - [BEVFusionDet](docs/BEVFUSION_DET.md)：五路相机标定、输入约束、Engine 准备、Xtreme1 真实数据烟测。
+- [GRAE-3DMOT Runtime](docs/GRAE_3DMOT.md)：独立 Spatial / Temporal TensorRT 推理、级联及 C++ 诊断工具（不含完整跟踪）。
 - [TensorRT 离线工具](docs/TENSORRT_TOOLS.md)：在目标 GPU 构建、检查和验证 Engine。
 - [Profiling / Benchmark](docs/BENCHMARK.md)：测量完整 `Infer`，生成 JSON/CSV 报告。
 
