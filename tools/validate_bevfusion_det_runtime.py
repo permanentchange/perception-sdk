@@ -14,6 +14,7 @@ import numpy as np
 import yaml
 import onnxruntime as ort
 from scipy.optimize import linear_sum_assignment
+from bevfusion_det_contract import read_yaml, validate_contract
 
 
 def metric(actual, expected):
@@ -34,15 +35,17 @@ def run(command, log):
         raise RuntimeError('Command failed (%s), see %s' % (status.returncode, log))
 
 
-def decode(p):
+def decode(p,spec):
     scores = p['score'][0].max(0)
     labels = p['score'][0].argmax(0)
     dim = np.exp(p['dim'][0].T)
-    xy = p['center'][0].T * np.float32(.4) - np.float32(8)
+    xy = p['center'][0].T * np.float32(spec['out_size_factor']) * np.asarray(spec['voxel_size'][:2],np.float32) + np.asarray(spec['pc_range'],np.float32)
     bottom = p['height'][0].T - dim[:, 2:3] / np.float32(2)
     yaw = np.arctan2(p['rot'][0, 0], p['rot'][0, 1])[:, None]
     boxes = np.concatenate([xy, bottom, dim, yaw], axis=1)
-    keep = ((boxes[:, :3] >= [-10, -10, -1]) & (boxes[:, :3] <= [18, 10, 3])).all(1)
+    keep = ((boxes[:, :3] >= spec['post_center_range'][:3]) & (boxes[:, :3] <= spec['post_center_range'][3:])).all(1)
+    threshold=spec['score_threshold']
+    if threshold: keep &= scores>threshold
     boxes[:, 2] += dim[:, 2] / np.float32(2)
     return boxes[keep], scores[keep], labels[keep], np.flatnonzero(keep)
 
@@ -77,6 +80,8 @@ def main():
     parser.add_argument('--device', default=0, type=int)
     args = parser.parse_args()
     package, build, output = args.package.resolve(), args.build_dir.resolve(), args.output_dir.resolve()
+    model=validate_contract(read_yaml(package/'model.yaml'), deployment=True)
+    spec=model['model_spec']
     output.mkdir(parents=True, exist_ok=False)
     tools = pathlib.Path(__file__).resolve().parent
     run([sys.executable, '-B', tools/'prepare_bevfusion_det_cases.py', '--package', package,
@@ -152,8 +157,10 @@ def main():
                     a, b = a[:, np.asarray(case['camera_valid_mask'])], b[:, np.asarray(case['camera_valid_mask'])]
                 result['propagation'][key] = metric(a, b)
             def pool_indices(geometry):
-                indices = ((geometry - np.array([-8,-8,-1],np.float32)) / np.array([.2,.2,4],np.float32)).astype(np.int64)
-                keep = ((indices>=0)&(indices<[120,80,1])).all(-1)
+                step=np.asarray([b[2] for b in spec['pool_bounds']],np.float32)
+                origin=np.asarray([b[0]+b[2]/2 for b in spec['pool_bounds']],np.float32)-step/np.float32(2)
+                indices = ((geometry-origin)/step).astype(np.int64)
+                keep = ((indices>=0)&(indices<[round((b[1]-b[0])/b[2]) for b in spec['pool_bounds']])).all(-1)
                 keep &= np.asarray(case['camera_valid_mask'])[None,:,None,None,None]
                 return indices, keep
             ia,ka = pool_indices(np.load(diag/'geometry.npy'))
@@ -164,7 +171,7 @@ def main():
                 kept_index_changes=int(np.count_nonzero(ia[ka&kb]!=ib[ka&kb])))
             # Every written depth must originate in a projected source point.
             pixels, candidates = np.load(diag/'depth_pixels.npy'), np.load(diag/'depth_candidates.npy')
-            counts = np.bincount(pixels, minlength=5*224*384)
+            counts = np.bincount(pixels, minlength=spec['num_views']*np.prod(spec['image_size']))
             actual_depth, reference_depth = np.load(diag/'sparse_depth.npy').ravel(), ref['sparse_depth'].ravel()
             unique = counts == 1
             pairs = np.rec.fromarrays([pixels, candidates], names=['pixel','depth'])
@@ -179,7 +186,7 @@ def main():
                 every_write_is_source_candidate=source_membership,
                 collisions_changed_gt_1e_4=int(np.count_nonzero((counts>1)&(np.abs(actual_depth-reference_depth)>1e-4))))
             q, expected = np.load(diag/'query_ids.npy').ravel(), ref['query_ids'].ravel()
-            selection = np.argsort(-np.load(diag/'local_scores.npy').ravel(), kind='stable')[:200]
+            selection = np.argsort(-np.load(diag/'local_scores.npy').ravel(), kind='stable')[:spec['num_queries']]
             result['queries'] = dict(selector_correct=bool(np.array_equal(q, selection)),
                 changed_positions=int(np.count_nonzero(q != expected)),
                 added=sorted(int(x) for x in set(q)-set(expected)), removed=sorted(int(x) for x in set(expected)-set(q)))
@@ -188,7 +195,7 @@ def main():
             # This is a diagnostic, never the raw-input end-to-end test.
             control = dict(zip([x.name for x in bev_control.get_outputs()], bev_control.run(None,
                 dict(camera_bev=ref['camera_bev'], lidar_bev=np.load(mod/'lidar_bev.npy')))))
-            cq = np.argsort(-control['local_scores'].ravel(), kind='stable')[:200]
+            cq = np.argsort(-control['local_scores'].ravel(), kind='stable')[:spec['num_queries']]
             result['lidar_only_onnx_control'] = dict(
                 source='Original Camera BEV + isolated libspconv LiDAR BEV -> frozen ONNX Runtime BEV graph',
                 changed_positions=int(np.count_nonzero(cq != expected)),
@@ -196,10 +203,10 @@ def main():
                 removed=sorted(int(x) for x in set(expected)-set(cq)))
             np.savez(output/(identity+'.lidar_only_control.npz'), **control, query_ids=cq[None])
             p = {key:np.load(diag/('prediction.'+key+'.npy')) for key in ['score','center','height','dim','rot','vel']}
-            boxes,scores,labels,offsets = decode(p)
+            boxes,scores,labels,offsets = decode(p,spec)
             public = yaml.safe_load((casedir/(identity+'.result.yaml')).read_text())
             objects = public['detections']
-            public_boxes = np.array([x['box'] for x in objects], np.float32)
+            public_boxes = np.array([x['box'] for x in objects], np.float32).reshape(-1,7)
             result['decode'] = dict(passed=bool(np.allclose(public_boxes, boxes, atol=1e-5, rtol=1e-5)
                     and np.array_equal([x['class_id'] for x in objects], labels)
                     and np.allclose([x['score'] for x in objects],scores,atol=1e-7)

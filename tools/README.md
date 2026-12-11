@@ -8,8 +8,8 @@
 |---|---|---|
 | 查询已安装 SDK 能力 | `perception-sdk-version --version`（源码 `perception_version.cpp`） | 正式安装工具，不加载 GPU 库；[构建](../docs/BUILD_AND_RUN.md) |
 | CenterPoint v8 模型部署包 | `convert_centerpoint_model.py` | 已导出模型、PyYAML、目标机 trtexec；显式声明模型坐标；[CenterPoint](../docs/CENTERPOINT_VOXEL.md) |
-| BEVFusionDet 常规 Engine 准备 | `build_bevfusion_det_engines.py` | export.yaml/ONNX、PyYAML、目标机 trtexec；指定 FP32/FP16，输出新目录；[TensorRT 工具](../docs/TENSORRT_TOOLS.md) |
-| 已有 BEV 资产生成轻量配置 | `convert_bevfusion_det_model.py` | 已有完整模型 YAML 和 Engine，不复制或重建资产 |
+| BEVFusionDet 常规 Engine 准备 | `build_bevfusion_det_engines.py` | 完整 V2 export.yaml/ONNX（含 frustum_axes）、PyYAML、目标机 trtexec；指定 FP32/FP16，输出新目录；[TensorRT 工具](../docs/TENSORRT_TOOLS.md) |
+| 已有 BEV 资产生成轻量配置 | `convert_bevfusion_det_model.py` | 已有 V2 部署模型 YAML 和 Engine；保留 model_spec/来源，拒绝 V1，不复制或重建资产 |
 | 检查/构建通用 Engine | `tensorrt_model.py environment/build/inspect/validate` | 显式 CUDA/TRT 环境、NumPy/PyYAML/ONNX；参考验证另需 ONNX Runtime；离线工具，不是通用 SDK Engine 框架 |
 | 原始 Xtreme1 传感器准备 | `prepare_bevfusion_det_xtreme1.py` | PCD/JPEG/标定、NumPy/Pillow/PyYAML；只生成 prepared 输入；[BEVFusionDet](../docs/BEVFUSION_DET.md) |
 | 重跑 prepared 输入及 BEV 图 | `run_bevfusion_det_xtreme1.py` | 真实 C++ Demo、已准备资产、NumPy/Pillow/PyYAML；CLI 阈值写入报告 |
@@ -28,10 +28,12 @@
 | C++ `grae_3dmot_module_probe` | load/spatial/temporal/cascade/suite/geometry/tracking；`grae_3dmot_tracking_probe.cpp` 是同一程序的实现，不是另一个 CLI |
 | `spconv_probe/` | 独立的 libspconv/ONNX 诊断工程，用于完整导出验证；不是 SDK 安装组件 |
 | `run_hardware_checks.sh` | CenterPoint Host/Device 输入技术烟测和环境记录；需测试及示例目标，不是全模块硬件验收 |
-| `build_bevfusion_det_model.py`、`validate_bevfusion_det_model.py` | 完整导出包/逐模块参考对照路径，需要额外参考与验证依赖；常规部署优先使用轻量入口 |
+| `build_bevfusion_det_model.py`、`validate_bevfusion_det_model.py` | V2 完整导出包/逐模块参考对照路径，需要额外参考与验证依赖；常规部署优先使用轻量入口 |
 | `validate_bevfusion_det_runtime.py` | 真实 C++ 原始输入和模块探针参考对照，需 NumPy、PyYAML、ONNX Runtime、SciPy 和冻结参考包；失败报告不能解释为精度通过 |
-| `prepare_bevfusion_det_cases.py` | 从冻结参考包准备公共 API 原始文件样例；NPZ 仅用于标定，保留供参考验证使用 |
+| `prepare_bevfusion_det_cases.py` | 从 V2 冻结参考包准备公共 API JPEG/PNG 原始文件样例；NPZ 仅用于标定，保留供参考验证使用 |
 | `prepare_bevfusion_det_output_test.py`、`summarize_bevfusion_det_output_test.py` | 特定训练导出/数据集的 Batch 输出检查及汇总；后者额外依赖 SciPy。保留已有入口，不作为通用部署步骤 |
 | `trt_toolkit/` | TensorRT CLI 的内部 Python 实现包，没有独立部署入口 |
 
 三个 C++ 诊断程序统一在对应后端启用，且 `BUILD_TESTING` 或 `PERCEPTION_BUILD_EXAMPLES` 至少一项开启时构建。生产构建关闭两项，不构建 probe/reference；测试命令和验证边界见 [构建](../docs/BUILD_AND_RUN.md)、[VALIDATION](../docs/VALIDATION.md)。安装消费者和连续链路检查入口位于 `tests/`，不另造一套推理实现。
+
+BEVFusionDet 的 V2 接入使用专属 `bevfusion_det_contract.py`，与其他算法无私有实现依赖。Xtreme1 槽名不匹配时须显式 `--slot-map`；不存在隐式 V1 回退或旧常量补全。当前迁移的严格数值结果见 [VALIDATION](../docs/VALIDATION.md)。

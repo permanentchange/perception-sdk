@@ -1,3 +1,4 @@
+#include "bevfusion_det_fixture.hpp"
 // Target-device regression test; no model assets or TensorRT Engines required.
 #include "algorithms/bevfusion_det/image_preprocess.hpp"
 #include "algorithms/bevfusion_det/image_preprocess_kernels.hpp"
@@ -46,7 +47,7 @@ void CheckHorizontal(const ImageView& image,const PreprocessPlan& plan,
     PERCEPTION_CUDA(cudaMemcpyAsync(in.data(),crop.data(),crop.size(),cudaMemcpyHostToDevice,stream));
     PERCEPTION_CUDA(cudaMemcpyAsync(ds.data(),spans.data(),spans.size()*sizeof(ImageResizeSpan),cudaMemcpyHostToDevice,stream));
     PERCEPTION_CUDA(cudaMemcpyAsync(dw.data(),weights.data(),weights.size()*sizeof(int),cudaMemcpyHostToDevice,stream));
-    ResizeImageHorizontal(in.as<unsigned char>(),plan.crop_width,plan.crop_height,
+    ResizeImageHorizontal(in.as<unsigned char>(),plan.crop_width,plan.crop_height,plan.output_width,
                           ds.as<ImageResizeSpan>(),dw.as<int>(),out.as<unsigned char>(),stream);
     PERCEPTION_CUDA(cudaGetLastError());
     PERCEPTION_CUDA(cudaMemcpyAsync(actual.data(),out.data(),actual.size(),cudaMemcpyDeviceToHost,stream));
@@ -54,7 +55,7 @@ void CheckHorizontal(const ImageView& image,const PreprocessPlan& plan,
 }
 void Test(unsigned width,unsigned height,unsigned disabled_mask) {
     Stream stream;
-    StaticCameraPlan plan;
+    auto plan=FixtureCameraPlan();
     for(std::size_t n=0;n<5;++n) {
         plan.cameras[n].valid=(disabled_mask&(1u<<n))==0;
         if(plan.cameras[n].valid)plan.preprocess[n]=MakePreprocessPlan(width,height);
@@ -62,7 +63,7 @@ void Test(unsigned width,unsigned height,unsigned disabled_mask) {
     std::array<std::vector<unsigned char>,5> source;
     std::array<PinnedBytes,5> pinned;
     std::array<ImageView,5> views;
-    std::array<const ImageView*,5> images{};
+    std::vector<const ImageView*> images(5,nullptr);
     DeviceBytes output;
     std::unique_ptr<CudaImagePreprocessor> gpu;
     profiling::GpuProfiler profiler;

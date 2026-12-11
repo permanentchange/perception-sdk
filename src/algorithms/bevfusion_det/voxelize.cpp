@@ -13,23 +13,25 @@ using gpu::DeviceBytes;
 using gpu::PinnedBytes;
 struct CudaVoxelizer::Impl {
     DeviceBytes input,points,keys_in,keys_out,ids_in,ids_out,flags,prefix,starts;
-    DeviceBytes means,features,coors,counts,occupancy,metadata,temp;
+    DeviceBytes means,features,coors,counts,metadata,temp;
     PinnedBytes staging,host_metadata;
+    pointops::Parameters parameters{};
     std::size_t capacity{0};
     void Reserve(std::size_t n) {
         if(n>capacity) {
             const auto next=std::max(n,std::min<std::size_t>(10000000,capacity+capacity/2));
             input.Reserve(next*20);points.Reserve(next*20);
             for(auto* p:{&keys_in,&keys_out,&ids_in,&ids_out,&flags,&prefix,&starts})p->Reserve(next*4);
-            const auto v=std::min<std::size_t>(next,pointops::kMaxVoxels);
+            const auto v=std::min<std::size_t>(next,parameters.max_voxels);
             means.Reserve(v*20);features.Reserve(v*10);coors.Reserve(v*16);counts.Reserve(v*4);
             capacity=next;
         }
-        occupancy.Reserve(pointops::kCapacityWords*sizeof(unsigned));
         metadata.Reserve(sizeof(pointops::Metadata));host_metadata.Reserve(sizeof(pointops::Metadata));
     }
 };
-CudaVoxelizer::CudaVoxelizer():impl_(std::make_unique<Impl>()) {}
+CudaVoxelizer::CudaVoxelizer(const ModelSpec& s):impl_(std::make_unique<Impl>()) {
+    auto& p=impl_->parameters;std::copy(s.point_range.begin(),s.point_range.end(),p.range);std::copy(s.voxel.begin(),s.voxel.end(),p.voxel);std::copy(s.grid.begin(),s.grid.end(),p.grid);p.max_voxels=s.max_voxels[1];p.max_points=s.max_points;
+}
 CudaVoxelizer::~CudaVoxelizer()=default;
 DeviceVoxels CudaVoxelizer::Forward(const PointCloudView& cloud,cudaStream_t stream,profiling::GpuProfiler* profile) {
     const auto offsets=ValidatePointInput(cloud);auto& w=*impl_;const int n=static_cast<int>(cloud.point_count);
@@ -57,7 +59,7 @@ DeviceVoxels CudaVoxelizer::Forward(const PointCloudView& cloud,cudaStream_t str
         auto* meta=w.metadata.as<pointops::Metadata>();
         token=start("points_filter");
         PERCEPTION_CUDA(cudaMemsetAsync(meta,0,sizeof(*meta),stream));
-        pointops::Classify(w.input.as<float>(),n,w.flags.as<int>(),w.keys_in.as<std::uint32_t>(),w.ids_in.as<int>(),meta,stream);
+        pointops::Classify(w.input.as<float>(),n,w.parameters,w.flags.as<int>(),w.keys_in.as<std::uint32_t>(),w.ids_in.as<int>(),meta,stream);
         stop(token);
         token=start("points_compact");
         PERCEPTION_CUDA(gpu::ops::InclusiveSumI32(w.temp.data(),scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));
@@ -69,19 +71,15 @@ DeviceVoxels CudaVoxelizer::Forward(const PointCloudView& cloud,cudaStream_t str
         pointops::MarkFirst(n,w.keys_out.as<std::uint32_t>(),w.ids_out.as<int>(),w.flags.as<int>(),w.starts.as<int>(),stream);
         PERCEPTION_CUDA(gpu::ops::InclusiveSumI32(w.temp.data(),scan_bytes,w.flags.as<int>(),w.prefix.as<int>(),n,stream));stop(token);
         token=start("voxel_vfe");
-        pointops::MakeVoxels(w.input.as<float>(),n,w.keys_out.as<std::uint32_t>(),w.ids_out.as<int>(),w.flags.as<int>(),
+        pointops::MakeVoxels(w.input.as<float>(),n,w.parameters,w.keys_out.as<std::uint32_t>(),w.ids_out.as<int>(),w.flags.as<int>(),
                             w.prefix.as<int>(),w.starts.as<int>(),w.means.as<float>(),w.features.data(),w.coors.as<int>(),
                             w.counts.as<int>(),meta,stream);stop(token);
-        token=start("sparse_capacity_check");
-        PERCEPTION_CUDA(cudaMemsetAsync(w.occupancy.data(),0,pointops::kCapacityWords*sizeof(unsigned),stream));
-        pointops::CheckCapacity(std::min(n,pointops::kMaxVoxels),w.coors.as<int>(),w.occupancy.as<unsigned>(),meta,stream);stop(token);
         token=start("voxel_metadata_d2h");
         PERCEPTION_CUDA(cudaMemcpyAsync(w.host_metadata.data(),meta,sizeof(*meta),cudaMemcpyDeviceToHost,stream));stop(token);
         PERCEPTION_CUDA(cudaStreamSynchronize(stream));
         const auto& result=*w.host_metadata.as<pointops::Metadata>();
         Require(!(result.errors&1u),"Nonfinite point");
         Require(!(result.errors&2u),"has_intensity must be 0 or 1");
-        Require(!(result.errors&4u),"Sparse network active-point bound exceeded",ErrorCode::InferenceFailed);
         Require(result.voxels>0,"No accepted voxel; empty-cloud fusion is unsupported");
         return {w.points.as<float>(),w.means.as<float>(),w.features.data(),w.coors.as<std::int32_t>(),
                 w.counts.as<std::int32_t>(),result.points,result.voxels};

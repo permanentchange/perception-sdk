@@ -9,6 +9,7 @@ import sys
 from tensorrt_model import environment_arguments
 from trt_toolkit.common import inside, read_yaml, write_json
 from trt_toolkit.environment import actual_environment, launch
+from bevfusion_det_contract import validate_contract
 
 
 def main():
@@ -21,6 +22,7 @@ def main():
     parser.add_argument('--warmup',type=int,default=2)
     parser.add_argument('--iterations',type=int,default=10)
     args=parser.parse_args()
+    validate_contract(read_yaml(args.package/'model.yaml'),deployment=True)
     if not args._worker:
         return launch(Path(__file__).resolve(),args)
     package=args.package.resolve(strict=True)
@@ -30,7 +32,7 @@ def main():
     from trt_toolkit.bevfusion_det import cases_for, source_check, verify_engine_contract
     from trt_toolkit.engine import Runtime
     from trt_toolkit.validation import validate_engine
-    manifest=read_yaml(package/'model.yaml')
+    manifest=validate_contract(read_yaml(package/'model.yaml'),deployment=True)
     source=inside(package,manifest['source_contract']).parent
     contract,order,sparse,structure=source_check(source)
     results={}

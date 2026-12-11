@@ -11,6 +11,7 @@ import pathlib
 import numpy as np
 import yaml
 from PIL import Image
+from bevfusion_det_contract import read_yaml, validate_contract
 
 
 def main():
@@ -23,23 +24,39 @@ def main():
     if not math.isfinite(args.score_threshold) or not 0 <= args.score_threshold <= 1:
         parser.error('--score-threshold must be finite and in [0,1]')
     root = args.package.resolve()
+    model=validate_contract(read_yaml(root/"model.yaml"), deployment=True)
     args.output_dir.mkdir(parents=True, exist_ok=False)
     cases = json.loads((root / 'source/validation/cases.json').read_text())
     for case in cases:
-        directory = root / 'source' / pathlib.Path(case['metadata']).parent
-        metadata = json.loads((directory / 'case.json').read_text())
+        source=(root/'source').resolve()
+        def safe(base,name):
+            file=(base/name).resolve(strict=True)
+            if source not in file.parents or not file.is_file():
+                raise ValueError('Unsafe/missing case asset: '+str(name))
+            return file
+        metadata_path=safe(source,case['metadata'])
+        directory=metadata_path.parent
+        metadata=json.loads(metadata_path.read_text())
+        if metadata['camera_names'] != model['model_spec']['camera_slots']:
+            raise ValueError('Case camera slots/spec mismatch')
+        sources={}
+        for entry in metadata['original_sources']:
+            if entry['role'] in sources: raise ValueError('Duplicate source role')
+            sources[entry['role']]=safe(directory,entry['file'])
         config = dict(model_config=str(root / 'model.yaml'), device_id=args.device,
                       model_frame_id='lidar', ego_frame_id='ego', score_threshold=args.score_threshold,
                       T_ego_from_lidar=[0, 0, 0, 1, 0, 0, 0],
                       disabled_camera_ids=[], model_calibrations=[],
                       diagnostic_directory=str((args.output_dir / case['id']).resolve()))
-        frame = dict(points=str(directory / 'raw/points.bin'), images=[], timestamp_ns=0)
-        with np.load(directory / 'tensors.npz', allow_pickle=False) as tensors:
+        frame = dict(points=str(sources['points']), images=[], timestamp_ns=0)
+        with np.load(safe(source,case['tensors']), allow_pickle=False) as tensors:
             for i, name in enumerate(metadata['camera_names']):
                 if not case['camera_valid_mask'][i]:
                     config['disabled_camera_ids'].append(name)
                     continue
-                image = directory / ('raw/camera_%d.jpg' % i)
+                image = sources['camera_%d' % i]
+                if image.suffix.lower() not in ('.jpg','.jpeg','.png'):
+                    raise ValueError('Expected PNG or JPEG camera source')
                 with Image.open(image) as im:
                     w, h = im.size
                 config['model_calibrations'].append(dict(id=name, width=w, height=h,

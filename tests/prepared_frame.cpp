@@ -2,6 +2,7 @@
 #include <yaml-cpp/yaml.h>
 #include <cstdio>
 #include <jpeglib.h>
+#include <png.h>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -52,6 +53,10 @@ int main() {
         Check(view.point_cloud.buffer.data==moved.xyzih.data() && view.point_cloud.point_count==1 && view.point_cloud.point_stride==20 && moved.xyzih[3]==4);
         Check(view.images.size()==1 && view.images[0].timestamp_ns==1700000000000000080LL && view.images[0].pixel_format==PixelFormat::RGB8);
         Check(view.images[0].planes[0].buffer.data==moved.cameras[0].rgb.data() && view.images[0].planes[0].buffer.size_bytes==6 && view.images[0].planes[0].row_stride_bytes==6);
+        {png_image png{};png.version=PNG_IMAGE_VERSION;png.width=2;png.height=1;png.format=PNG_FORMAT_RGBA;
+         const unsigned char pixels[]={1,2,3,0,4,5,6,128};Check(png_image_write_to_file(&png,(fixture.root/"camera.png").string().c_str(),0,pixels,0,nullptr));}
+        {std::ofstream file(path);file<<"timestamp_ns: 0\npoints: points.bin\nimages:\n- {id: camera_image_0, file: camera.png}\n";}
+        const auto png=LoadPreparedFrame(path,config);Check(png.cameras[0].rgb==std::vector<unsigned char>({1,2,3,4,5,6}));
         write(false);const auto legacy=LoadPreparedFrame(path,config).timestamp_ns;
         const auto old=LoadPreparedFrame(path,config);const auto old_view=old.View(config,0);
         Check(old_view.point_cloud.header.timestamp_ns==legacy && old_view.images[0].timestamp_ns==legacy);

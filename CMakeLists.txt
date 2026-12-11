@@ -66,7 +66,9 @@ if(PERCEPTION_ENABLE_BEVFUSION_DET OR BUILD_TESTING)
     endif()
     if(TARGET Eigen3::Eigen)
         add_library(bevfusion_det_ops OBJECT src/algorithms/bevfusion_det/ops.cpp
-            src/algorithms/bevfusion_det/static_plan.cpp)
+            src/algorithms/bevfusion_det/static_plan.cpp
+            src/algorithms/bevfusion_det/model_spec.cpp
+            src/algorithms/bevfusion_det/sparse_capacity.cpp)
         perception_cpp(bevfusion_det_ops)
         target_link_libraries(bevfusion_det_ops PRIVATE Eigen3::Eigen)
         target_compile_options(bevfusion_det_ops PRIVATE -ffp-contract=off)

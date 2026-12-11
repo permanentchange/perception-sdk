@@ -29,7 +29,7 @@
 
 输入 `View` 不拥有数据；上游应在 `Infer` 前使输入就绪，在返回前保持不变。成功返回同步完成并提交拥有存储的输出；失败保留调用方的旧结果。输入校验错误可按契约重试，执行状态损坏要求重建实例，DeviceLost 由宿主处理。
 
-CenterPoint 使用 CUDA 体素化、FP16 libspconv、TensorRT Head 和算法专属 NMS。BEVFusionDet 使用 GPU 图像 Bicubic、点云体素化与 Sparse Depth，Camera/LiDAR 编码、BEV 融合、CPU Query 选择和 Detection Decode。静态相机几何/Pooling 索引按实例缓存；五路相机与 TensorRT 端口均为固定模型契约。完整输入约束见 [API](API_SPEC.md)、[数据](DATA_SPEC.md) 和对应算法文档。
+CenterPoint 使用 CUDA 体素化、FP16 libspconv、TensorRT Head 和算法专属 NMS。BEVFusionDet 使用 GPU 图像 Bicubic、点云体素化与 Sparse Depth，Camera/LiDAR 编码、BEV 融合、CPU Query 选择和 Detection Decode。静态相机几何/Pooling 索引按实例缓存；相机数、类别数、Query 数和 TensorRT 端口由私有 V2 模型规格验证；模型参数不进入公开运行配置。完整输入约束见 [API](API_SPEC.md)、[数据](DATA_SPEC.md) 和对应算法文档。
 
 ## 构建与交付
 

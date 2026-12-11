@@ -2,7 +2,7 @@
 
 独立 CMake 工程，**只从已安装的 Perception SDK v0.3.0 使用公开 API**。
 一个进程创建一个检测器，读取一帧已准备好的 BF1111 点云和 RGB 图像，调用一次同步 Infer，打印全部 3D 检测。
-此示例使用相邻的 `../bevfusion_det_support/` 作为**仅供示例使用**的 YAML/JPEG 文件读取器；复制到外部工程时应一并复制该目录，SDK 本身不依赖 YAML/JPEG 文件输入。
+此示例使用相邻的 `../bevfusion_det_support/` 作为**仅供示例使用**的 YAML/JPEG/PNG 文件读取器；复制到外部工程时应一并复制该目录，SDK 本身不依赖 YAML/JPEG/PNG 文件输入。
 
 ## 代码边界：哪些来自 SDK？
 

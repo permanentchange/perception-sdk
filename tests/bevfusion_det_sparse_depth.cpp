@@ -1,3 +1,4 @@
+#include "bevfusion_det_fixture.hpp"
 // GPU projection/candidate order and unchanged collision semantics; no models.
 #include "algorithms/bevfusion_det/sparse_depth.hpp"
 #include "algorithms/bevfusion_det/static_plan.hpp"
@@ -66,7 +67,7 @@ void Compare(CudaSparseDepth& gpu,const StaticCameraPlan& plan,const float* poin
     for(std::size_t i=kOutput;i<actual.size();++i)CHECK(actual[i]==123.f);
 }
 void Test(unsigned disabled,bool perspective) {
-    Stream stream;StaticCameraPlan plan;
+    Stream stream;auto plan=FixtureCameraPlan();
     for(int c=0;c<5;++c) {
         auto& camera=plan.cameras[c];camera.valid=!(disabled&(1u<<c));
         camera.lidar2img=Mat4::Zero();
@@ -77,7 +78,7 @@ void Test(unsigned disabled,bool perspective) {
     }
     std::vector<float> host;
     gpu::DeviceBytes input,output;std::unique_ptr<CudaSparseDepth> gpu;
-    CudaVoxelizer voxelizer;Drain drain{stream.value};
+    CudaVoxelizer voxelizer(TestSpec());Drain drain{stream.value};
     gpu=std::make_unique<CudaSparseDepth>(plan,stream.value);output.Reserve((kOutput+kGuard)*4);
     for(int frame=0;frame<4;++frame) {
         host.clear();

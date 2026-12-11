@@ -2,9 +2,9 @@
 #include <algorithm>
 
 namespace perception::bevfusion_det {
-StaticCameraPlan BuildStaticCameraPlan(const BEVFusionDetConfig& config,const std::vector<std::string>& slots) {
-    Require(slots.size()==5,"Expected five camera slots",ErrorCode::InvalidConfig);
-    StaticCameraPlan plan;
+StaticCameraPlan BuildStaticCameraPlan(const BEVFusionDetConfig& config,const std::vector<std::string>& slots,const ModelSpec& s) {
+    Require(slots.size()==std::size_t(s.views),"Camera slot count/spec mismatch",ErrorCode::InvalidConfig);
+    StaticCameraPlan plan;plan.spec=s;plan.cameras.resize(s.views);plan.preprocess.resize(s.views);plan.mask.resize(s.views,0.f);
     const Mat4 lidar_from_ego=Transform(config.T_ego_from_lidar).inverse();
     for(std::size_t n=0;n<slots.size();++n) {
         const auto& id=slots[n];
@@ -24,13 +24,13 @@ StaticCameraPlan BuildStaticCameraPlan(const BEVFusionDetConfig& config,const st
             c.K(0,0)=cal->fx;c.K(1,1)=cal->fy;c.K(0,2)=cal->cx;c.K(1,2)=cal->cy;
             c.lidar2img=c.K*c.cam2lidar.inverse();width=cal->image_width;height=cal->image_height;
         }
-        try {plan.preprocess[n]=MakePreprocessPlan(width,height);}
+        try {plan.preprocess[n]=MakePreprocessPlan(width,height,s);}
         catch(const Failure& e) {throw Failure(ErrorCode::InvalidConfig,"Camera "+id+": "+e.what());}
         c.aug=plan.preprocess[n].augmentation;
     }
     // Reuse the original arithmetic, truncation and stable ordering once at Create.
-    plan.geometry=Geometry(plan.cameras);
-    plan.pool=MakePoolPlan(plan.geometry,plan.mask);
+    plan.geometry=Geometry(plan.cameras,s);
+    plan.pool=MakePoolPlan(plan.geometry,plan.mask,s);
     return plan;
 }
 } // namespace perception::bevfusion_det

@@ -1,6 +1,6 @@
 // Streaming example: repeated, serial calls to the real BEVFusionDet engine.
 // [SDK API]      Public config, FrameBundle, Status, factory and Infer.
-// [EXAMPLE ONLY] YAML/BIN/JPEG source, CLI cycles, stop policy and console sink.
+// [EXAMPLE ONLY] YAML/BIN/JPEG/PNG source, CLI cycles, stop policy and console sink.
 // [APP INTEGRATION] Replace file source/sink with real sensor/publisher adapters.
 // There is no SDK stream scheduler, file reader, or automatic retry API here.
 #include <perception/bevfusion_det.hpp> // [SDK API]

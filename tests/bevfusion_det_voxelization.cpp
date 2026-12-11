@@ -1,3 +1,4 @@
+#include "bevfusion_det_fixture.hpp"
 // Target-device tests: deterministic GPU voxels vs the retained CPU rules.
 #include "algorithms/bevfusion_det/voxelize.hpp"
 #include "algorithms/bevfusion_det/ops.hpp"
@@ -59,7 +60,7 @@ std::vector<float> CapacityCloud(int n) {
     return p;
 }
 void Test() {
-    Stream stream;CudaVoxelizer gpu;
+    Stream stream;CudaVoxelizer gpu(TestSpec());
     std::vector<float> p;
     for(int i=0;i<40;++i)p.insert(p.end(),{0.f,0.f,0.f,float(i),1.f});
     p.insert(p.end(),{1.f,1.f,1.f,2.f,0.f, -8.f,0.f,0.f,1.f,1.f, 16.f,0.f,0.f,1.f,1.f});
@@ -91,7 +92,7 @@ void Test() {
     auto limit=CapacityCloud(25000);Compare(gpu,View(limit),stream.value);
     limit=CapacityCloud(25001);
     Reject([&]{const auto v=Voxelize(View(limit));CheckSparseCapacity(v);});
-    Reject([&]{(void)gpu.Forward(View(limit),stream.value);});
+    {const auto dv=gpu.Forward(View(limit),stream.value);Voxels vv;gpu.Download(dv,vv,stream.value);Reject([&]{CheckSparseCapacity(vv);});}
     // More than 25000 voxels with overlapping neighborhoods takes the exact path.
     p.clear();
     for(int i=0;i<160001;++i) {
@@ -113,7 +114,7 @@ void Test() {
     view=View(good);view.fields[1].offset_bytes=0;Reject([&]{(void)gpu.Forward(view,stream.value);});
     view=View(good);view.fields[0].scalar_type=static_cast<ScalarType>(99);Reject([&]{(void)gpu.Forward(view,stream.value);});
     Compare(gpu,View(good),stream.value,true); // Recovery after errors and bitmap reuse.
-    CudaVoxelizer other;Compare(other,View(good),stream.value);
+    CudaVoxelizer other(TestSpec());Compare(other,View(good),stream.value);
 }
 }
 int main() {

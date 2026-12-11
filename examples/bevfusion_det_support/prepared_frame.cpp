@@ -3,9 +3,11 @@
 
 #include <yaml-cpp/yaml.h>
 #include <jpeglib.h>
+#include <png.h>
 
 #include <algorithm>
 #include <csetjmp>
+#include <cctype>
 #include <cstdio>
 #include <fstream>
 #include <iomanip>
@@ -82,6 +84,27 @@ CameraFrame ReadJpeg(const std::string& id, const fs::path& path,
     return image;
 }
 
+CameraFrame ReadImage(const std::string& id,const fs::path& path,std::int64_t timestamp_ns){
+    auto extension=path.extension().string();
+    std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return std::tolower(c);});
+    if(extension!=".png")return ReadJpeg(id,path,timestamp_ns);
+    png_image decoder{};decoder.version=PNG_IMAGE_VERSION;
+    if(!png_image_begin_read_from_file(&decoder,path.string().c_str()))
+        throw std::runtime_error("Cannot read PNG: "+path.string());
+    CameraFrame image;image.id=id;image.timestamp_ns=timestamp_ns;
+    if(!decoder.width||!decoder.height||decoder.width>16384||decoder.height>16384){png_image_free(&decoder);throw std::runtime_error("Invalid PNG dimensions");}
+    decoder.format=PNG_FORMAT_RGBA;image.width=decoder.width;image.height=decoder.height;
+    std::vector<unsigned char> rgba;
+    try {rgba.resize(PNG_IMAGE_SIZE(decoder));image.rgb.resize(std::size_t(image.width)*image.height*3);}
+    catch(...){png_image_free(&decoder);throw;}
+    if(!png_image_finish_read(&decoder,nullptr,rgba.data(),0,nullptr)){
+        const std::string why=decoder.message;png_image_free(&decoder);throw std::runtime_error("PNG decode failed: "+why);
+    }
+    // Match color image loading: discard alpha, do not composite RGB onto black.
+    for(std::size_t i=0;i<image.rgb.size()/3;++i)for(int c=0;c<3;++c)image.rgb[i*3+c]=rgba[i*4+c];
+    png_image_free(&decoder);return image;
+}
+
 std::vector<float> ReadPoints(const fs::path& path) {
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     if (!input) throw std::runtime_error("Cannot open points: " + path.string());
@@ -125,7 +148,7 @@ OwnedFrame LoadPreparedFrame(const fs::path& frame_yaml,
             continue;
         const auto timestamp = camera["timestamp_ns"]
             ? camera["timestamp_ns"].as<std::int64_t>() : frame.timestamp_ns;
-        frame.cameras.push_back(ReadJpeg(
+        frame.cameras.push_back(ReadImage(
             id, Resolve(root, camera["file"].as<std::string>()), timestamp));
     }
     return frame;

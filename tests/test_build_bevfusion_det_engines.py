@@ -10,6 +10,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from build_bevfusion_det_engines import build
+from bevfusion_det_fixture import manifest
 
 
 class EngineBuildTest(unittest.TestCase):
@@ -18,17 +19,9 @@ class EngineBuildTest(unittest.TestCase):
             root = Path(temp)
             source = root / "export"
             source.mkdir()
-            spec = {"dtype": "float32", "shape": [1], "reference": "unused"}
-            graphs = {}
-            for name in ("camera", "bev_features", "query_decoder", "lidar_sparse"):
-                filename = name + ".onnx"
-                (source / filename).write_bytes(b"onnx")
-                graphs[name] = dict(file=filename, format="libspconv" if name == "lidar_sparse" else "onnx",
-                                    inputs={"input": spec}, outputs={"output": spec})
-            export = dict(format_version=1, graphs=graphs,
-                          execution_plan=[dict(id="query_decoder", inputs={"query_ids": "selector.ids",
-                                                                           "input": "bev_features.output"})],
-                          classes=[dict(id=0, name="example")], cameras={"slots": ["camera"]})
+            export=manifest()
+            for graph in export['graphs'].values():
+                (source/graph['file']).write_bytes(b'onnx')
             (source / "export.yaml").write_text(yaml.safe_dump(export))
 
             def fake_build(command, **kwargs):
@@ -48,11 +41,14 @@ class EngineBuildTest(unittest.TestCase):
                         self.assertIn("--skipInference", command)
                         self.assertFalse(any("lidar_sparse.onnx" in arg for arg in command))
                 model = yaml.safe_load(path.read_text())
-                self.assertEqual(model["query_inputs"], {"input": "output"})
-                self.assertEqual(model["graphs"]["camera"]["inputs"]["input"],
-                                 {"dtype": "float32", "shape": [1]})
+                self.assertEqual(model["query_inputs"], {"features":"features","local_scores":"local_scores"})
+                self.assertEqual(model["graphs"]["camera"]["inputs"]["camera_mask"],
+                                 {"dtype": "float32", "shape": [2]})
                 self.assertEqual((output / "assets/lidar_sparse.onnx").read_bytes(), b"onnx")
                 self.assertFalse((output / "SHA256SUMS").exists())
+                self.assertEqual(model['deployment_format_version'],2)
+                self.assertEqual(model['model_spec'],export['model_spec'])
+                self.assertEqual(model['source_provenance']['format_version'],2)
                 with self.assertRaises(ValueError):
                     build(source, output, precision, sys.executable, 2048, 3, 0)
 

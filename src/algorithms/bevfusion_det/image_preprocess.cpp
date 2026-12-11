@@ -4,12 +4,14 @@
 #include "gpu_profiling.hpp"
 #include "common/cuda.hpp"
 #include <cstring>
+#include <deque>
+#include <algorithm>
 
 namespace perception::bevfusion_det {
 namespace {
 using gpu::DeviceBytes;
 using gpu::PinnedBytes;
-constexpr std::size_t kSlotFloats=3*224*384;
+
 struct Axis {
     std::vector<ImageResizeSpan> spans;
     std::vector<int> weights;
@@ -36,22 +38,24 @@ struct Slot {
 };
 } // namespace
 struct CudaImagePreprocessor::Impl {
-    std::array<Slot,5> slots;
+    std::deque<Slot> slots;
+    std::size_t slot_floats{};
 };
 CudaImagePreprocessor::CudaImagePreprocessor(const StaticCameraPlan& plan,cudaStream_t stream)
     :impl_(std::make_unique<Impl>()) {
+    impl_->slots.resize(plan.spec.views);impl_->slot_floats=3*plan.spec.ImagePixels();
     try {
-        for(std::size_t n=0;n<5;++n) {
+        for(std::size_t n=0;n<impl_->slots.size();++n) {
             auto& slot=impl_->slots[n];slot.enabled=plan.cameras[n].valid;
             if(!slot.enabled)continue;
             slot.plan=plan.preprocess[n];
             const auto& p=slot.plan;
             Require(p.width>0 && p.height>0 && p.crop_width>0 && p.crop_height>0 &&
-                    p.horizontal.size()==384 && p.vertical.size()==224,
+                    p.horizontal.size()==std::size_t(p.output_width) && p.vertical.size()==std::size_t(p.output_height),
                     "Invalid cached image plan",ErrorCode::InternalError);
             const auto bytes=std::size_t(p.crop_width)*p.crop_height*3;
             slot.host_crop.Reserve(bytes);slot.crop.Reserve(bytes);
-            slot.horizontal.Reserve(std::size_t(p.crop_height)*384*3);
+            slot.horizontal.Reserve(std::size_t(p.crop_height)*p.output_width*3);
             slot.horizontal_axis.Init(p.horizontal,stream);
             slot.vertical_axis.Init(p.vertical,stream);
         }
@@ -61,8 +65,9 @@ CudaImagePreprocessor::CudaImagePreprocessor(const StaticCameraPlan& plan,cudaSt
     }
 }
 CudaImagePreprocessor::~CudaImagePreprocessor()=default;
-void CudaImagePreprocessor::Validate(const std::array<const ImageView*,5>& images) const {
-    for(std::size_t n=0;n<5;++n) {
+void CudaImagePreprocessor::Validate(const std::vector<const ImageView*>& images) const {
+    Require(images.size()==impl_->slots.size(),"Image slot count mismatch");
+    for(std::size_t n=0;n<impl_->slots.size();++n) {
         const auto& slot=impl_->slots[n];if(!slot.enabled)continue;
         Require(images[n],"Missing enabled camera image");
         // Same metadata contract as the retained CPU Preprocess reference.
@@ -70,13 +75,13 @@ void CudaImagePreprocessor::Validate(const std::array<const ImageView*,5>& image
         ValidateImageInput(im,plan.width,plan.height);
     }
 }
-void CudaImagePreprocessor::Forward(const std::array<const ImageView*,5>& images,float* output,
+void CudaImagePreprocessor::Forward(const std::vector<const ImageView*>& images,float* output,
                                   std::size_t size,cudaStream_t stream,profiling::GpuProfiler* profile) {
     Validate(images);
-    Require(output && size>=5*kSlotFloats,"Preprocess output buffer too short",ErrorCode::InternalError);
+    Require(output && size>=impl_->slots.size()*impl_->slot_floats,"Preprocess output buffer too short",ErrorCode::InternalError);
     // Pack all pageable Host crops first. Separate buffers per slot prevent a
     // later camera's CPU copy from overwriting an in-flight H2D source.
-    for(std::size_t n=0;n<5;++n) {
+    for(std::size_t n=0;n<impl_->slots.size();++n) {
         auto& slot=impl_->slots[n];if(!slot.enabled)continue;
         const auto& plane=images[n]->planes[0];
         if(plane.buffer.memory_type==MemoryType::HostPinned)continue;
@@ -87,11 +92,11 @@ void CudaImagePreprocessor::Forward(const std::array<const ImageView*,5>& images
             std::memcpy(slot.host_crop.as<unsigned char>()+std::size_t(y)*row_bytes,
                         source+std::size_t(y)*plane.row_stride_bytes,row_bytes);
     }
-    for(std::size_t n=0;n<5;++n) {
-        auto& slot=impl_->slots[n];auto* target=output+n*kSlotFloats;
+    for(std::size_t n=0;n<impl_->slots.size();++n) {
+        auto& slot=impl_->slots[n];auto* target=output+n*impl_->slot_floats;
         if(!slot.enabled) {
             const int token=profile?profile->Start("image_disabled_zero",stream):-1;
-            PERCEPTION_CUDA(cudaMemsetAsync(target,0,kSlotFloats*sizeof(float),stream));
+            PERCEPTION_CUDA(cudaMemsetAsync(target,0,impl_->slot_floats*sizeof(float),stream));
             if(profile)profile->Stop(token,stream);
             continue;
         }
@@ -109,14 +114,16 @@ void CudaImagePreprocessor::Forward(const std::array<const ImageView*,5>& images
         }
         if(profile)profile->Stop(token,stream);
         token=profile?profile->Start("image_resize_horizontal",stream):-1;
-        ResizeImageHorizontal(slot.crop.as<unsigned char>(),p.crop_width,p.crop_height,
+        ResizeImageHorizontal(slot.crop.as<unsigned char>(),p.crop_width,p.crop_height,p.output_width,
                               slot.horizontal_axis.device_spans.as<ImageResizeSpan>(),
                               slot.horizontal_axis.device_weights.as<int>(),
                               slot.horizontal.as<unsigned char>(),stream);
         PERCEPTION_CUDA(cudaPeekAtLastError());
         if(profile)profile->Stop(token,stream);
         token=profile?profile->Start("image_resize_normalize",stream):-1;
-        ResizeImageVerticalNormalize(slot.horizontal.as<unsigned char>(),
+        ImageParameters parameters{p.output_height,p.output_width,{},{}};
+        std::copy(p.mean.begin(),p.mean.end(),parameters.mean);std::copy(p.stddev.begin(),p.stddev.end(),parameters.stddev);
+        ResizeImageVerticalNormalize(slot.horizontal.as<unsigned char>(),parameters,
                                      slot.vertical_axis.device_spans.as<ImageResizeSpan>(),
                                      slot.vertical_axis.device_weights.as<int>(),target,stream);
         PERCEPTION_CUDA(cudaPeekAtLastError());

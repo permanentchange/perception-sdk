@@ -5,14 +5,14 @@ import os
 from pathlib import Path
 
 import yaml
+from bevfusion_det_contract import read_yaml, validate_contract, query_connections
 
 
 def convert(source, output):
     source, output = source.resolve(), output.resolve()
-    model = yaml.safe_load(source.read_text())
-    if model["kind"] != "bevfusion_det" or model["deployment_format_version"] != 1:
-        raise ValueError("Expected BEVFusionDet deployment format 1")
-    result = dict(kind="bevfusion_det", deployment_format_version=1, graphs={})
+    model = validate_contract(read_yaml(source), deployment=True)
+    result = dict(kind="bevfusion_det", deployment_format_version=2, graphs={},
+                  model_spec=model['model_spec'], source_provenance=model.get('source_provenance', {}))
     for name in ("camera", "bev_features", "query_decoder", "lidar_sparse"):
         old = model["graphs"][name]
         asset = (source.parent / old["file"]).resolve()
@@ -22,18 +22,7 @@ def convert(source, output):
                 graph[direction] = {key: dict(dtype=spec["dtype"], shape=spec["shape"])
                                     for key, spec in old[direction].items()}
         result["graphs"][name] = graph
-    if "query_inputs" in model:
-        result["query_inputs"] = model["query_inputs"]
-    else:
-        decoder = next(stage for stage in model["execution_plan"] if stage["id"] == "query_decoder")
-        connections = {}
-        for target, value in decoder["inputs"].items():
-            if target == "query_ids":
-                continue
-            if not value.startswith("bev_features."):
-                raise ValueError(f"Unsupported query connection: {target}")
-            connections[target] = value[len("bev_features."):]
-        result["query_inputs"] = connections
+    result['query_inputs'] = query_connections(model)
     result["cameras"] = {"slots": model["cameras"]["slots"]}
     result["classes"] = [{"id": item["id"], "name": item["name"]} for item in model["classes"]]
     output.parent.mkdir(parents=True, exist_ok=True)

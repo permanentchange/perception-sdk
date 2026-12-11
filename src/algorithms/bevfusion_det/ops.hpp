@@ -2,6 +2,7 @@
 #include <perception/bevfusion_det.hpp>
 #include <Eigen/Dense>
 #include <array>
+#include "model_spec.hpp"
 #include <map>
 #include <filesystem>
 #include <stdexcept>
@@ -36,30 +37,28 @@ struct VoxelWorkspace {
     std::vector<int> keys,ids;
     std::vector<std::array<float,20>> sums;
 };
-Voxels Voxelize(const PointCloudView&);
-const Voxels& Voxelize(const PointCloudView&,VoxelWorkspace&);
-struct SparseCapacityWorkspace {std::vector<std::uint64_t> occupied;};
-// Consumes the in-range BZYX coordinates produced by Voxelize.
-void CheckSparseCapacity(const Voxels&);
-void CheckSparseCapacity(const Voxels&,SparseCapacityWorkspace&);
+Voxels Voxelize(const PointCloudView&,const ModelSpec&);
+const Voxels& Voxelize(const PointCloudView&,VoxelWorkspace&,const ModelSpec&);
 struct ResizeCoefficient {int start;std::vector<int> weights;};
 struct PreprocessPlan {
+    int output_height{},output_width{};
+    std::array<float,3> mean{},stddev{};
     unsigned width{0},height{0};
     int crop_width{0},crop_height{0},left{0},top{0};
     Mat4 augmentation=Mat4::Identity();
     std::vector<ResizeCoefficient> horizontal,vertical;
 };
 struct ImageWorkspace {std::vector<unsigned char> horizontal,rgb;};
-PreprocessPlan MakePreprocessPlan(unsigned width,unsigned height);
-// Writes one planar RGB slot (3*224*384 floats); validates the current image.
+PreprocessPlan MakePreprocessPlan(unsigned width,unsigned height,const ModelSpec&);
+// Writes one planar RGB slot (3*output_height*output_width floats); validates the current image.
 void Preprocess(const ImageView&,const PreprocessPlan&,ImageWorkspace&,float*,std::size_t);
 // CPU reference-only entry; production image processing runs on CUDA.
-std::vector<float> Preprocess(const ImageView&,Mat4& augmentation);
-std::vector<float> Geometry(const std::array<Camera,5>&);
+std::vector<float> Preprocess(const ImageView&,Mat4& augmentation,const ModelSpec&);
+std::vector<float> Geometry(const std::vector<Camera>&,const ModelSpec&);
 struct PoolPlan {std::vector<int> order,starts,ranks;};
-PoolPlan MakePoolPlan(const std::vector<float>&,const std::vector<float>& mask);
-std::vector<std::int64_t> Queries(const std::vector<float>&);
-void Queries(const std::vector<float>&,std::vector<std::int64_t>&);
-DetectionResult Decode(const std::map<std::string,std::vector<float>>&,const BEVFusionDetConfig&,const FrameHeader&);
+PoolPlan MakePoolPlan(const std::vector<float>&,const std::vector<float>& mask,const ModelSpec&);
+std::vector<std::int64_t> Queries(const std::vector<float>&,const ModelSpec&);
+void Queries(const std::vector<float>&,std::vector<std::int64_t>&,const ModelSpec&);
+DetectionResult Decode(const std::map<std::string,std::vector<float>>&,const BEVFusionDetConfig&,const FrameHeader&,const ModelSpec&);
 void SaveNpy(const std::filesystem::path&,const void*,const std::vector<std::int64_t>&,const std::string&);
 } // namespace perception::bevfusion_det

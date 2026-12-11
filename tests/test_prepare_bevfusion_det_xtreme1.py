@@ -11,6 +11,7 @@ import unittest
 import numpy as np
 import yaml
 from PIL import Image
+from bevfusion_det_fixture import manifest
 
 TOOL = Path(__file__).resolve().parents[1] / "tools" / "prepare_bevfusion_det_xtreme1.py"
 
@@ -23,7 +24,15 @@ class AdapterTest(unittest.TestCase):
             for folder in ("lidar_point_cloud_0", "camera_config", *(f"camera_image_{i}" for i in range(5))):
                 (data / folder).mkdir(parents=True)
             model = root / "model.yaml"
-            model.write_text("test: only\n")
+            m=manifest(deployment=True)
+            m['model_spec']['camera_slots']=[f'camera_image_{i}' for i in range(5)]
+            m['model_spec']['num_views']=5
+            m['cameras']['slots']=m['model_spec']['camera_slots']
+            from bevfusion_det_contract import expected_ports
+            for name,(inputs,outputs) in expected_ports(m['model_spec']).items():
+                for role,ports in [('inputs',inputs),('outputs',outputs)]:
+                    for key,shape in ports.items():m['graphs'][name][role][key]['shape']=shape
+            model.write_text(yaml.safe_dump(m))
             lidar2cam = np.array([[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 1], [0, 0, 0, 1]], dtype=float)
             item = {"camera_internal": {"fx": 15.0, "fy": 15.0, "cx": 8.0, "cy": 8.0},
                     "width": 16, "height": 16,

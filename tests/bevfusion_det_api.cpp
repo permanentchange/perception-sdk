@@ -11,7 +11,7 @@ int main(int argc,char** argv){
     std::unique_ptr<IBEVFusionDet> detector;
     if(argc==1){CHECK(CreateBEVFusionDet(c,detector).code==ErrorCode::NotSupported);return 0;}
     CHECK(LoadBEVFusionDetConfig(argv[1],c).ok());CHECK(CreateBEVFusionDet(c,detector).ok());
-    CHECK(detector->object_classes().size()==9&&detector->required_camera_ids().size()==5);
+    CHECK(!detector->object_classes().empty()&&!detector->required_camera_ids().empty());
     std::unique_ptr<ILidarDetector> centerpoint;
     if(argc>2){CenterPointVoxelConfig cp;cp.model_config_path=argv[2];cp.device_id=c.device_id;CHECK(CreateCenterPointVoxel(cp,centerpoint).ok());}
     auto* previous=detector.get();auto bad=c;bad.model_config_path="/missing/model.yaml";CHECK(!CreateBEVFusionDet(bad,detector).ok()&&detector.get()==previous);

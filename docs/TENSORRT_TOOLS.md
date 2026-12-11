@@ -4,6 +4,8 @@
 
 ## BEVFusionDet 常规部署
 
+BEVFusionDet 两条构建入口统一使用 `tools/bevfusion_det_contract.py`，只接受完整的源格式 V2（含原始 Float32 `frustum_axes`），输出部署格式 V2；V1 和缺少采样轴的旧 V2 明确拒绝。类别、相机槽、图端口、连接及溢出检查在构建前完成，不引入训练环境依赖。
+
 推荐的轻量入口只依赖目标机的 `trtexec`、Python 3/PyYAML 和已有 `export.yaml` / ONNX：
 
 ~~~bash
@@ -19,7 +21,7 @@ python3 -B tools/build_bevfusion_det_engines.py \
 
 每次构建三个普通 TensorRT Engine，保留 libspconv SparseEncoder ONNX，并生成轻量 `model.yaml`。FP16 允许混合精度，Engine 外部 Float32 I/O 和 Int64 Query ID 保持不变；禁用 TF32。输出目录必须不存在。**构建成功不等于数值精度验收通过。**
 
-也可用 `tools/convert_bevfusion_det_model.py` 将已有的完整模型 YAML 转成不复制资产的轻量运行配置。模型与推理示例见 [BEVFusionDet](BEVFUSION_DET.md)。
+也可用 `tools/convert_bevfusion_det_model.py` 将已有的 V2 部署模型 YAML 转成不复制资产的轻量运行配置。模型与推理示例见 [BEVFusionDet](BEVFUSION_DET.md)。
 
 ## 通用 TensorRT Engine 工具
 
@@ -55,3 +57,5 @@ CUDA_ROOT=/usr/local/cuda-12.8
 - `test_outputs/` 以及构建结果由 Git 忽略，不能代替版本受控的源码或模型许可。
 
 部署前仍需运行真实传感器输入，并参考 [验证状态](VALIDATION.md) 确认精度与长稳验收。
+
+BEVFusionDet 规格全部来自模型，不能通过修改版本号复用 V1 或给缺失字段补旧值。`model.yaml` 保留 `model_spec`、Query 连接和 `source_provenance`；转换器不重建/迁移 Engine。参考构建器继续分别记录 FP32/FP16 的 built/loaded/executed/numerically_validated，稀疏加载探针不能代替数值执行。当前 V2 数值失败和平台范围见 [VALIDATION](VALIDATION.md)。

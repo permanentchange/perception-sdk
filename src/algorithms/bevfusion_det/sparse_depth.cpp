@@ -10,8 +10,9 @@ namespace perception::bevfusion_det {
 using gpu::DeviceBytes;
 using gpu::PinnedBytes;
 struct CudaSparseDepth::Impl {
-    std::array<depthops::Projection,5> matrices{};
-    std::array<bool,5> enabled{};
+    std::vector<depthops::Projection> matrices;
+    std::vector<bool> enabled;
+    std::size_t image_pixels{};
     DeviceBytes params,pixels,depths,flags,prefix,out_pixels,out_depths,counts,temp;
     PinnedBytes host_counts;
     std::size_t capacity{0};
@@ -22,13 +23,15 @@ struct CudaSparseDepth::Impl {
         if(std::size_t(n)<=capacity)return;
         const auto next=std::max(std::size_t(n),std::min<std::size_t>(10000000,capacity+capacity/2));
         for(auto* p:{&pixels,&depths,&flags,&prefix})p->Reserve(next*4);
-        out_pixels.Reserve(next*5*4);out_depths.Reserve(next*5*4);
+        out_pixels.Reserve(next*matrices.size()*4);out_depths.Reserve(next*matrices.size()*4);
         capacity=next;
     }
 };
 CudaSparseDepth::CudaSparseDepth(const StaticCameraPlan& plan,cudaStream_t stream):impl_(std::make_unique<Impl>()) {
     auto& w=*impl_;
-    for(int n=0;n<5;++n) {
+    w.matrices.resize(plan.spec.views);w.enabled.resize(plan.spec.views);w.image_pixels=plan.spec.ImagePixels();
+    for(int n=0;n<plan.spec.views;++n) {
+        w.matrices[n].height=plan.spec.image[0];w.matrices[n].width=plan.spec.image[1];
         w.enabled[n]=plan.cameras[n].valid;
         for(int a=0;a<3;++a)for(int b=0;b<4;++b) {
             w.matrices[n].lidar2img[a*4+b]=plan.cameras[n].lidar2img(a,b);
@@ -36,9 +39,9 @@ CudaSparseDepth::CudaSparseDepth(const StaticCameraPlan& plan,cudaStream_t strea
         }
     }
     try {
-        w.params.Reserve(sizeof(w.matrices));w.counts.Reserve(5*sizeof(int));w.host_counts.Reserve(5*sizeof(int));
-        PERCEPTION_CUDA(cudaMemcpyAsync(w.params.data(),w.matrices.data(),sizeof(w.matrices),cudaMemcpyHostToDevice,stream));
-        PERCEPTION_CUDA(cudaMemsetAsync(w.counts.data(),0,5*sizeof(int),stream));
+        w.params.Reserve(w.matrices.size()*sizeof(depthops::Projection));w.counts.Reserve(w.matrices.size()*sizeof(int));w.host_counts.Reserve(w.matrices.size()*sizeof(int));
+        PERCEPTION_CUDA(cudaMemcpyAsync(w.params.data(),w.matrices.data(),w.matrices.size()*sizeof(depthops::Projection),cudaMemcpyHostToDevice,stream));
+        PERCEPTION_CUDA(cudaMemsetAsync(w.counts.data(),0,w.matrices.size()*sizeof(int),stream));
     } catch(...) {(void)cudaStreamSynchronize(stream);throw;}
 }
 CudaSparseDepth::~CudaSparseDepth()=default;
@@ -59,8 +62,8 @@ void CudaSparseDepth::Prepare(int n,cudaStream_t stream) {
 void CudaSparseDepth::Forward(const float* points,int n,float* out,std::size_t size,
                               cudaStream_t stream,profiling::GpuProfiler* profile) {
     Require(n>=0&&n<=10000000&&(!n||points),"Invalid sparse depth point buffer");
-    Require(out&&size>=5*224*384,"Sparse depth output buffer too short",ErrorCode::InternalError);
     auto& w=*impl_;
+    Require(out&&size>=w.matrices.size()*w.image_pixels,"Sparse depth output buffer too short",ErrorCode::InternalError);
     try {
         const bool active=n && std::any_of(w.enabled.begin(),w.enabled.end(),[](bool b){return b;});
         Prepare(n,stream);
@@ -68,11 +71,11 @@ void CudaSparseDepth::Forward(const float* points,int n,float* out,std::size_t s
         auto start=[&](const char* name){return profile?profile->Start(name,stream):-1;};
         auto stop=[&](int token){if(profile)profile->Stop(token,stream);PERCEPTION_CUDA(cudaPeekAtLastError());};
         int token=start("sparse_depth_clear");
-        PERCEPTION_CUDA(cudaMemsetAsync(out,0,5*224*384*sizeof(float),stream));
-        PERCEPTION_CUDA(cudaMemsetAsync(w.counts.data(),0,5*sizeof(int),stream));stop(token);
+        PERCEPTION_CUDA(cudaMemsetAsync(out,0,w.matrices.size()*w.image_pixels*sizeof(float),stream));
+        PERCEPTION_CUDA(cudaMemsetAsync(w.counts.data(),0,w.matrices.size()*sizeof(int),stream));stop(token);
         w.last_count=n;
         if(!active)return;
-        for(int c=0;c<5;++c) {
+        for(int c=0;c<int(w.matrices.size());++c) {
             if(!w.enabled[c])continue;
             const auto offset=std::size_t(c)*w.capacity;
             auto* px=w.out_pixels.as<int>()+offset;auto* ds=w.out_depths.as<float>()+offset;
@@ -90,12 +93,12 @@ void CudaSparseDepth::Forward(const float* points,int n,float* out,std::size_t s
 void CudaSparseDepth::DownloadCandidates(std::vector<int>& pixels,std::vector<float>& depths,cudaStream_t stream) const {
     auto& w=*impl_;
     try {
-        PERCEPTION_CUDA(cudaMemcpyAsync(w.host_counts.data(),w.counts.data(),5*sizeof(int),cudaMemcpyDeviceToHost,stream));
+        PERCEPTION_CUDA(cudaMemcpyAsync(w.host_counts.data(),w.counts.data(),w.matrices.size()*sizeof(int),cudaMemcpyDeviceToHost,stream));
         PERCEPTION_CUDA(cudaStreamSynchronize(stream));
         const auto* count=w.host_counts.as<int>();std::size_t total=0;
-        for(int c=0;c<5;++c){Require(count[c]>=0&&count[c]<=w.last_count,"Invalid depth candidate count",ErrorCode::InternalError);total+=count[c];}
+        for(int c=0;c<int(w.matrices.size());++c){Require(count[c]>=0&&count[c]<=w.last_count,"Invalid depth candidate count",ErrorCode::InternalError);total+=count[c];}
         pixels.resize(total);depths.resize(total);std::size_t offset=0;
-        for(int c=0;c<5;++c) {
+        for(int c=0;c<int(w.matrices.size());++c) {
             if(!count[c])continue;
             PERCEPTION_CUDA(cudaMemcpyAsync(pixels.data()+offset,w.out_pixels.as<int>()+std::size_t(c)*w.capacity,count[c]*sizeof(int),cudaMemcpyDeviceToHost,stream));
             PERCEPTION_CUDA(cudaMemcpyAsync(depths.data()+offset,w.out_depths.as<float>()+std::size_t(c)*w.capacity,count[c]*sizeof(float),cudaMemcpyDeviceToHost,stream));

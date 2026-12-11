@@ -1,4 +1,4 @@
-// Minimal installed-SDK consumer: one real BF1111 inference.
+// Minimal installed-SDK consumer: one real V2 BEVFusionDet inference.
 // [SDK API]      Public symbols declared in installed <perception/...> headers.
 // [EXAMPLE ONLY] Helpers in "prepared_frame.hpp" are NOT SDK methods.
 // [APP INTEGRATION] Replace file loading and printing in a real application.
@@ -31,7 +31,7 @@ int main(int argc, char** argv) {
         for (const auto& cls : detector->object_classes())
             std::cerr << "class_id=" << cls.id << " name=" << cls.name << '\n';
 
-        // [EXAMPLE ONLY / APP INTEGRATION] Read prepared BIN/JPEG from disk.
+        // [EXAMPLE ONLY / APP INTEGRATION] Read prepared BIN/JPEG/PNG from disk.
         // Production should provide already synchronized sensor buffers.
         const auto owned = bevfusion_example::LoadPreparedFrame(argv[2], config);
         // [EXAMPLE ONLY] OwnedFrame::View is our adapter, NOT an SDK method.

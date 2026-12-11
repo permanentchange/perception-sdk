@@ -15,12 +15,58 @@ RigidTransform Pose(const YAML::Node& n) {
     RigidTransform t;t.translation={a[0],a[1],a[2]};t.rotation={a[3],a[4],a[5],a[6]};(void)Transform(t);return t;
 }
 }
+namespace {
+template<class T,std::size_t N> void ReadArray(const YAML::Node& n,std::array<T,N>& out){
+    Require(n && n.IsSequence()&&n.size()==N,"Missing/invalid model_spec array",ErrorCode::InvalidConfig);
+    for(std::size_t i=0;i<N;++i)out[i]=n[i].as<T>();
+}
+ModelSpec ReadSpec(const YAML::Node& n){
+    Require(n && n.IsMap(),"Missing V2 model_spec",ErrorCode::InvalidConfig);ModelSpec s;
+    ReadArray(n["point_cloud_range"],s.point_range);
+    ReadArray(n["post_center_range"],s.post_range);
+    ReadArray(n["voxel_size"],s.voxel);
+    ReadArray(n["norm_mean"],s.mean);
+    ReadArray(n["norm_std"],s.stddev);
+    ReadArray(n["dbound"],s.dbound);
+    ReadArray(n["pc_range"],s.pc_range);
+    ReadArray(n["grid_size"],s.grid);
+    ReadArray(n["sparse_shape"],s.sparse_shape);
+    ReadArray(n["image_size"],s.image);
+    ReadArray(n["feature_size"],s.feature);
+    ReadArray(n["bev_shape"],s.bev);
+    ReadArray(n["max_voxels"],s.max_voxels);
+    ReadArray(n["sparse_dense_shape"],s.sparse_dense);
+    s.views=n["num_views"].as<int>();
+    s.camera_channels=n["camera_channels"].as<int>();
+    s.classes=n["num_classes"].as<int>();
+    s.queries=n["num_queries"].as<int>();
+    s.hidden=n["hidden_channels"].as<int>();
+    s.lidar_channels=n["lidar_channels"].as<int>();
+    s.max_points=n["max_points"].as<int>();
+    s.stride=n["out_size_factor"].as<int>();
+    s.nms_kernel=n["nms_kernel_size"].as<int>();
+
+    Require(n["point_features"].as<int>()==5,"Expected five point fields",ErrorCode::InvalidConfig);
+    Require(n["pool_bounds"] && n["pool_bounds"].IsSequence() && n["pool_bounds"].size()==3,"Invalid model pool_bounds",ErrorCode::InvalidConfig);
+    for(int a=0;a<3;++a)ReadArray(n["pool_bounds"][a],s.pool_bounds[a]);
+    s.crop_keep=n["crop_keep"].as<double>();
+    Require(bool(n["score_threshold"]),"Missing model score threshold",ErrorCode::InvalidConfig);
+    s.score_threshold=n["score_threshold"].IsNull()?0:n["score_threshold"].as<float>();
+    auto axes=n["frustum_axes"];Require(axes && axes.IsMap(),"Missing frustum_axes; re-export V2 model",ErrorCode::InvalidConfig);
+    s.frustum_x=axes["x"].as<std::vector<float>>();s.frustum_y=axes["y"].as<std::vector<float>>();s.frustum_depth=axes["depth"].as<std::vector<float>>();
+    s.class_names=n["classes"].as<std::vector<std::string>>();s.slots=n["camera_slots"].as<std::vector<std::string>>();
+    ValidateSpec(s);return s;
+}
+}
+
 Model LoadModel(const std::string& path) {
     Model m;m.root=fs::absolute(fs::path(path)).parent_path();m.manifest=Read(path);const auto& n=m.manifest;
     // The runtime consumes a model configuration, not a sealed release package.
     // Optional export provenance, checksums and validation reports are not used.
-    Require(n["kind"].as<std::string>()=="bevfusion_det" && n["deployment_format_version"].as<int>()==1,
-            "Unsupported BEVFusionDet model format",ErrorCode::InvalidConfig);
+    Require(n["kind"].as<std::string>()=="bevfusion_det" && n["deployment_format_version"].as<int>()==2,
+            "Expected BEVFusionDet deployment format 2; V1 is unsupported",ErrorCode::InvalidConfig);
+    m.spec=ReadSpec(n["model_spec"]);
+    Require(n["graphs"] && n["graphs"].IsMap() && n["graphs"].size()==4,"Expected four V2 graphs",ErrorCode::InvalidConfig);
     for(const std::string id:{"camera","bev_features","query_decoder","lidar_sparse"}) {
         auto g=n["graphs"][id];const bool sparse=id=="lidar_sparse";
         Require(g.IsMap() && g["format"].as<std::string>()==(sparse?"libspconv":"tensorrt"),
@@ -54,17 +100,22 @@ Model LoadModel(const std::string& path) {
     for(auto& connection:m.query_inputs)
         Require(connection.first!="query_ids"&&bool(query[connection.first])&&bool(bev[connection.second]),
                 "Unknown query connection: "+connection.first,ErrorCode::InvalidConfig);
-    std::set<int> class_ids;
-    for(auto c:n["classes"]) {
-        int id=c["id"].as<int>();auto name=c["name"].as<std::string>();
-        Require(id>=0&&id<9&&!name.empty()&&class_ids.insert(id).second,"Invalid class table",ErrorCode::InvalidConfig);
-        m.classes.push_back({id,name});
+
+    const auto expected=ExpectedGraphs(m.spec);
+    for(const auto& graph:expected)for(bool input:{true,false}) {
+        auto actual=n["graphs"][graph.first][input?"inputs":"outputs"];
+        const auto& ports=input?graph.second.inputs:graph.second.outputs;
+        Require(actual.size()==ports.size(),"Unexpected graph ports: "+graph.first,ErrorCode::InvalidConfig);
+        for(const auto& port:ports){auto p=actual[port.first];
+            Require(p&&p["dtype"].as<std::string>()==port.second.dtype&&p["shape"].as<std::vector<std::int64_t>>()==port.second.shape,"Port/spec mismatch: "+graph.first+"."+port.first,ErrorCode::InvalidConfig);
+        }
     }
-    Require(m.classes.size()==9,"Expected nine detection classes",ErrorCode::InvalidConfig);
+    Require(m.query_inputs==std::map<std::string,std::string>{{"features","features"},{"local_scores","local_scores"}},"Unsupported query connection mapping",ErrorCode::InvalidConfig);
+    Require(n["classes"].size()==std::size_t(m.spec.classes),"Class count/spec mismatch",ErrorCode::InvalidConfig);
+    for(int i=0;i<m.spec.classes;++i){auto c=n["classes"][i];Require(c["id"].as<int>()==i&&c["name"].as<std::string>()==m.spec.class_names[i],"Class table/spec mismatch",ErrorCode::InvalidConfig);m.classes.push_back({i,m.spec.class_names[i]});}
     m.slots=n["cameras"]["slots"].as<std::vector<std::string>>();
-    Require(m.slots.size()==5&&std::set<std::string>(m.slots.begin(),m.slots.end()).size()==5&&
-            std::none_of(m.slots.begin(),m.slots.end(),[](const auto& id){return id.empty();}),
-            "Expected five unique camera slots",ErrorCode::InvalidConfig);
+    Require(m.slots==m.spec.slots,"Camera table/spec mismatch",ErrorCode::InvalidConfig);
+    m.sparse_contract=LoadSparseContract(m.files.at("lidar_sparse"),m.spec);
     return m;
 }
 BEVFusionDetConfig ReadConfig(const std::string& path) {
@@ -105,7 +156,7 @@ void ValidateConfig(const BEVFusionDetConfig& c,const Model& m) {
     Require(std::abs(t(2,0))<1e-5 && std::abs(t(2,1))<1e-5 && std::abs(t(0,2))<1e-5 && std::abs(t(1,2))<1e-5 && t(2,2)>.99999,"LiDAR to ego must preserve upright boxes",ErrorCode::InvalidConfig);
     std::set<std::string> disabled,cal;
     for(auto id:c.disabled_camera_ids) Require(std::find(m.slots.begin(),m.slots.end(),id)!=m.slots.end() && disabled.insert(id).second,"Unknown/duplicate disabled camera",ErrorCode::InvalidConfig);
-    Require(disabled.size()<5,"At least one camera required",ErrorCode::InvalidConfig);
+    Require(disabled.size()<m.slots.size(),"At least one camera required",ErrorCode::InvalidConfig);
     Require(c.cameras.empty() || c.model_calibrations.empty(),"Choose one calibration representation",ErrorCode::InvalidConfig);
     for(const auto& a:c.model_calibrations) {
         Require(std::find(m.slots.begin(),m.slots.end(),a.camera_id)!=m.slots.end() && cal.insert(a.camera_id).second,"Unknown/duplicate model calibration",ErrorCode::InvalidConfig);

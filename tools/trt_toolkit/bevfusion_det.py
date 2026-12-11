@@ -15,29 +15,7 @@ from .engine import build
 from .validation import validate_engine
 
 
-def source_check(source):
-    # Export metadata describes graph IO and execution order. The SDK does
-    # not require a sealed export bundle or an external Python checker.
-    contract=read_yaml(source/'export.yaml')
-    if contract['format_version']!=1:
-        raise ValueError('Only BEVFusionDet export format 1 is supported')
-    ordered=[]
-    for stage in contract['execution_plan']:
-        if stage['backend']=='onnx':
-            graph=stage['graph']
-            if contract['graphs'][graph]['format']!='onnx' or graph in ordered:
-                raise ValueError('Invalid or duplicated ONNX execution stage')
-            ordered.append(graph)
-    expected={name for name,g in contract['graphs'].items() if g['format']=='onnx'}
-    if set(ordered)!=expected or len(ordered)!=3:
-        raise ValueError('Expected the three standard ONNX stages from execution_plan')
-    sparse=[name for name,g in contract['graphs'].items() if g['format']=='libspconv']
-    if len(sparse)!=1:
-        raise ValueError('Expected exactly one libspconv asset')
-    if set(ordered)!={'camera','bev_features','query_decoder'} or sparse!=['lidar_sparse']:
-        raise ValueError('Unsupported BEVFusionDet graph layout')
-    structure={sparse[0]:dict(format='libspconv',file=contract['graphs'][sparse[0]]['file'])}
-    return contract,ordered,sparse[0],structure
+from bevfusion_det_contract import source_check, provenance
 
 
 def verify_engine_contract(report,graph):
@@ -87,7 +65,8 @@ def build_bundle(args,gpu,environment):
         # provenance together; all execution paths remain relative after copy.
         shutil.copytree(source,stage/'source')
         deployment=copy.deepcopy(contract)
-        deployment['deployment_format_version']=1
+        deployment['deployment_format_version']=2
+        deployment['source_provenance']=provenance(source)
         deployment['kind']='bevfusion_det'
         deployment['architecture']='bevfusion_det'
         deployment['build_tool_version']=VERSION

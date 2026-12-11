@@ -2,7 +2,28 @@
 
 这里是当前验证范围的主要索引。使用和契约分别见 [构建](BUILD_AND_RUN.md)、[API](API_SPEC.md)、[数据](DATA_SPEC.md) 和各算法文档；不在每份使用文档重复维护测试计数。
 
-## 当前 x86_64 工程回归
+## 2026-12-11：BEVFusionDet V2-only 工作区验证
+
+本节对应已实施的 V2 改动；SDK 产品版本仍为 0.3.0。新 SDK 只接受源格式 2 和部署格式 2（含实际 Float32 frustum_axes）；下文的 V1 模型/Orin/安装历史不作为新版本的验收证据。公开 API/ABI 不变，旧资产未改写。环境为 x86_64、GCC 11、RTX 4090 SM89、CUDA 12.8、TensorRT 10.3.0.26、仓库 x86 libspconv。
+
+| 项目 | 本次结果与范围 |
+| --- | --- |
+| BEV-only CTest | PASS，24/24；包括非默认 CPU/CUDA 参数、实际 ONNX 拓扑/容量门禁、PNG、状态事务；6 项标记 GPU |
+| SDK Python discovery | PASS，34/34；V1 拒绝、缺轴/非法规格、连接/布局/路径、两条构建器元数据、转换和准备工具。构建器单元测试模拟 Engine，不代替真实 GPU 构建 |
+| CPU/no-backend 隔离 | PASS，18/18；配置禁用 CUDAToolkit/Protobuf/Python 查找，CPU Spec/ops 目标仍可独立编译；YAML/PNG 仅用于独立配置/读取器测试 |
+| BEV 生产构建/安装 | PASS，BUILD_TESTING=OFF、PERCEPTION_BUILD_EXAMPLES=OFF，并禁用 Python/JPEG/PNG 查找；无 probe/test/Python 目标，正式 SDK 无 libpng/libjpeg 依赖 |
+| 新安装的公共消费者 | PASS，独立 CMake 解析已安装 BEVFusionDet 组件；minimal 单次及 streaming 重复同一原始帧共 4 次 Infer，succeeded=4/dropped=0/recreated=0；ldd 确认加载新安装前缀。需要所选 TensorRT/CUDA 库搜索路径；不是 DEB/长时/多场景验收 |
+| 导出侧 | PASS，34 项单元测试；真实训练模型与非默认回归夹具均导出新 V2；原模型独立 ONNX Runtime 验证状态包含原始推理重复性限制 |
+| 原训练模型 FP32 | 三个 Engine 的 built/loaded/executed PASS；两 case 固定输入模块、预处理、离散 Geometry/Pool、Query 选择器及 Decode 检查 PASS。**严格整链 FAIL**：两帧各替换 1 个 Query 候选；仅替换 libspconv LiDAR BEV 的对照复现同一候选替换 |
+| 原训练模型普通混合 FP16 | built/loaded/executed PASS；多个稠密模块未过既有严格门槛，严格整链 FAIL。未放宽误差或候选集合要求 |
+| 非默认完整模型 FP32 | PASS；N=2、C=3、Q=7、XYZ=640×320×40、图像 128×192、不同 mean/std/crop/max_points/max_voxels；正常/禁用 case 固定模块及严格原始输入整链通过。为确定性裁剪权重形成的非训练测试模型，不作检测精度声明 |
+| Orin、DEB、长时性能/mAP | NOT RUN；x86 构建和两帧无 GT 测试不能代替这些结果 |
+
+本机证据：`/tmp/sdk_v2_ctest_all.log`、`/tmp/sdk_v2_cpu_final_ctest.log`、`/tmp/sdk_v2_python_all.log`、`/tmp/sdk_v2_production_final.log`、`/tmp/sdk_v2_installed_{minimal,stream}_run.log`；真实数值报告位于 `/tmp/bevfusion_sdk_v2_runtime_fp32_20261211/validation-report.json`、`/tmp/bevfusion_sdk_v2_runtime_fp16_20261211/validation-report.json` 和 `/tmp/bevfusion_sdk_v2_runtime_alternate_20261211/validation-report.json`。资产和日志均不提交。完整修改索引与后续计划见同级训练仓库的 `projects/BEVFusion/tools/bevfusion_export/README-for-perception-sdk.md`。
+
+原模型的严格失败仍待专项定位稀疏 FP16 误差传播与精度策略；不得把高分目标较小误差、模块通过或非默认夹具通过扩大成原模型整链数值等价。
+
+## 2026-12-04 工程回归（BEV 为历史 V1 基线）
 
 验证日期：2026-12-04。可执行源码提交 **`ac3bd32903def777b5774a8e47060987e6fe2ce7`**，继承第一批 `04d7f89` 的全部契约修复；后续文档/导航提交不改变该源码。实际二进制还应通过 `perception-sdk-version --version` 核对提交和 dirty 状态，不把旧目录的产物当作新包。
 

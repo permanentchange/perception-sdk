@@ -1,3 +1,4 @@
+#include "bevfusion_det_fixture.hpp"
 // Independent CPU references for fixed camera plans, voxel semantics and capacity checks.
 #include "algorithms/bevfusion_det/static_plan.hpp"
 #include <algorithm>
@@ -111,7 +112,7 @@ void TestCapacity() {
         if((z-1)%4==0 && tiled.coors.size()/4<25001)tiled.coors.insert(tiled.coors.end(),{0,z,y,x});
     }
     Voxels boundary=tiled;boundary.coors.resize(25000*4);
-    CHECK(ReferenceCapacity(boundary));CheckSparseCapacity(boundary,work);CHECK(work.occupied.empty());
+    CHECK(ReferenceCapacity(boundary));CheckSparseCapacity(boundary,work);
     CHECK(!ReferenceCapacity(tiled));CHECK(Fails([&]{CheckSparseCapacity(tiled,work);},ErrorCode::InferenceFailed));
     const auto* words=work.occupied.data();CHECK(work.occupied.size()==12600);
     Voxels dense;

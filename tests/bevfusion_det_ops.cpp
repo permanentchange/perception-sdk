@@ -1,3 +1,4 @@
+#include "bevfusion_det_fixture.hpp"
 #include "algorithms/bevfusion_det/ops.hpp"
 #include <iostream>
 #include <limits>

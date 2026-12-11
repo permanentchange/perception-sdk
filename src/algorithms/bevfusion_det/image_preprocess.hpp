@@ -1,7 +1,7 @@
 #pragma once
 #include <perception/types/sensor.hpp>
 #include <cuda_runtime_api.h>
-#include <array>
+#include <vector>
 #include <cstddef>
 #include <memory>
 
@@ -17,12 +17,12 @@ public:
     CudaImagePreprocessor(const CudaImagePreprocessor&)=delete;
     CudaImagePreprocessor& operator=(const CudaImagePreprocessor&)=delete;
     // Performs all current-image checks without submitting GPU work.
-    void Validate(const std::array<const ImageView*,5>&) const;
-    // Writes five Float32 CHW slots, including zeros for disabled cameras.
+    void Validate(const std::vector<const ImageView*>&) const;
+    // Writes model-count Float32 CHW slots, including zeros for disabled cameras.
     // Host crops are staged in instance-owned pinned buffers. HostPinned crops
     // are copied directly; caller buffers must live until the stream completes.
     // No image-buffer allocation or synchronization occurs in the normal path.
-    void Forward(const std::array<const ImageView*,5>&,float* device_output,
+    void Forward(const std::vector<const ImageView*>&,float* device_output,
                  std::size_t output_floats,cudaStream_t,
                  profiling::GpuProfiler* profile=nullptr);
 private:

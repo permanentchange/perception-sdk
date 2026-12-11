@@ -26,10 +26,11 @@ target_compile_options(bevfusion_det_voxelization PRIVATE
     "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false;--prec-div=true;--ftz=false>")
 set_target_properties(bevfusion_det_voxelization PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_VISIBILITY_PRESET hidden)
 add_library(bevfusion_det_backend OBJECT src/algorithms/bevfusion_det/model.cpp
-    src/algorithms/bevfusion_det/runtime.cpp src/algorithms/bevfusion_det/engine.cpp
+    src/algorithms/bevfusion_det/runtime.cpp src/algorithms/bevfusion_det/sparse_contract.cpp src/algorithms/bevfusion_det/engine.cpp
     src/algorithms/bevfusion_det/kernels.cu)
 perception_cpp(bevfusion_det_backend)
-target_include_directories(bevfusion_det_backend SYSTEM PRIVATE ${TENSORRT_INCLUDE_DIR} ${SPCONV_ROOT}/include ${parser_dir})
+add_dependencies(bevfusion_det_backend perception_spconv_parser)
+target_include_directories(bevfusion_det_backend SYSTEM PRIVATE ${TENSORRT_INCLUDE_DIR} ${SPCONV_ROOT}/include ${parser_dir} ${generated})
 target_link_libraries(bevfusion_det_backend PRIVATE ${yaml_target} Eigen3::Eigen CUDA::cudart)
 target_compile_options(bevfusion_det_backend PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off>)
 set_target_properties(bevfusion_det_backend PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_VISIBILITY_PRESET hidden)
@@ -52,11 +53,12 @@ get_filename_component(bf_spconv_dir ${SPCONV_LIBRARY} DIRECTORY)
 set_property(TARGET perception APPEND PROPERTY BUILD_RPATH ${bf_spconv_dir})
 if(PERCEPTION_BUILD_EXAMPLES)
     find_package(JPEG REQUIRED)
+    find_package(PNG REQUIRED)
     add_executable(bevfusion_det_demo examples/bevfusion_det/main.cpp
         examples/bevfusion_det_support/prepared_frame.cpp)
     perception_cpp(bevfusion_det_demo)
     target_compile_definitions(bevfusion_det_demo PRIVATE PERCEPTION_DEMO_CUDA=1)
-    target_link_libraries(bevfusion_det_demo PRIVATE perception ${yaml_target} JPEG::JPEG CUDA::cudart)
+    target_link_libraries(bevfusion_det_demo PRIVATE perception ${yaml_target} JPEG::JPEG PNG::PNG CUDA::cudart)
 endif()
 if(BUILD_TESTING OR PERCEPTION_BUILD_EXAMPLES)
     add_executable(bevfusion_det_module_probe tools/bevfusion_det_module_probe.cpp
@@ -64,7 +66,7 @@ if(BUILD_TESTING OR PERCEPTION_BUILD_EXAMPLES)
         $<TARGET_OBJECTS:perception_cuda_ops>)
     perception_cpp(bevfusion_det_module_probe)
     # The diagnostic-only source directly includes Eigen and vendor parser/engine headers.
-    target_include_directories(bevfusion_det_module_probe SYSTEM PRIVATE ${TENSORRT_INCLUDE_DIR} ${SPCONV_ROOT}/include ${parser_dir})
+    target_include_directories(bevfusion_det_module_probe SYSTEM PRIVATE ${TENSORRT_INCLUDE_DIR} ${SPCONV_ROOT}/include ${parser_dir} ${generated})
     target_link_libraries(bevfusion_det_module_probe PRIVATE ${yaml_target} Eigen3::Eigen CUDA::cudart ${TENSORRT_LIBRARY}
         ${TENSORRT_PLUGIN_LIBRARY} perception_spconv_parser ${SPCONV_LIBRARY} protobuf::libprotobuf)
 endif()
@@ -100,6 +102,24 @@ if(BUILD_TESTING)
     target_compile_options(bevfusion_det_sparse_depth_test PRIVATE -ffp-contract=off)
     add_test(NAME bevfusion_det_sparse_depth COMMAND bevfusion_det_sparse_depth_test)
     set_tests_properties(bevfusion_det_sparse_depth PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
+    add_executable(bevfusion_det_model_test tests/bevfusion_det_model.cpp
+        src/algorithms/bevfusion_det/model.cpp src/algorithms/bevfusion_det/sparse_contract.cpp
+        $<TARGET_OBJECTS:bevfusion_det_ops>)
+    perception_cpp(bevfusion_det_model_test)
+    add_dependencies(bevfusion_det_model_test perception_spconv_parser)
+    target_include_directories(bevfusion_det_model_test SYSTEM PRIVATE ${generated})
+    target_link_libraries(bevfusion_det_model_test PRIVATE Eigen3::Eigen ${yaml_target} perception_spconv_parser protobuf::libprotobuf)
+    add_test(NAME bevfusion_det_model COMMAND bevfusion_det_model_test)
+    add_executable(bevfusion_det_v2_gpu_test tests/bevfusion_det_v2_gpu.cpp
+        $<TARGET_OBJECTS:bevfusion_det_ops> $<TARGET_OBJECTS:bevfusion_det_image_preprocess>
+        $<TARGET_OBJECTS:bevfusion_det_voxelization> $<TARGET_OBJECTS:perception_cuda_ops>
+        $<TARGET_OBJECTS:perception_profiling> src/algorithms/bevfusion_det/kernels.cu)
+    perception_cpp(bevfusion_det_v2_gpu_test)
+    target_link_libraries(bevfusion_det_v2_gpu_test PRIVATE Eigen3::Eigen CUDA::cudart)
+    set_target_properties(bevfusion_det_v2_gpu_test PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+    target_compile_options(bevfusion_det_v2_gpu_test PRIVATE -ffp-contract=off)
+    add_test(NAME bevfusion_det_v2_gpu COMMAND bevfusion_det_v2_gpu_test)
+    set_tests_properties(bevfusion_det_v2_gpu PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
     add_executable(bevfusion_det_branch_schedule_test tests/bevfusion_det_branch_schedule.cu
         $<TARGET_OBJECTS:perception_profiling>)
     perception_cpp(bevfusion_det_branch_schedule_test)

@@ -24,9 +24,9 @@ __global__ void project(const float* points,int n,int camera,const Projection* m
         const float third=__fmul_rn(m.augmentation[a*4+2],v[2]);
         xy[a]=__fadd_rn(__fadd_rn(__fadd_rn(first,second),third),m.augmentation[a*4+3]);
     }
-    const bool valid=xy[0]>=0.f && xy[0]<384.f && xy[1]>=0.f && xy[1]<224.f;
+    const bool valid=xy[0]>=0.f && xy[0]<float(m.width) && xy[1]>=0.f && xy[1]<float(m.height);
     keep[i]=valid?1:0;pixels[i]=-1;depths[i]=z;
-    if(valid)pixels[i]=camera*224*384+int(xy[1])*384+int(xy[0]);
+    if(valid)pixels[i]=camera*m.height*m.width+int(xy[1])*m.width+int(xy[0]);
 }
 __global__ void compact(int n,const int* pixels,const float* depths,const int* keep,
                         const int* prefix,int* out_pixels,float* out_depth,int* count) {

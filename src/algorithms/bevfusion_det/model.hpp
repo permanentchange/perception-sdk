@@ -1,8 +1,11 @@
 #pragma once
 #include "ops.hpp"
+#include "sparse_contract.hpp"
 #include <yaml-cpp/yaml.h>
 namespace perception::bevfusion_det {
 struct Model {
+    ModelSpec spec;
+    SparseContract sparse_contract;
     YAML::Node manifest;
     std::filesystem::path root;
     ClassTable classes;

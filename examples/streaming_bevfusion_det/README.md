@@ -1,7 +1,7 @@
 # BEVFusionDet 持续推理 / Stream Lifecycle
 
 这个示例与 `minimal_bevfusion_det` 一样只链接**已安装**的 Perception SDK。
-区别是一次创建检测器后，从 `jobs.yaml` 依次读取多帧，反复调用 `Infer`，并展示正常停止和 GPU 实例损坏后的恢复边界。使用相邻的 `../bevfusion_det_support/` 示例专属 YAML/JPEG 输入模块；不是实时相机驱动或 ROS 节点。
+区别是一次创建检测器后，从 `jobs.yaml` 依次读取多帧，反复调用 `Infer`，并展示正常停止和 GPU 实例损坏后的恢复边界。使用相邻的 `../bevfusion_det_support/` 示例专属 YAML/JPEG/PNG 输入模块；不是实时相机驱动或 ROS 节点。
 
 ## 代码边界：SDK 与流式示例
 

@@ -6,6 +6,7 @@ import shutil
 import subprocess
 
 import yaml
+from bevfusion_det_contract import source_check, provenance
 
 
 def build(source, output, precision, trtexec, workspace_mib, optimization_level, device):
@@ -14,9 +15,7 @@ def build(source, output, precision, trtexec, workspace_mib, optimization_level,
         raise ValueError("Choose an output directory outside the export")
     if output.exists():
         raise ValueError(f"Output already exists: {output}")
-    export = yaml.safe_load((source / "export.yaml").read_text())
-    if export["format_version"] != 1:
-        raise ValueError("Expected export format 1")
+    export, _, _, _ = source_check(source)
     graphs = {}
     onnx = {}
     for name in ("camera", "bev_features", "query_decoder", "lidar_sparse"):
@@ -42,7 +41,7 @@ def build(source, output, precision, trtexec, workspace_mib, optimization_level,
         if not value.startswith("bev_features."):
             raise ValueError(f"Unsupported query connection: {target}")
         connections[target] = value[len("bev_features."):]
-    model = dict(kind="bevfusion_det", deployment_format_version=1, graphs=graphs,
+    model = dict(kind="bevfusion_det", deployment_format_version=2, graphs=graphs, model_spec=export["model_spec"], source_provenance=provenance(source),
                  query_inputs=connections, cameras={"slots": export["cameras"]["slots"]},
                  classes=[dict(id=c["id"], name=c["name"]) for c in export["classes"]])
     executable = shutil.which(str(trtexec))

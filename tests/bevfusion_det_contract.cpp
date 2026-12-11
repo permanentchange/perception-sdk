@@ -1,3 +1,4 @@
+#include "bevfusion_det_fixture.hpp"
 #include "algorithms/bevfusion_det/ops.hpp"
 #include <algorithm>
 #include <iostream>
@@ -48,7 +49,7 @@ void Inputs() {
 }
 void OutputsAndShapes() {
     std::map<std::string,std::vector<float>> p;
-    for (auto name:{"center","rot"}) p[name].resize(400);
+    for (auto name:{"center","rot","vel"}) p[name].resize(400);
     p["height"].resize(200);p["dim"].resize(600);p["score"].resize(1800);
     BEVFusionDetConfig config;config.score_threshold=0;p["score"][0]=.9f;
     auto result=Decode(p,config,{});Check(result.objects.size()==200 && result.objects[0].box.length==1);

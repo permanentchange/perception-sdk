@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 from PIL import Image
+from bevfusion_det_contract import read_yaml, validate_contract
 
 SLOTS = tuple(f"camera_image_{i}" for i in range(5))
 
@@ -109,15 +110,18 @@ def read_pcd(path):
     return out
 
 
-def calibrations(path, data_root, stamp):
+def calibrations(path, data_root, stamp, slot_map=None):
     cfg = json.loads(path.read_text())
     # Local training exports use a bare list; Xtreme1 exports wrap it in items.
     items = cfg if isinstance(cfg, list) else cfg.get("items", []) if isinstance(cfg, dict) else []
     if len(items) != len(SLOTS):
         raise ValueError(f"Expected five Xtreme1 camera calibration entries: {path}")
+    slot_map = slot_map or {name:name for name in SLOTS}
     converted, images = [], []
-    for name, item in zip(SLOTS, items):
-        image = data_root / name / f"{stamp}.jpg"
+    by_slot=dict(zip(SLOTS,items))
+    for name,dataset_slot in slot_map.items():
+        item=by_slot[dataset_slot]
+        image = data_root / dataset_slot / f"{stamp}.jpg"
         if not image.is_file():
             raise FileNotFoundError(image)
         with Image.open(image) as picture:
@@ -160,6 +164,7 @@ def main(argv=None):
     parser.add_argument("--output-dir", type=Path, default=Path("test_outputs/bevfusion_det/prepared"),
                         help="New directory (default: ./test_outputs/bevfusion_det/prepared)")
     parser.add_argument("--score-threshold", type=float, default=0.3, help="Final detection threshold (default: 0.3)")
+    parser.add_argument("--slot-map", type=Path, help="YAML mapping: model slot -> Xtreme1 camera slot")
     parser.add_argument("--device", type=int, default=0)
     args = parser.parse_args(argv)
     if not math.isfinite(args.score_threshold) or not 0 <= args.score_threshold <= 1:
@@ -169,6 +174,13 @@ def main(argv=None):
     root, model, output = args.data_dir.resolve(), args.model_config.resolve(), args.output_dir.resolve()
     if not model.is_file():
         parser.error(f"Model manifest missing: {model}")
+    manifest=validate_contract(read_yaml(model), deployment=True)
+    model_slots=manifest['model_spec']['camera_slots']
+    slot_map=read_yaml(args.slot_map) if args.slot_map else {name:name for name in model_slots}
+    if (not isinstance(slot_map,dict) or set(slot_map)!=set(model_slots) or
+            len(set(slot_map.values()))!=len(slot_map) or any(name not in SLOTS for name in slot_map.values())):
+        parser.error('Model slots require an explicit one-to-one --slot-map to Xtreme1 slots')
+    slot_map={name:slot_map[name] for name in model_slots}
     if output.exists():
         parser.error(f"Output directory exists; choose a new one: {output}")
     stamps = sorted(p.stem for p in (root / "lidar_point_cloud_0").glob("*.pcd"))
@@ -178,7 +190,7 @@ def main(argv=None):
     shared_calib = None
     for stamp in stamps:
         cloud = read_pcd(root / "lidar_point_cloud_0" / f"{stamp}.pcd")
-        camera, images = calibrations(root / "camera_config" / f"{stamp}.json", root, stamp)
+        camera, images = calibrations(root / "camera_config" / f"{stamp}.json", root, stamp, slot_map)
         if shared_calib is not None and camera != shared_calib:
             raise ValueError("Camera calibration differs across frames; a single runtime instance requires fixed calibration")
         shared_calib = camera

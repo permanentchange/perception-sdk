@@ -25,6 +25,8 @@ def main():
     parser.add_argument('--build-policy',type=Path,help='Per-module/per-precision layer constraints; no ONNX edits')
     parser.add_argument('--spconv-probe',type=Path,help='Optional separately built SDK libspconv loading probe')
     args=parser.parse_args()
+    from bevfusion_det_contract import source_check
+    source_check(args.source)
     if not args._worker:
         return launch(Path(__file__).resolve(),args)
     gpu,environment=actual_environment(args.tensorrt_root,args.cuda_root,args.device)

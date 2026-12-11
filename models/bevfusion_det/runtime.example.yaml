@@ -1,15 +1,16 @@
 # Template only. Supply real calibration before creating an instance.
+# Requires a deployment_format_version: 2 model with complete model_spec/frustum_axes.
 # Fill with your real model package and calibration. For the bundled test
 # data, tools/prepare_bevfusion_det_xtreme1.py generates a runnable runtime.yaml.
 model_config: deployment_release/model.yaml
 device_id: 0
-score_threshold: 0.3 # final detections only; use 0.0 for unfiltered results
+score_threshold: 0.3 # final detections only; use 0.0 to disable ONLY the final filter
 model_frame_id: lidar
 ego_frame_id: ego
 T_ego_from_lidar: [0, 0, 0, 1, 0, 0, 0] # tx ty tz qw qx qy qz
 max_time_delta_ns: 0
 disabled_camera_ids: [] # or [camera_image_3]; never infer this from a directory name
-# Use ONE representation. Five enabled slots require five entries.
+# Use ONE representation. Every enabled model-declared slot requires one entry.
 cameras: []
 # cameras entries: {id, width, height, intrinsic: [fx,fy,cx,cy],
 #                   T_ego_from_camera: [tx,ty,tz,qw,qx,qy,qz]}
