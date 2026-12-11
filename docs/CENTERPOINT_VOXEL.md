@@ -14,7 +14,7 @@
 
 部署 YAML：model_config_path、device_id、ego_frame_id、可选最终 score_threshold。模型 manifest 固定 schema_version: 1、kind: centerpoint_voxel，包含 model/runtime/postprocess。未知或重复键、错误数组长度、类别与容量冲突拒绝。
 
-[model.v8.example.yaml](../models/centerpoint_voxel/model.v8.example.yaml) 为实测 v8.0 配置；[model.example.yaml](../models/centerpoint_voxel/model.example.yaml) 是另一导出布局示例，不可混用。模板不包含权重，实际训练/导出契约及坐标必须核实。推荐 [一次性转换](BUILD_AND_RUN.md#模型与独立使用者)。
+[model.v8.example.yaml](../models/centerpoint_voxel/model.v8.example.yaml) 为实测 v8.0 配置；[model.example.yaml](../models/centerpoint_voxel/model.example.yaml) 是另一导出布局示例，不可混用。模板不包含权重，实际训练/导出契约及坐标必须核实。使用已验证 v8.0 源契约时推荐下文的一次性转换。
 
 ### model
 
@@ -46,7 +46,7 @@ v8.0 实测 Head 为 FP16 [1,256,40,60] 输入及 36 个 FP32 输出，Tensor �
 
 非有限或任一特征绝对值超过 65504 的点过滤。体素特征为保留点的均值 FP16；无有效体素返回成功空检测。atomic arrival 采样及浮点累加不保证完全确定性。
 
-heatmap_then_filter 先热图 Top-K 再过滤几何；filter_then_topk 先过滤再选 Top-K，当前 v8.0 使用后者。正确策略需训练参考验证。同分按 Task/Class/Spatial 来源序号稳定排序，CPU 与 GPU 共用单候选解码数学。
+heatmap_then_filter 先热图 Top-K 再过滤几何；filter_then_topk 先过滤再选 Top-K，v8.0 示例使用后者。正确策略需训练参考验证。同分按 Task/Class/Spatial 来源序号稳定排序，CPU 与 GPU 共用单候选解码数学。
 
 ### postprocess
 
@@ -96,7 +96,15 @@ PCD 读取位于示例层，支持标量 XYZ Float32 及可选 intensity/has_int
 
 ## 使用
 
-按 [构建指南](BUILD_AND_RUN.md) 安装 SDK，并用 `tools/convert_centerpoint_model.py` 在目标机生成与 TensorRT/设备匹配的模型包。部署配置 `deployment.yaml` 的 `model_config_path` 指向 `model.yaml`。模板在 `models/centerpoint_voxel/`，模板不含权重。
+按 [构建指南](BUILD_AND_RUN.md) 安装 SDK。v8.0 源包包含 centerpoint.scn.onnx、rpn_centerhead.onnx 和原 model.yaml；在目标机生成独立部署包：
+
+~~~bash
+python3 -B tools/convert_centerpoint_model.py \
+  /path/to/v8_export /path/to/new_model_package \
+  --assume-ego --trtexec /usr/src/tensorrt/bin/trtexec
+~~~
+
+仅确认模型系等于 Ego 时使用 --assume-ego，否则显式 --model-to-ego X Y Z YAW。转换工具保留 ONNX、重建 Head Engine、生成 model.yaml/deployment.yaml；不支持任意导出布局，也不修改源资产。部署配置 model_config_path 指向 manifest。模板在 models/centerpoint_voxel/，不包含权重。
 
 ~~~bash
 BUILD_DIR=/absolute/path/to/build-directory

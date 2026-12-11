@@ -21,7 +21,7 @@
 
 ## 开发诊断与专用工具
 
-| 入口 | 用途及保留原因 |
+| 入口 | 用途 |
 |---|---|
 | C++ `centerpoint_reference` | 私有模块/参考结果诊断，需真实 CenterPoint 构建、模型和输入；不作为普通用户 API |
 | C++ `bevfusion_det_module_probe` | 单模块 C++ 诊断；SDK 运行时不链接其 `module_probe.cpp` |
@@ -31,9 +31,9 @@
 | `build_bevfusion_det_model.py`、`validate_bevfusion_det_model.py` | V2 完整导出包/逐模块参考对照路径，需要额外参考与验证依赖；常规部署优先使用轻量入口 |
 | `validate_bevfusion_det_runtime.py` | 真实 C++ 原始输入和模块探针参考对照，需 NumPy、PyYAML、ONNX Runtime、SciPy 和冻结参考包；失败报告不能解释为精度通过 |
 | `prepare_bevfusion_det_cases.py` | 从 V2 冻结参考包准备公共 API JPEG/PNG 原始文件样例；NPZ 仅用于标定，保留供参考验证使用 |
-| `prepare_bevfusion_det_output_test.py`、`summarize_bevfusion_det_output_test.py` | 特定训练导出/数据集的 Batch 输出检查及汇总；后者额外依赖 SciPy。保留已有入口，不作为通用部署步骤 |
+| `prepare_bevfusion_det_output_test.py`、`summarize_bevfusion_det_output_test.py` | 特定训练导出/数据集的 Batch 输出检查及汇总；后者额外依赖 SciPy。不是通用部署步骤 |
 | `trt_toolkit/` | TensorRT CLI 的内部 Python 实现包，没有独立部署入口 |
 
 三个 C++ 诊断程序统一在对应后端启用，且 `BUILD_TESTING` 或 `PERCEPTION_BUILD_EXAMPLES` 至少一项开启时构建。生产构建关闭两项，不构建 probe/reference；测试命令和验证边界见 [构建](../docs/BUILD_AND_RUN.md)、[VALIDATION](../docs/VALIDATION.md)。安装消费者和连续链路检查入口位于 `tests/`，不另造一套推理实现。
 
-BEVFusionDet 的 V2 接入使用专属 `bevfusion_det_contract.py`，与其他算法无私有实现依赖。Xtreme1 槽名不匹配时须显式 `--slot-map`；不存在隐式 V1 回退或旧常量补全。当前迁移的严格数值结果见 [VALIDATION](../docs/VALIDATION.md)。
+BEVFusionDet 的 V2 接入使用专属 `bevfusion_det_contract.py`，与其他算法无私有实现依赖。Xtreme1 槽名不匹配时须显式 `--slot-map`；不存在隐式 V1 回退或旧常量补全。严格数值验收见 [VALIDATION](../docs/VALIDATION.md)。

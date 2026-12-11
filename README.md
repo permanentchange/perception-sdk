@@ -1,13 +1,13 @@
 # Perception SDK
 
-C++17 原生感知推理库，支持 Ubuntu 22.04 / NVIDIA GPU（x86_64、Jetson Orin）。当前源码版本为 **0.3.0**，公开库为 `libperception.so`。GPU 模型和 TensorRT Engine 均由使用者提供，不随 SDK 打包。
+C++17 原生感知推理库，支持 Ubuntu 22.04 / NVIDIA GPU（x86_64、Jetson Orin）。当前源码版本为 **0.3.0**，公开库为 `libperception.so`。模型权重、ONNX 和 TensorRT Engine 由使用者提供，不随 SDK 打包。平台及精度验收范围见 [VALIDATION](docs/VALIDATION.md)。
 
 | 后端 | 输入 | 输出 | 状态 |
 |---|---|---|---|
 | CenterPointVoxel | 点云 | Detection | CUDA / TensorRT / libspconv |
-| BEVFusionDet | 点云 + 5 路 RGB 图像 | Detection | CUDA / TensorRT 10.3+ / libspconv |
+| BEVFusionDet | 点云 + 模型声明的多路 RGB 图像 | Detection | CUDA / TensorRT 10.3+ / libspconv；仅 V2 模型契约 |
 | BEVFusion | 联合传感器 | Detection + Occupancy | 预留接口，返回 NotSupported |
-| GRAE-3DMOT | Detection + FrameContext | Tracking | 正式 ITracker；TensorRT 10.3+，默认关闭，已验证 x86_64 / SM89 |
+| GRAE-3DMOT | Detection + FrameContext | Tracking | 正式 ITracker；TensorRT 10.3+，默认关闭 |
 
 BEVFusionDet 为 **Detection-only**，不伪造 OCC 或速度；三个真实后端可分别构建或一起构建。对外 API 不依赖 CUDA、TensorRT 头文件；同步 `Infer` / `Update`、同实例串行调用，成功结果拥有自己的存储。
 
@@ -43,15 +43,17 @@ perception-sdk-version --version
 
 ## 模型与推理
 
+训练仓库负责导出模型计算图与契约；SDK 离线工具在目标 GPU 构建部署资产。运行库只加载已有资产，不依赖训练框架或自动重建 Engine。
+
 - [CenterPointVoxel](docs/CENTERPOINT_VOXEL.md)：模型包、PCD/BIN 示例、推理和模型契约。
-- [BEVFusionDet](docs/BEVFUSION_DET.md)：五路相机标定、输入约束、Engine 准备、Xtreme1 真实数据烟测。
-- [GRAE-3DMOT](docs/GRAE_3DMOT.md)：正式 Tracker、几何/推理/关联/轨迹管理、公共接口示例及连续帧诊断。GRAE 构建与资产命令见该文档，暂未验证 Orin。
+- [BEVFusionDet](docs/BEVFUSION_DET.md)：V2 模型资产、相机槽与标定、输入约束及真实数据烟测。
+- [GRAE-3DMOT](docs/GRAE_3DMOT.md)：Tracker 模型、关联、状态管理与使用方法。
 - [检测器 + GRAE 完整链路](docs/DETECTION_TRACKING.md)：CenterPointVoxel / BEVFusionDet 的真实传感器序列、公共 API 连续跟踪和 JSONL 输出，明确记录位姿来源。
 - [全部工具导航](tools/README.md)：部署、开发诊断、参考验证和数据集专用入口及依赖。
 - [TensorRT 离线工具](docs/TENSORRT_TOOLS.md)：在目标 GPU 构建、检查和验证 Engine。
 - [Profiling / Benchmark](docs/BENCHMARK.md)：测量完整 `Infer`，生成 JSON/CSV 报告。
 
-业务应用通过 `find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)` 、`COMPONENTS BEVFusionDet` 或 `COMPONENTS GRAE3DMOT` 选择真实后端，并链接 `Perception::perception`。示例见 `examples/minimal_centerpoint/` 、`examples/bevfusion_det/` 和 `examples/grae_3dmot/`。
+业务应用通过 `find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)` 、`COMPONENTS BEVFusionDet` 或 `COMPONENTS GRAE3DMOT` 选择真实后端，并链接 `Perception::perception`。示例见 `examples/minimal_centerpoint/` 、`examples/minimal_bevfusion_det/` 和 `examples/grae_3dmot/`。
 
 ## 开发与验证
 

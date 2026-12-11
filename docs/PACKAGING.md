@@ -1,6 +1,6 @@
 # DEB 打包和发布
 
-DEB 在目标平台本机编译，生成 `perception-sdk_0.3.0-1_<arch>.deb`（SDK 版本由根 CMakeLists.txt 决定，`DEB_REVISION` 默认 1）。只支持真实后端，不支持 Mock 或 no-backend 的正式打包。
+DEB 在目标平台本机编译，生成 `perception-sdk_0.3.0-1_<arch>.deb`（SDK 版本由根 CMakeLists.txt 决定，`DEB_REVISION` 默认 1）。至少包含一个真实检测器；不支持 Mock、no-backend 或 GRAE-only 的正式 DEB 打包。
 
 ## 构建 DEB
 
@@ -47,28 +47,26 @@ test -f "$LIBDIR/perception-sdk/libspconv.so"
 
 ## 独立已安装消费者验收（BEVFusionDet）
 
-在 **Orin / 目标 GPU** 上先准备兼容的 FP32/FP16 Engine 与 Xtreme1 prepared 帧。以下测试直接读取目标架构 DEB，使用 `dpkg-deb -x` 解包至隔离目录，**不需要 sudo，不覆盖 /usr，也不链接源码树构建产物**。
+在目标 GPU 上准备 V2 模型资产（FP32 或 FP16）与对应 prepared 帧。以下测试直接读取目标架构 DEB，使用 `dpkg-deb -x` 解包至隔离目录，**不需要 sudo，不覆盖 /usr，也不链接源码树构建产物**。
 它从包内 `PerceptionConfig.cmake` 构建两个独立工程，使用 `ldd` 验证加载包内 `libperception`，然后真实推理一帧和按序循环两遍。
 
 ~~~bash
-cd ~/perception-sdk
-DEB=/absolute/path/to/perception-sdk_0.3.0-1_arm64.deb
+DEB=/absolute/path/to/perception-sdk_0.3.0-1_target_arch.deb
 PREPARED=/absolute/path/to/prepared
-MODEL=/absolute/path/to/orin/fp16/model.yaml
-
-# 当前已验证两帧的检测数（6/1），其他模型可省略该参数
+MODEL=/absolute/path/to/v2/model.yaml
 python3 -B tests/installed_bevfusion_det_consumer.py \
   --deb "$DEB" \
   --prepared-dir "$PREPARED" \
   --model-config "$MODEL" \
-  --expected-counts 6,1 \
   --work-dir "$PWD/test_outputs/bevfusion_det/installed-consumer-new"
 ~~~
 
+仅在已有该模型、精度和数据的有效参考计数时使用 `--expected-counts`。V1 历史计数不适用于 V2。
+
 `--work-dir` 必须不存在；报告、cmake 构建日志、ldd 映射和 `verification.json` 保留在该目录。不指定时创建临时目录并在完成后删除。
 也可使用 `--prefix "$HOME/.local/perception-sdk"` 检验普通安装。
-需 CMake、C++17 编译器、`dpkg-deb`（DEB 模式）、Python3/PyYAML、libyaml-cpp-dev、libjpeg-dev，以及正常可加载的 CUDA/TensorRT/libspconv 运行环境。
-必须真正成功加载 Engine 并执行全部帧；缺失模型/设备/库或者任何非零返回都视为失败。CPU CI 只验证新示例可从已安装头文件编译，以及 Mock/no-backend 包拒绝 BEVFusionDet 组件，**不假称执行了 GPU 推理**。
+需 CMake、C++17 编译器、`dpkg-deb`（DEB 模式）、Python3/PyYAML、libyaml-cpp-dev、libjpeg-dev、libpng-dev，以及正常可加载的 CUDA/TensorRT/libspconv 运行环境。
+必须真正成功加载 Engine 并执行全部帧；缺失模型/设备/库或者任何非零返回都视为失败。CPU CI 只验证示例可从已安装头文件编译，以及 Mock/no-backend 包拒绝 BEVFusionDet 组件，**不假称执行了 GPU 推理**。
 
 这属于 **解包后的独立消费者验收**，不等同于 `sudo apt install` 的系统安装验收，也不证明精度/mAP 或长时间稳定性。
 

@@ -1,6 +1,6 @@
 # 公共 C++ API 与行为
 
-源码项目版本为 0.3.0；发布版本以实际 Tag/包版本为准。以 `include/perception/` 的声明为准；数据含义见 [数据标准](DATA_SPEC.md)。真实 Detection-only 的 BEVFusionDet 已接入，GRAE 提供正式 ITracker；联合 Detection+OCC 的 BEVFusion 仍为预留接口。
+以 `include/perception/` 的声明为准；数据含义见 [数据标准](DATA_SPEC.md)。真实后端为 CenterPointVoxel、BEVFusionDet（仅 Detection）与 GRAE-3DMOT；联合 Detection+Occupancy 的 IBEVFusion 为预留接口。
 
 ## 1. 独立执行边界
 
@@ -26,7 +26,7 @@ Status ITracker::Reset();
 
 CenterPointVoxelConfig公开model_config_path、device_id、ego_frame_id、optional score_threshold。路径指向算法manifest，部署YAML中的相对路径相对于部署YAML，直接构造相对路径相对于进程工作目录；manifest资产相对于manifest目录。score_threshold仅覆盖最终分数阈值，不覆盖解码和逐类阈值。不支持的旧manifest需显式转换，不能猜字段。
 
-BEVFusionDetConfig 持有 model_frame_id、ego_frame_id、模型所需相机的静态标定（普通 pinhole 或原生 Float32 矩阵二选一）、禁用相机 ID、max_time_delta_ns、score_threshold（默认 0.3，仅最终输出过滤；模型自身阈值仍生效）与可选诊断目录。它只输出 Detection，接受 Host/HostPinned 的 RGB8 单平面图像和 Float32 点云字段，不支持隐式同步或时序配准。其 V2 model manifest 定义相机槽、类别、Query 和图外参数；Engine 张量端口由私有运行时验证。公开 API/ABI 保持原样。
+BEVFusionDetConfig 持有 model_config_path、device_id、model_frame_id、ego_frame_id、T_ego_from_lidar、静态标定（pinhole 或原生 Float32 矩阵二选一）、禁用相机 ID、max_time_delta_ns、score_threshold（默认 0.3，仅最终过滤）及可选诊断目录。部署 YAML 的 model_config 指向 V2 manifest；相机槽、类别、Query、图外参数均由模型声明，Engine 端口由运行时核对。仅接受符合 [BEVFusionDet 契约](BEVFUSION_DET.md) 的输入。
 
 BEVFusionConfig另有固定cameras与occupancy_memory_type；GRAETrackerConfig有绑定的Object类别表。模型固有输入输出、权重、预处理、网格、类别映射在模型manifest；设备、安装标定、输出位置、已明确支持的阈值属于部署参数。按真实需求增加强类型字段，不设计动态配置字典。
 
@@ -40,11 +40,11 @@ CenterPoint单帧推理不要求位姿，不保留跨帧目标状态；空点云
 
 BEVFusionDet 每次仅提交 DetectionResult，不伪造 OCC 或 velocity。输入校验失败可重试；已提交 GPU 工作后执行失败使该实例进入 InvalidState，DeviceLost 交由宿主恢复。相机和 LiDAR 的两个私有 Stream 在融合前通过 Event 汇合，成功返回已同步完成；不引入跨帧工作。
 
-BEVFusion每次固定Detection+OCC，全部有效才成功。当前按单帧联合模型设计，真实模型是否含时序状态仍待验证，不隐式引入缓存。
+预留 IBEVFusion 契约要求 Detection 与 Occupancy 同时有效才成功；当前无真实实现，不承诺任何时序模型能力。
 
 Tracker成功才提交时刻、历史和ID；可恢复输入错误不消耗时间步，允许修正后重试同一合法时刻或跳过失败帧。非Ok、非InvalidState、非DeviceLost的Update错误必须保留上次成功状态或已经安全回滚。无法保证状态一致则返回InvalidState，后续持续拒绝直到成功Reset/重建。真实定位跳变、回放跳转、时钟切换、数据流变化仍由调用者主动Reset。Reset保留模型配置和工作资源；失败则重建。
 
-这些约束不规定算法的轨迹保留、匹配或输出筛选。GRAE 要求每帧有效 EgoPose、匹配的 Ego 输入 Header 和严格递增的时间；未知速度保留 nullopt。参考系改变需 Reset。公开输出回到当前 Ego，无法表示为 upright yaw 的倾斜预测框返回 UnsupportedFormat，并保留状态和旧结果；修正后可重试同一时刻。Reset 后 ID 从 1 开始，健康 Runtime 无需重载；不可恢复 Runtime 错误需重新创建。真实数据跟踪精度仍待验证。
+这些约束不规定算法的轨迹保留、匹配或输出筛选。GRAE 要求每帧有效 EgoPose、匹配的 Ego 输入 Header 和严格递增的时间；未知速度保留 nullopt。参考系改变需 Reset。公开输出回到当前 Ego，无法表示为 upright yaw 的倾斜预测框返回 UnsupportedFormat，并保留状态和旧结果；修正后可重试同一时刻。Reset 后 ID 从 1 开始，健康 Runtime 无需重载；不可恢复 Runtime 错误需重新创建。
 
 ## 4. 错误码
 
@@ -77,7 +77,7 @@ message供诊断，程序不解析文本。具体执行中发生致命设备错�
 
 Mock与真实后端互斥，安装目录分离。Mock需显式PERCEPTION_BUILD_MOCK和消费者PERCEPTION_ACCEPT_MOCK；生产工厂没有自动Mockfallback。真实 CenterPoint 消费者使用 `find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)`；BEVFusionDet 使用 `COMPONENTS BEVFusionDet`；GRAE 使用 `COMPONENTS GRAE3DMOT`。真实组件请求拒绝 Mock/no-backend 包。该组件是构建能力声明，不替代动态依赖及模型加载检查。
 
-CenterPointVoxel、BEVFusionDet 和 GRAE 均为真实后端，可选择单独或共同编译；Orin 已完成 BEVFusionDet 两帧真实推理烟测。独立的仅 BEVFusionDet DEB 路径需要目标机再验证。正式 BEVFusion 工厂继续返回 NotSupported。GRAE 默认关闭，关闭时其工厂返回 NotSupported。只有同时关闭 CenterPoint、BEVFusionDet 与 GRAE 才属于 no-backend 构建，不提供 CPU 检测算法。严格数值/标注精度和长期质量验收仍见 [验证记录](VALIDATION.md)。
+三个真实后端可单独或组合构建；未启用的工厂返回 NotSupported。GRAE 默认关闭；非 Mock 构建中三个真实后端均关闭时为 no-backend，不提供 CPU 推理后端。平台、精度和安装验收见 [验证记录](VALIDATION.md)。
 
 MockCenterPoint接受mock://centerpoint_voxel，非空XYZ点云返回固定car；MockFusion固定输出人工Detection+2×3×4 OCC；MockTracker仅按同类同中心生成测试ID。测试类别不是正式模型类别，不验证模型精度或实际自车坐标转换。
 
@@ -107,4 +107,4 @@ const char* build = perception::GetBuildInfo();
 
 两个接口均为 noexcept，返回实际加载共享库中的只读字符串，有效至该库卸载。GetVersion 返回 SDK 版本（如 0.3.0），GetBuildInfo 返回构建时元数据。字段与命令行查询见 [DEB 打包与版本](PACKAGING.md)。
 
-真实算法的模型契约及使用方法见 [CenterPoint](CENTERPOINT_VOXEL.md) 与 [BEVFusionDet](BEVFUSION_DET.md)。发布范围见 [验证状态](VALIDATION.md)。
+真实算法的模型契约见 [CenterPoint](CENTERPOINT_VOXEL.md)、[BEVFusionDet](BEVFUSION_DET.md) 与 [GRAE](GRAE_3DMOT.md)。发布范围见 [验证状态](VALIDATION.md)。

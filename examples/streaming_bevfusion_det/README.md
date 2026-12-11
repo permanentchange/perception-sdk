@@ -17,6 +17,8 @@
 
 ## 构建及运行
 
+要求真实 BEVFusionDet 组件、V2 部署资产以及 yaml-cpp、libjpeg、libpng 开发包。
+
 ~~~bash
 PERCEPTION_DIR="$HOME/.local/perception-sdk/lib/cmake/Perception"
 cmake -S examples/streaming_bevfusion_det -B build/streaming-bevfusion-consumer \
@@ -41,4 +43,4 @@ PREPARED=/absolute/path/to/prepared
 - 不在帧循环中构建模型或读取模型配置
 - 示范程序如果丢弃任何帧则最终返回非零，便于自动化验收发现问题；Ctrl-C 正常退出
 
-详细数据内存和坐标约定见 `docs/DATA_SPEC.md`、`docs/API_SPEC.md`。
+详细约定见 [数据](../../docs/DATA_SPEC.md)、[API](../../docs/API_SPEC.md) 与 [BEVFusionDet](../../docs/BEVFUSION_DET.md)。

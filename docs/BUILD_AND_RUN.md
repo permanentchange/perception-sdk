@@ -1,6 +1,6 @@
 # 构建与安装
 
-SDK 要求 CMake 3.22+、C++17、Ubuntu 22.04。检测器使用 CUDA、TensorRT、libspconv（仓库 `third_party/libspconv`）、Protobuf/protoc、yaml-cpp；BEVFusionDet 另需 Eigen3。GRAE-only 只需 CUDA Runtime 开发包、TensorRT 10.3+ 和 yaml-cpp，不启用 CUDA 编译语言，也不需要检测器专用依赖。JPEG 示例/读取器测试另需 libjpeg-dev。SDK 不自动安装 GPU 驱动、TensorRT 或模型。
+SDK 要求 CMake 3.22+、C++17、Ubuntu 22.04。检测器使用 CUDA、TensorRT、libspconv（仓库 `third_party/libspconv`）、Protobuf/protoc、yaml-cpp；BEVFusionDet 另需 Eigen3。GRAE-only 只需 CUDA Runtime 开发包、TensorRT 10.3+ 和 yaml-cpp，不启用 CUDA 编译语言，也不需要检测器专用依赖。BEVFusionDet 文件读取示例/测试另需 libjpeg-dev、libpng-dev；生产推理库不依赖这两项。SDK 不自动安装 GPU 驱动、TensorRT 或模型。
 
 ## 平台配置
 
@@ -10,7 +10,7 @@ SDK 要求 CMake 3.22+、C++17、Ubuntu 22.04。检测器使用 CUDA、TensorRT�
 | TensorRT | 10.3.x | 10.3.x |
 | GPU 架构 | SM89（按设备调整） | SM87 |
 | 内置 libspconv | `x86_64_cuda12.8` | `aarch64_cuda12.8`（在 CUDA 12.6 环境已使用） |
-| 系统依赖 | libyaml-cpp-dev、libprotobuf-dev、protobuf-compiler、libeigen3-dev、libjpeg-dev | 同左 |
+| 系统依赖 | libyaml-cpp-dev、libprotobuf-dev、protobuf-compiler、libeigen3-dev、libjpeg-dev、libpng-dev | 同左 |
 
 其他 CUDA/TensorRT 组合须自行匹配依赖并验证，不能仅凭编译通过推断 Engine 兼容。BEVFusionDet 要求 TensorRT 10.3+（主版本 10）；不同 GPU / TensorRT 部署应重新构建 Engine。
 
@@ -26,7 +26,7 @@ bash install_orin.sh --check-only
 bash install_orin.sh
 ~~~
 
-两个真实后端默认均为 ON。只需要一个时：
+平台脚本默认启用两个检测器；GRAE 通过独立 CMake 选项启用。只需要一个时：
 
 ~~~bash
 PERCEPTION_ENABLE_BEVFUSION_DET=OFF bash install_orin.sh
@@ -48,7 +48,7 @@ PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF bash install_orin.sh
 | 公共合约、CPU 模块测试 | BUILD_TESTING=ON；不把测试所用的禁用算法链接进正式 SDK |
 | GPU 测试 | BUILD_TESTING=ON 且对应后端启用 |
 
-`centerpoint_core` 仅在真实 CenterPoint、Mock 或测试需要时编译；`grae_3dmot_cpu` 仅在真实 GRAE 或测试时编译；`bevfusion_det_ops` 在真实 BEV 或有 Eigen3 的测试构建中编译一次。三项 BEV CPU 测试 contract/ops/reference 不依赖 CUDA/TensorRT；缺少 Eigen3 时 CMake 明确报告未构建。YAML/图像读取器测试依赖 yaml-cpp/JPEG，缺少时同样报告。CPU CI 安装这些依赖并检查测试实际注册。
+`centerpoint_core` 仅在真实 CenterPoint、Mock 或测试需要时编译；`grae_3dmot_cpu` 仅在真实 GRAE 或测试时编译；`bevfusion_det_ops` 在真实 BEV 或有 Eigen3 的测试构建中编译一次。BEV CPU 测试 contract/ops/reference/v2 不依赖 CUDA/TensorRT；缺少 Eigen3 时 CMake 报告未构建。YAML/图像读取器测试依赖 yaml-cpp/JPEG/PNG，缺少时同样报告。CPU CI 安装这些依赖并检查测试实际注册。
 
 只交付正式产物时显式关闭开发选项，例如 GRAE-only：
 
@@ -62,7 +62,7 @@ cmake --build build/production-grae -j4
 cmake --install build/production-grae --prefix "$HOME/.local/perception-grae"
 ~~~
 
-这一路径不查找 Python、JPEG、Protobuf 或 libspconv，不构建 probe、测试或示例。启用检测器时仍需要其自身依赖，关闭开发选项不会移除算法必需组件。安装脚本行为和 DEB 策略不变。重新配置旧构建不会删除过去生成的可执行文件；判断当前目标应查看新配置的 target graph，生产验收使用独立目录。
+这一路径不查找 Python、JPEG、PNG、Protobuf 或 libspconv，不构建 probe、测试或示例。启用检测器时仍需要其自身依赖，关闭开发选项不会移除算法必需组件。安装脚本与 DEB 至少要求一个真实检测器。重新配置旧构建不会删除过去生成的可执行文件；判断当前目标应查看新配置的 target graph，生产验收使用独立目录。
 
 ## 验证构建
 
@@ -98,7 +98,7 @@ ctest --test-dir build-empty --output-on-failure
 工具按用途和额外依赖分类见 [工具导航](../tools/README.md)。
 
 - CenterPoint：`tools/convert_centerpoint_model.py` 为已验证的 v8.0 导出生成独立部署包（需指定模型坐标假设和目标机 `trtexec`）。PCD/BIN 示例与模型约束见 [CenterPoint](CENTERPOINT_VOXEL.md)。
-- BEVFusionDet：在目标 GPU 上构建三个 TensorRT Engine、保留 SparseEncoder ONNX，准备五路相机标定后运行，见 [BEVFusionDet](BEVFUSION_DET.md)。
+- BEVFusionDet：在目标 GPU 上构建三个 TensorRT Engine、保留 SparseEncoder ONNX，使用完整 V2 源包、按模型槽位配置真实标定后运行，见 [BEVFusionDet](BEVFUSION_DET.md)。
 - 普通安装只提供 SDK 库、头文件、CMake 配置及版本查询；示例和 Python 工具保留在源码树，不随 DEB 安装。
 
 应用端 CMake：
@@ -108,6 +108,6 @@ find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)
 target_link_libraries(your_app PRIVATE Perception::perception)
 ~~~
 
-将 `CenterPointVoxel` 改为 `BEVFusionDet` 或 `GRAE3DMOT` 即可请求对应真实组件。独立示例见 `examples/minimal_centerpoint/` 和 `examples/consumer/`。
+将 `CenterPointVoxel` 改为 `BEVFusionDet` 或 `GRAE3DMOT` 即可请求对应真实组件。独立示例与安装消费检查见 [Examples](../examples/README.md)。
 
 发布前应在**干净构建目录**重新运行所选后端测试、目标 Engine 推理、外部消费者和安装检查，不能把旧构建目录里运行的测试当作最新提交的验证。DEB 部署见 [打包](PACKAGING.md)，验收边界见 [验证状态](VALIDATION.md)。

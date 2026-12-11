@@ -14,7 +14,7 @@ build/grae/grae_3dmot_demo models/grae_3dmot/deployment.example.yaml
 
 ```bash
 # 此环境变量也供链接器定位 SDK 的间接 TensorRT 动态依赖
-export TRT_ROOT="$HOME/TensorRT-10.3.0.26/targets/x86_64-linux-gnu"
+export TRT_ROOT=/path/to/TensorRT/targets/x86_64-linux-gnu
 export LD_LIBRARY_PATH="$TRT_ROOT/lib:/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 # 安装到单独前缀，避免覆盖其他 SDK 安装
 cmake --install build/grae --prefix "$PWD/build/grae-install"

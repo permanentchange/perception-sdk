@@ -37,14 +37,14 @@ ldd build/minimal_centerpoint | grep libperception
 
 ~~~bash
 ./build/minimal_centerpoint \
-    "$HOME/perception_models/centerpoint_v8/deployment.yaml" \
+    /absolute/path/to/deployment.yaml \
     /absolute/path/to/points.xyzih.bin \
-    1788072717489226559
+    0
 ~~~
 
 参数：deployment.yaml points.bin [timestamp_ns]；时间戳可省略（默认 0），单帧 sequence_id 为 0。
 
-BIN 必须为小端、交错 Float32 XYZIH：`[x,y,z,intensity,has_intensity]`，每点 20 字节，已在 Ego 坐标。程序不读 PCD、不猜字段或转换坐标/强度。输出类别表、帧信息、检测框和可选速度；当前 v8.0 速度为 unavailable。
+BIN 必须为小端、交错 Float32 XYZIH：`[x,y,z,intensity,has_intensity]`，每点 20 字节，已在 Ego 坐标。程序不读 PCD、不猜字段或转换坐标/强度。输出类别表、帧信息、检测框和可选速度；v8.0 示例速度为 unavailable。
 
 退出码：0 推理成功（包括空检测）；1 输入、配置、模型或推理失败；2 参数数量错误。
 

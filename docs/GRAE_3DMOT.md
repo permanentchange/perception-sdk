@@ -2,7 +2,7 @@
 
 启用 `PERCEPTION_ENABLE_GRAE_3DMOT=ON` 后，通过正式 `LoadGRAETrackerConfig → CreateGRAETracker → ITracker::Update → TrackingResult` 连续跟踪；`Reset` 开始新生命周期。关闭时真实工厂返回 `NotSupported`，不回退 Mock。同实例串行调用、所有权和错误契约见 [API](API_SPEC.md)，坐标及公共数据定义见 [DATA_SPEC](DATA_SPEC.md)。
 
-模型依据 [官方固定提交 63def8b](https://github.com/altkddhfcjs/GRAE-3DMOT/tree/63def8bde5e199a4e77fdf4fab76a4b3511fe132) 的 `trainer/predictor.py`、数据转换与模型实现。当前使用已有 TensorRT 10.3 FP16 mixed Engine，外部 I/O 全部 FP32。资产独立于源码，当前部署不需要重新导出 ONNX 或重建 Engine。
+模型依据 [官方固定提交 63def8b](https://github.com/altkddhfcjs/GRAE-3DMOT/tree/63def8bde5e199a4e77fdf4fab76a4b3511fe132) 的 `trainer/predictor.py`、数据转换与模型实现。已验证的模型资产为 TensorRT 10.3 FP16 mixed Engine，外部 I/O 全部 FP32。资产独立于源码；匹配部署环境的 Engine 可直接使用。
 
 ## 模型与配置
 
@@ -90,13 +90,13 @@ Runtime 是 GPU 执行健康状态的唯一来源。Engine 异常路径在借用
 
 Reset 直接检查 Runtime 状态，健康时清空轨迹、时间、参考系、历史 Feature，ID 从 1 开始，不重载 Engine。多个实例互不共享状态。
 
-## 资产与构建（SmartCudaa 同样适用）
+## 资产与构建
 
 从仓库根目录执行。Engine、checkpoint、ONNX 和 reference 不进入 Git。下面的 `assets` 目录已被忽略，软链接仅建立一次，不覆盖已有文件。
 
 ```bash
-export GRAE_ASSETS="$HOME/workspace/openmmlab/grae-deploy/artifacts"
-export TRT_ROOT="$HOME/TensorRT-10.3.0.26/targets/x86_64-linux-gnu"
+export GRAE_ASSETS=/path/to/grae_assets
+export TRT_ROOT=/path/to/TensorRT/targets/x86_64-linux-gnu
 export LD_LIBRARY_PATH="$TRT_ROOT/lib:/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 mkdir -p models/grae_3dmot/assets
 test -e models/grae_3dmot/assets/grae_spatial.engine || \
@@ -143,6 +143,4 @@ Suite 检查 n1_m1 → n64_m48 → n1_m1、三个推理入口、空输入/首帧
 
 ## 验证范围与限制
 
-当前实测状态、平台、源码提交与数据来源统一见 [VALIDATION](VALIDATION.md)。历史开发阶段记录保留于 Git：Runtime `78229b4`、Geometry `d30b81a`、内部跟踪 `f235303`、公共 Tracker `5377844`、真实检测链路 `0351c76`、第一批契约维护 `04d7f89`；这些记录不替代当前提交的实测。
-
-尚未验收移动自车下的倾斜预测框输出策略、真实 MOT 指标、模型数值精度、长时稳定性、致命设备故障恢复或 Orin GRAE 部署。不把静止自车烟测、ID 延续、CPU 错误分类测试解释为上述验收。
+平台、模型、数值、移动自车及长时验收状态统一见 [VALIDATION](VALIDATION.md)。静止自车烟测、ID 延续、CPU 错误分类测试不代表生产质量验收。

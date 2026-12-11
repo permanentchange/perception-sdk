@@ -1,6 +1,6 @@
 # 公共数据标准
 
-版本：0.3.0。声明见 `include/perception/types/`。本文定义数据表达；BEVFusion 与 GRAE 的模型语义仍需实测。
+声明见 `include/perception/types/`。本文定义公共数据表达，不保证每种算法支持所有格式；实际模型约束见各算法文档。Occupancy 与联合输出为预留接口，当前没有真实 OCC 后端。
 
 ## 1. 时间、参考系与基础几何
 
@@ -38,7 +38,7 @@ ImageView：camera_id、实际采集 timestamp_ns、width/height、pixel_format�
 
 NV12 必须明确 BT601/BT709 和 Limited/Full；YuvColorInfo 默认 Unspecified，不作为有效颜色描述。是否支持由具体算法决定，Mock 仅支持 RGB8/BGR8。
 
-CameraCalibration 在创建使用该数据类型的融合检测器时提供：camera_id、校准图像尺寸、fx/fy/cx/cy、T_ego_from_camera。首版以校正针孔图像为基线；图像几何必须对应内参，Resize/Crop等模型预处理由算法更新投影参数。畸变图像支持及校正责任须在实际接入前确认，不能静默当针孔。标定改变重新创建实例。
+CameraCalibration 在创建使用该数据类型的融合检测器时提供：camera_id、校准图像尺寸、fx/fy/cx/cy、T_ego_from_camera。使用校正针孔图像；图像几何必须对应内参，Resize/Crop等模型预处理由算法更新投影参数。畸变图像支持及校正责任须在实际接入前确认，不能静默当针孔。标定改变重新创建实例。
 
 FrameContext 包含 FrameHeader、可选 EgoPose、camera_alignments。EgoPose 为参考时刻的 T_reference_from_ego 与 reference_frame_id；缺失不用单位变换冒充静止。CameraAlignment 按camera_id映射，源时刻取图像曝光时刻，目标时刻取context参考时刻。没有时序对齐变换时，只允许在模型接受的同步误差内使用静态外参。上游负责同步/插值/定位，SDK不提供位姿服务。
 
@@ -61,14 +61,14 @@ OccupancyResult 为header、origin、voxel_size、size_x/y/z、拥有式Buffer l
 index = (ix * size_y + iy) * size_z + iz
 center = origin + (index_xyz + 0.5) * voxel_size
 ```
-各轴范围为 `[origin, origin+size*voxel_size)`，尺寸与分辨率为正且有限。范围由模型确定。首版不输出logits、置信度、flow或实例ID。
+各轴范围为 `[origin, origin+size*voxel_size)`，尺寸与分辨率为正且有限。范围由模型确定。公共类型不包含 logits、置信度、flow 或实例 ID。
 
-TrackedObject 为track_id、Box3D、class_id、score、可选velocity。ID作用域为单实例一次创建/Reset之后的连续运行段，同段内不复用给不同轨迹、不在同帧重复；不保证跨Reset/设备唯一。score由算法定义且有限，不统一解释为概率。输出哪些轨迹、保留/删除/关联完全由算法决定。暂不暴露observed、内部age、滤波状态或历史轨迹。
+TrackedObject 为track_id、Box3D、class_id、score、可选velocity。ID作用域为单实例一次创建/Reset之后的连续运行段，同段内不复用给不同轨迹、不在同帧重复；不保证跨Reset/设备唯一。score由算法定义且有限，不统一解释为概率。输出哪些轨迹、保留/删除/关联完全由算法决定。公共类型不暴露 observed、内部 age、滤波状态或历史轨迹。
 
 ## 7. 联合输出
 
 BEVFusionResult 包含 DetectionResult 和 OccupancyResult。两项header与FrameBundle参考时刻/序列号/Ego标识一致。每次固定同时输出，任一失败整次不可用，不能发布部分成功。空Detection不代表OCC失败。
 
-CenterPoint 输出header等于点云header；GRAE输入Detection与Context的header须一致。Tracking不依赖OCC；不自动在CenterPoint与BEVFusion之间切换。更换类别绑定或真正改变参考系时按API重建/Reset。
+CenterPoint 输出header等于点云header；GRAE输入Detection与Context的header须一致。Tracking 不依赖 OCC；SDK 不自动切换检测器。更换类别绑定或真正改变参考系时按API重建/Reset。
 
-具体模型约束见 [CenterPoint 模型契约](CENTERPOINT_VOXEL.md)，实测范围见 [验证记录](VALIDATION.md)。
+具体约束见 [CenterPoint](CENTERPOINT_VOXEL.md)、[BEVFusionDet](BEVFUSION_DET.md)、[GRAE](GRAE_3DMOT.md)，实测范围见 [验证记录](VALIDATION.md)。
