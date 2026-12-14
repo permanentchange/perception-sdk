@@ -2,6 +2,14 @@
 
 源码版本 0.3.0。此处记录实测证据，不等同于正式发布验收。PASS、FAIL、SKIP、NOT RUN 分别记录；历史提交通过不代表当前源码或模型通过。
 
+## 构建与交付契约：2026-12-14
+
+- CPU 安装流程夹具：PASS。两个平台入口的七种非空组合共 14 个预检/配置/安装用例；同时验证默认开关、GRAE-only 打包 staging、非法选项、缺失稀疏依赖和 TensorRT 版本约束。
+- CPU ELF/CPack 夹具：PASS。七种后端组合均生成并解包 DEB，核对依赖、RUNPATH、libspconv 字节一致性及安装组件选择；无 SONAME、错误 SONAME、绝对 DT_NEEDED 和 GRAE-only 意外检测器依赖的回归检查通过。
+- 以上使用真实主机 CMake/CPack 与合成库/路径，不是实际 CUDA 后端构建或推理。目标 x86_64/Orin 的新交付流程、各组合真实 DEB/apt 安装及模型推理：NOT RUN。
+
+此前 [6210d674](https://github.com/permanentchange/perception-sdk/commit/6210d6745f7b4ca148ed480beb9c02a6447748c7) 的 [CPU contracts #65](https://github.com/permanentchange/perception-sdk/actions/runs/49226198973) 为 PASS；不能代替本次提交的 CI。
+
 ## GRAE-only 回归：2026-12-14
 
 维护者提供的实机日志对应 [dd91103](https://github.com/permanentchange/perception-sdk/commit/dd91103036d11de425195889ca2f37a33d6bdad2)。x86_64、GCC 11.4.0、Release、CUDA 12.8.61、TensorRT 头文件 10.3.0.26；仅启用真实 GRAE 后端，复用既有 SM89 FP16 Spatial/Temporal Engine 和参考数据。版本工具报告 Git tree dirty；测试前 Git 状态仅列出未跟踪的示例脚本，非干净源码发布验收。

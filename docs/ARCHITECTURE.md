@@ -71,6 +71,6 @@ GRAE 的 Geometry/Features/Association/TrackManager 与 GPU Runtime 分离。Pip
 
 ## 构建与验证
 
-真实后端按需独立或组合构建，Mock/no-backend 与真实执行隔离，缺失后端返回 NotSupported。GRAE-only 不依赖检测器专用 libspconv/Protobuf；生产构建关闭测试和示例，不构建 probe/reference 或未使用的算法 core。安装包仅交付公共头文件、库、CMake 配置、版本查询及所需第三方运行资产。
+真实后端地位平等，按需独立或组合构建、普通安装和 DEB 打包；Mock/no-backend 与真实执行隔离，缺失后端返回 NotSupported。依赖随启用的算法选择：GRAE-only 不需要 NVCC、libspconv/Protobuf 或 nvinfer_plugin。生产构建关闭测试和示例，不构建 probe/reference 或未使用的算法 core。安装包仅交付公共头文件、库、CMake 配置、版本查询及实际所需第三方运行资产。
 
 [构建](BUILD_AND_RUN.md) 定义依赖与选项，[打包](PACKAGING.md) 定义交付方式，[验证状态](VALIDATION.md) 记录实测范围。编译、模块正确性、真实输入、安装、标注精度、性能及长时稳定性分别验收。

@@ -134,15 +134,16 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 self.assertEqual(targets, expected)
 
     @unittest.skipUnless(shutil.which("cmake"), "CMake unavailable")
-    def test_deb_rejects_packages_without_a_real_detector(self):
+    def test_deb_rejects_packages_without_a_real_backend(self):
         with tempfile.TemporaryDirectory() as directory:
             for mock in (False, True):
                 result = subprocess.run(["cmake", "-S", str(ROOT), "-B", str(Path(directory) / str(mock)),
-                    "-DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF", "-DPERCEPTION_ENABLE_DEB=ON",
+                    "-DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF", "-DPERCEPTION_ENABLE_BEVFUSION_DET=OFF",
+                    "-DPERCEPTION_ENABLE_GRAE_3DMOT=OFF", "-DPERCEPTION_ENABLE_DEB=ON",
                     "-DPERCEPTION_BUILD_MOCK=" + ("ON" if mock else "OFF")],
                     text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("DEB packaging requires at least one real detector backend", result.stdout)
+                self.assertIn("DEB packaging requires at least one real backend", result.stdout)
 
 
 if __name__ == "__main__":

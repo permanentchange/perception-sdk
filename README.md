@@ -13,7 +13,7 @@ BEVFusionDet 为 **Detection-only**，不伪造 OCC 或速度；三个真实后�
 
 ## 安装与构建
 
-在目标平台配置匹配的 CUDA、TensorRT、Protobuf 和 yaml-cpp 后：
+在目标平台配置匹配的 CUDA、TensorRT 和 yaml-cpp，并按所选后端准备额外依赖后：
 
 ~~~bash
 # x86_64
@@ -25,14 +25,14 @@ bash install_orin.sh --check-only
 bash install_orin.sh
 ~~~
 
-安装脚本默认启用两个检测器后端。GRAE 默认关闭，按 [GRAE 文档](docs/GRAE_3DMOT.md) 使用 CMake 单独启用。检测器可按需选择其中一种：
+两个平台脚本均支持三个真实后端的任意非空组合，默认启用 CenterPointVoxel、BEVFusionDet，GRAE 默认关闭。仅安装 GRAE 的示例：
 
 ~~~bash
-PERCEPTION_ENABLE_BEVFUSION_DET=OFF bash install_orin.sh
-PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF bash install_orin.sh
+PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF PERCEPTION_ENABLE_BEVFUSION_DET=OFF \
+  PERCEPTION_ENABLE_GRAE_3DMOT=ON bash install_x86_64.sh
 ~~~
 
-两项不能同时关闭。普通安装默认位于 `~/.local/perception-sdk`，安装后可执行：
+Orin 使用相同选项。仅交付生产库可设置 `BUILD_TESTING=OFF PERCEPTION_BUILD_EXAMPLES=OFF`；GRAE-only 不需要 NVCC、libspconv 或 Protobuf。普通安装默认位于 `~/.local/perception-sdk`，安装后可执行：
 
 ~~~bash
 source "$HOME/.local/perception-sdk/env.sh"

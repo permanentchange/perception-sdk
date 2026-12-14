@@ -22,8 +22,9 @@ option(PERCEPTION_ENABLE_DEB "Enable native DEB packaging for the real backend" 
 set(PERCEPTION_DEB_REVISION "1" CACHE STRING "Debian package revision")
 set(PERCEPTION_DEB_MAINTAINER "Perception SDK maintainers" CACHE STRING "Debian package maintainer")
 if(PERCEPTION_ENABLE_DEB AND (PERCEPTION_BUILD_MOCK OR
-    (NOT PERCEPTION_ENABLE_CENTERPOINT_VOXEL AND NOT PERCEPTION_ENABLE_BEVFUSION_DET)))
-    message(FATAL_ERROR "DEB packaging requires at least one real detector backend")
+    (NOT PERCEPTION_ENABLE_CENTERPOINT_VOXEL AND NOT PERCEPTION_ENABLE_BEVFUSION_DET AND
+     NOT PERCEPTION_ENABLE_GRAE_3DMOT)))
+    message(FATAL_ERROR "DEB packaging requires at least one real backend")
 endif()
 if(PERCEPTION_BUILD_MOCK AND PERCEPTION_ENABLE_CENTERPOINT_VOXEL)
     message(FATAL_ERROR "Mock and real backends must use separate build/install directories")

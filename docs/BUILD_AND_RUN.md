@@ -10,9 +10,9 @@ SDK 要求 CMake 3.22+、C++17、Ubuntu 22.04。检测器使用 CUDA、TensorRT�
 | TensorRT | 10.3.x | 10.3.x |
 | GPU 架构 | SM89（按设备调整） | SM87 |
 | 内置 libspconv | `x86_64_cuda12.8` | `aarch64_cuda12.8`（在 CUDA 12.6 环境已使用） |
-| 系统依赖 | libyaml-cpp-dev、libprotobuf-dev、protobuf-compiler、libeigen3-dev、libjpeg-dev、libpng-dev | 同左 |
+| 系统依赖 | libyaml-cpp-dev；检测器另需 libprotobuf-dev、protobuf-compiler；BEVFusionDet 另需 libeigen3-dev | 同左 |
 
-其他 CUDA/TensorRT 组合须自行匹配依赖并验证，不能仅凭编译通过推断 Engine 兼容。BEVFusionDet 要求 TensorRT 10.3+（主版本 10）；不同 GPU / TensorRT 部署应重新构建 Engine。
+其他 CUDA/TensorRT 组合须自行匹配依赖并验证，不能仅凭编译通过推断 Engine 兼容。BEVFusionDet 和 GRAE 要求 TensorRT 10.3+（主版本 10）；不同 GPU / TensorRT 部署应重新构建 Engine。开发测试和 BEVFusionDet 文件读取示例另按需安装 libjpeg-dev、libpng-dev；启用检测跟踪联合示例的测试需 Python3。
 
 推荐使用相应平台脚本，在**目标机器**执行：
 
@@ -26,16 +26,27 @@ bash install_orin.sh --check-only
 bash install_orin.sh
 ~~~
 
-平台脚本默认启用两个检测器；GRAE 通过独立 CMake 选项启用。只需要一个时：
+三个真实后端均可独立选择，两个平台脚本使用同一安装流程：
+
+| 环境变量 / CMake 开关 | 平台脚本默认值 |
+|---|---|
+| PERCEPTION_ENABLE_CENTERPOINT_VOXEL | ON |
+| PERCEPTION_ENABLE_BEVFUSION_DET | ON |
+| PERCEPTION_ENABLE_GRAE_3DMOT | OFF |
+| BUILD_TESTING | ON |
+| PERCEPTION_BUILD_EXAMPLES | ON |
+
+所有开关接受 ON/OFF，三个真实后端至少启用一个；支持任意非空组合。以下示例只启用 GRAE 并构建生产库：
 
 ~~~bash
-PERCEPTION_ENABLE_BEVFUSION_DET=OFF bash install_orin.sh
-PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF bash install_orin.sh
+PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF PERCEPTION_ENABLE_BEVFUSION_DET=OFF \
+  PERCEPTION_ENABLE_GRAE_3DMOT=ON BUILD_TESTING=OFF PERCEPTION_BUILD_EXAMPLES=OFF \
+  INSTALL_PREFIX="$HOME/.local/perception-grae" bash install_x86_64.sh
 ~~~
 
-`PERCEPTION_ENABLE_CENTERPOINT_VOXEL` 与 `PERCEPTION_ENABLE_BEVFUSION_DET` 均可为 ON/OFF，不得同时 OFF；同样适用于 x86_64 脚本和 `--package`。`--check-only` 不会构建或安装。
+Orin 使用相同选项。所有组合均支持 `--package`；`--check-only` 仅做路径和版本预检，不创建构建目录或安装文件。实际 CUDA Runtime 开发包、TensorRT、yaml-cpp 等依赖仍由 CMake 校验。
 
-常用环境变量：`CUDA_ROOT`、`TRT_ROOT`、`TRT_INCLUDE`、`TRT_LIB`、`SPCONV_LIBRARY`、`GPU_ARCH`、`BUILD_DIR`、`INSTALL_PREFIX`、`JOBS`。运行 `--help` 查看入口，脚本输出实际构建目录与所选依赖；不应复用不同 TensorRT 配置的旧 CMake 缓存。默认安装前缀为 `~/.local/perception-sdk`。
+常用环境变量：`CUDA_ROOT`、`TRT_ROOT`、`TRT_INCLUDE`、`TRT_LIB`、`BUILD_DIR`、`INSTALL_PREFIX`、`JOBS`；`SPCONV_LIBRARY`、`GPU_ARCH` 及 Protobuf 路径仅在启用检测器时使用。不同后端组合或 TensorRT 配置使用独立构建目录和安装前缀，避免旧 CMake 缓存或已安装产物混入。默认安装前缀为 `~/.local/perception-sdk`。
 
 ## 生产与开发目标
 
@@ -62,11 +73,11 @@ cmake --build build/production-grae -j4
 cmake --install build/production-grae --prefix "$HOME/.local/perception-grae"
 ~~~
 
-这一路径不查找 Python、JPEG、PNG、Protobuf 或 libspconv，不构建 probe、测试或示例。启用检测器时仍需要其自身依赖，关闭开发选项不会移除算法必需组件。安装脚本与 DEB 至少要求一个真实检测器。重新配置旧构建不会删除过去生成的可执行文件；判断当前目标应查看新配置的 target graph，生产验收使用独立目录。
+这一路径不查找 Python、JPEG、PNG、Protobuf 或 libspconv，不构建 probe、测试或示例；平台脚本设置上述生产选项后同样如此。启用检测器时仍需要其自身依赖。重新配置旧构建不会删除过去生成的可执行文件；生产验收使用独立目录。
 
 ## 验证构建
 
-平台安装脚本只**构建**测试，不自动执行。采用它打印的真实 `BUILD_DIR`：
+启用 BUILD_TESTING 时，平台安装脚本只**构建**测试，不自动执行。采用它打印的真实 `BUILD_DIR`：
 
 ~~~bash
 BUILD_DIR=/absolute/path/to/build-directory
@@ -78,7 +89,7 @@ ctest --test-dir "$BUILD_DIR" --output-on-failure
 python3 -B -m unittest discover -s tests -p 'test_*.py' -v
 ~~~
 
-GPU 测试必须实际通过；返回 77/Skipped 不视为硬件验收通过。Python 测试按需要安装 `python3-numpy`、`python3-pil` 和 `python3-yaml`。CUDA 真实测试至少覆盖 CenterPoint GPU、BEVFusionDet 的图像、体素化、深度和分支调度；CPU 参考与公共 API 测试也应运行。
+GPU 测试必须实际通过；返回 77/Skipped 不视为硬件验收通过。Python 测试按需要安装 `python3-numpy`、`python3-pil` 和 `python3-yaml`。CUDA 真实测试覆盖所选后端的算子或模块；GRAE 的真实 GPU 测试须提供模型及参考数据配置，见 [GRAE](GRAE_3DMOT.md)。CPU 参考与公共 API 测试也应运行。
 
 不使用 GPU 的开发者可验证 Mock 和 no-backend，但这些不是可部署检测库：
 
@@ -99,6 +110,7 @@ ctest --test-dir build-empty --output-on-failure
 
 - CenterPoint：`tools/convert_centerpoint_model.py` 为已验证的 v8.0 导出生成独立部署包（需指定模型坐标假设和目标机 `trtexec`）。PCD/BIN 示例与模型约束见 [CenterPoint](CENTERPOINT_VOXEL.md)。
 - BEVFusionDet：在目标 GPU 上构建三个 TensorRT Engine、保留 SparseEncoder ONNX，使用含实际 frustum_axes 的完整源包、按模型槽位配置真实标定后运行；已有 exp20261111 导出产物的顺序操作见 [BEVFusionDet](BEVFUSION_DET.md)。
+- GRAE：独立 Spatial/Temporal Engine 和模型 manifest，按 [GRAE](GRAE_3DMOT.md) 准备模型与参考数据。
 - 普通安装只提供 SDK 库、头文件、CMake 配置及版本查询；示例和 Python 工具保留在源码树，不随 DEB 安装。
 
 应用端 CMake：

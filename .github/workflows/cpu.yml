@@ -60,7 +60,7 @@ jobs:
         run: python3 tests/compare_detections_test.py
       - name: Standalone model package conversion tests
         run: python3 tests/convert_centerpoint_model_test.py
-      - name: Offline DEB dependency contracts
+      - name: Offline DEB packaging and dependency contracts (CPU fixtures)
         run: python3 -B tests/deb_spconv_test.py
       - name: Minimal CenterPoint public API example
         run: |
@@ -112,7 +112,7 @@ jobs:
               -c "$source" -o "$output"
           done
           for kind in mock empty; do
-            for example in minimal_bevfusion_det streaming_bevfusion_det; do
+            for example in minimal_bevfusion_det streaming_bevfusion_det grae_3dmot; do
               log="reject-$example-$kind.log"
               if cmake -S "examples/$example" -B "build-reject-$example-$kind" \
                 -DCMAKE_PREFIX_PATH="$PWD/install-$kind" \
@@ -120,7 +120,11 @@ jobs:
                 cat "$log"
                 exit 1
               fi
-              grep 'does not contain the real BEVFusionDet backend' "$log"
+              if [[ "$example" == grae_3dmot ]]; then
+                grep 'does not contain the real GRAE3DMOT backend' "$log"
+              else
+                grep 'does not contain the real BEVFusionDet backend' "$log"
+              fi
             done
           done
           python3 -B tests/installed_bevfusion_det_consumer.py --help >/dev/null
@@ -150,7 +154,5 @@ jobs:
               cat "deb-reject-$kind.log"
               exit 1
             fi
-            grep 'DEB packaging requires at least one real detector backend' "deb-reject-$kind.log"
+            grep 'DEB packaging requires at least one real backend' "deb-reject-$kind.log"
           done
-      - name: DEB libspconv ELF relocation regression (CPU fixtures)
-        run: python3 tests/deb_spconv_test.py

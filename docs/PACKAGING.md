@@ -1,10 +1,10 @@
 # DEB 打包和发布
 
-DEB 在目标平台本机编译，生成 `perception-sdk_0.3.0-1_<arch>.deb`（SDK 版本由根 CMakeLists.txt 决定，`DEB_REVISION` 默认 1）。至少包含一个真实检测器；不支持 Mock、no-backend 或 GRAE-only 的正式 DEB 打包。
+DEB 在目标平台本机编译，生成 `perception-sdk_0.3.0-1_<arch>.deb`（SDK 版本由根 CMakeLists.txt 决定，`DEB_REVISION` 默认 1）。可包含 CenterPointVoxel、BEVFusionDet、GRAE-3DMOT 的任意非空组合；不支持 Mock 或 no-backend 的正式 DEB 打包。
 
 ## 构建 DEB
 
-在目标平台安装并检查匹配的 CUDA、TensorRT、Protobuf、yaml-cpp、libspconv 等依赖，确保工作树干净：
+在目标平台安装并检查所选后端所需依赖，确保工作树干净：
 
 ~~~bash
 git status --short
@@ -17,7 +17,15 @@ bash install_orin.sh --check-only
 bash install_orin.sh --package
 ~~~
 
-默认包含 CenterPointVoxel 和 BEVFusionDet。可以在上述命令前设置 `PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF` 或 `PERCEPTION_ENABLE_BEVFUSION_DET=OFF` 选择单后端；不能同时关闭。首次发布需要分别验证所承诺的安装组合。
+默认包含 CenterPointVoxel 和 BEVFusionDet；三个独立开关与 [构建指南](BUILD_AND_RUN.md) 一致。以下示例构建 GRAE-only 的生产 DEB：
+
+~~~bash
+PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF PERCEPTION_ENABLE_BEVFUSION_DET=OFF \
+  PERCEPTION_ENABLE_GRAE_3DMOT=ON BUILD_TESTING=OFF PERCEPTION_BUILD_EXAMPLES=OFF \
+  DIST_DIR="$PWD/dist/grae-only" bash install_x86_64.sh --package
+~~~
+
+不同后端组合仍是同一个 SDK 包（同名、同 ABI、不可并行安装），相同版本/修订号/架构的文件名也相同。使用独立 `DIST_DIR` 保留各组合；正式交付应明确所选组件及版本，避免用相同包标识分发不同内容。
 
 脚本使用 `cpack`、`dpkg-deb`、`readelf`，输出到 `dist/`，**不会安装进本机 /usr，不自动运行 CTest，也不会自动上传 Release**。`DIST_DIR`、`DEB_REVISION`、`DEB_MAINTAINER` 可按需设置，正式发布请由维护者提供真实的包维护信息。
 
@@ -32,7 +40,7 @@ sudo apt install "$DEB"
 perception-sdk-version --version
 ~~~
 
-包包括公共头文件、`libperception.so`、CMake `Perception::perception` 目标、版本信息、第三方许可文件和**本机选定的** `libspconv.so`。不包括 CUDA、TensorRT、驱动、Engine、模型、Python 工具或示例。
+所有真实后端组合均交付公共头文件、`libperception.so`、CMake `Perception::perception` 目标、版本信息与第三方许可文件。不包括 CUDA、TensorRT、驱动、Engine、模型、Python 工具或示例。仅启用检测器的包及包含检测器的组合包才复制所选 `libspconv.so`，并声明 `libprotobuf23` 依赖；GRAE-only 不包含这些依赖。所有包依赖 yaml-cpp 及系统 C/C++ 运行库。
 
 在安装环境配置外部 CUDA/TensorRT 运行库后：
 
@@ -40,10 +48,14 @@ perception-sdk-version --version
 LIBDIR="/usr/lib/$(uname -m)-linux-gnu"
 ldd -r "$LIBDIR/libperception.so"
 readelf -d "$LIBDIR/libperception.so"
-test -f "$LIBDIR/perception-sdk/libspconv.so"
 ~~~
 
-`DT_NEEDED` 不应包含绝对路径；`RUNPATH` 应为 `$ORIGIN/perception-sdk:$ORIGIN`。不允许出现 missing library 或 undefined symbol。源码构建测试、安装后的独立 C++ 消费者和真实模型推理需分别验证。
+| 包内真实后端 | libspconv / Protobuf | RUNPATH |
+|---|---|---|
+| 含 CenterPointVoxel 或 BEVFusionDet | 包内 `perception-sdk/libspconv.so`、`libprotobuf23` 依赖 | `$ORIGIN/perception-sdk:$ORIGIN` |
+| 仅 GRAE | 不打包 libspconv，不声明 Protobuf，ELF 不链接检测器专用库 | `$ORIGIN` |
+
+CPack 在 staging 中校验实际 ELF，禁止带路径的 DT_NEEDED、非预期依赖与不符合所选后端的 RUNPATH。安装后不允许出现 missing library 或 undefined symbol。应用通过 CMake `COMPONENTS CenterPointVoxel`、`BEVFusionDet`、`GRAE3DMOT` 请求所需真实后端；缺少组件时拒绝配置。源码构建测试、安装后的独立消费者和真实模型推理分别验收。
 
 ## 独立已安装消费者验收（BEVFusionDet）
 
@@ -69,6 +81,8 @@ python3 -B tests/installed_bevfusion_det_consumer.py \
 必须真正成功加载 Engine 并执行全部帧；缺失模型/设备/库或者任何非零返回都视为失败。CPU CI 只验证示例可从已安装头文件编译，以及 Mock/no-backend 包拒绝 BEVFusionDet 组件，**不假称执行了 GPU 推理**。
 
 这属于 **解包后的独立消费者验收**，不等同于 `sudo apt install` 的系统安装验收，也不证明精度/mAP 或长时间稳定性。
+
+GRAE-only 包也应在隔离解包目录验证实际 ELF 和组件，再使用 [GRAE 独立消费者](../examples/grae_3dmot/README.md) 运行目标 Engine；不以 CPU 合成 ELF 夹具替代真实安装推理。
 
 ## 发布检查
 

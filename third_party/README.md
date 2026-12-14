@@ -16,7 +16,7 @@
 
 仓库内 [libspconv/](libspconv/) 包含配套 include、parser、lib。复制来源提交记录在 [SOURCE_COMMIT](libspconv/SOURCE_COMMIT)（`eaafddcae0ef8d6f0b2eb89bccf4b35be6866fa2`）。当前仓库仅内置 x86_64 / aarch64 的 CUDA 12.8 变体；aarch64 CUDA 12.6 目录为经 Orin 环境使用的 12.8 库软链接。其他 CUDA 版本的预编译库不在本仓库交付，使用者须显式提供并验证兼容的 `SPCONV_LIBRARY`。
 
-默认构建使用仓库内分发包，允许显式指定匹配的其他分发。普通安装保留所选库路径；DEB 只复制当前选定的 libspconv.so，供应商二进制不修改。详见 [构建指南](../docs/BUILD_AND_RUN.md) 和 [DEB 打包](../docs/PACKAGING.md)。
+默认构建使用仓库内分发包，允许显式指定匹配的其他分发。含稀疏后端的普通安装保留所选库路径；相应 DEB 只复制当前选定的 libspconv.so，供应商二进制不修改。GRAE-only 不依赖或打包 libspconv。详见 [构建指南](../docs/BUILD_AND_RUN.md) 和 [DEB 打包](../docs/PACKAGING.md)。
 
 ## 授权
 

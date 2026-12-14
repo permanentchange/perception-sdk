@@ -119,7 +119,7 @@ ctest --test-dir build/grae --output-on-failure
 build/grae/perception-sdk-version --version
 ```
 
-GRAE 默认 OFF；GRAE-only 不启用 CUDA 编译语言、不需要 NVCC 编译 kernel，也不需要 libspconv、Protobuf、Eigen 或 nvinfer_plugin。C++17、CUDA Runtime 开发包、TensorRT 10.3+（major 10）与 yaml-cpp 必需。实际 Engine 必须与部署 GPU 和 TensorRT 兼容。GRAE 与 Mock 同时启用会在 CMake 明确拒绝。
+GRAE 默认 OFF；可通过平台安装脚本或手工 CMake 独立启用，支持普通安装和 DEB，见 [构建](BUILD_AND_RUN.md) 与 [打包](PACKAGING.md)。GRAE-only 生产构建不启用 CUDA 编译语言、不需要 NVCC 编译 kernel，也不需要 libspconv、Protobuf、Eigen 或 nvinfer_plugin。C++17、CUDA Runtime 开发包、TensorRT 10.3+（major 10）与 yaml-cpp 必需。实际 Engine 必须与部署 GPU 和 TensorRT 兼容。GRAE 与 Mock 同时启用会在 CMake 明确拒绝。
 
 ## 公共调用和开发验证
 
