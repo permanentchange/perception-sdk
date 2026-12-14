@@ -110,7 +110,27 @@ void AssignmentTest() {
     Check(a.row_to_column==std::vector<int>({1,0}) && a.column_to_row[2]==-1,"rectangular assignment");
     Ok(SolveAssignment({inf,inf},2,1,.8,a));Check(a.column_to_row[0]==-1,"forbidden edges");
     Ok(SolveAssignment({.81},1,1,.8,a));Check(a.row_to_column[0]==-1,"cost limit");
-    Ok(SolveAssignment({},0,3,.8,a));Check(a.column_to_row==std::vector<int>({-1,-1,-1}),"empty rows");
+    for (const auto rows : {0,1,kMaxDetections}) {
+        for (const auto columns : {0,1,kMaxTracks}) {
+            if (rows!=0 && columns!=0) continue;
+            // Nonempty previous output must be completely replaced.
+            Ok(SolveAssignment({.1},1,1,.9,a));
+            Ok(SolveAssignment({},rows,columns,.8,a));
+            Check(a.row_to_column==std::vector<int>(rows,-1) &&
+                  a.column_to_row==std::vector<int>(columns,-1),"empty assignment axes");
+        }
+    }
+    Ok(SolveAssignment({},0,kMaxTracks,.8,a));
+    const auto empty_rows=a.row_to_column,empty_columns=a.column_to_row;
+    for (const auto& status : {
+            SolveAssignment({.1},0,1,.8,a),
+            SolveAssignment({},0,kMaxTracks+1,.8,a),
+            SolveAssignment({},kMaxDetections+1,0,.8,a),
+            SolveAssignment({},0,1,-.1,a),
+            SolveAssignment({},1,0,std::numeric_limits<double>::quiet_NaN(),a)}) {
+        Check(status.code==ErrorCode::InvalidArgument && a.row_to_column==empty_rows &&
+              a.column_to_row==empty_columns,"invalid empty problem preserves output");
+    }
     Ok(SolveAssignment({0,0,0,0},2,2,.9,a));const auto tie=a.row_to_column;
     Ok(SolveAssignment({0,0,0,0},2,2,.9,a));Check(a.row_to_column==tie,"deterministic ties");
     const auto old=a.row_to_column;
@@ -140,6 +160,30 @@ void AssociationTest() {
     logits=TensorOf({1,1},static_cast<float>(std::log(.3/.7)));
     Ok(Associate(g,tracks,logits,a));Check(a.matches.empty(),"low cost .85 rejected");
     g.objects[0].score=.25f;Ok(Associate(g,tracks,logits,a));Check(a.matches.size()==1,"high cost .85 accepted");
+    // Exercise both empty high/low groups and both logical zero axes.
+    g.objects[0].score=.24f; tracks[0].predicted.center=g.objects[0].center;
+    Ok(Associate(g,tracks,TensorOf({1,1},1000),a));
+    Check(a.matches.size()==1 && a.matches[0].detection==0 && a.matches[0].track==0 &&
+          a.unmatched_detections.empty() && a.unmatched_tracks.empty(),"all-low group");
+    g.objects[0].score=.9f;
+    Check(!Associate(g,tracks,TensorOf({1,0}),a).ok() && a.matches.size()==1,
+          "invalid shape preserves association");
+    Ok(Associate(g,{},TensorOf({1,0}),a));
+    Check(a.matches.empty() && a.unmatched_detections==std::vector<std::size_t>{0} &&
+          a.unmatched_tracks.empty(),"no historical tracks");
+    g.objects.clear();
+    tracks.resize(kMaxTracks,tracks.front());
+    std::vector<std::size_t> expected_tracks(kMaxTracks);
+    for (std::size_t j=0;j<expected_tracks.size();++j) expected_tracks[j]=j;
+    Ok(Associate(g,tracks,TensorOf({0,kMaxTracks}),a));
+    Check(a.matches.empty() && a.unmatched_detections.empty() &&
+          a.unmatched_tracks==expected_tracks,"no detections, original unmatched order");
+    tracks.back().predicted.header.timestamp_ns--;
+    Check(!Associate(g,tracks,TensorOf({0,kMaxTracks}),a).ok() &&
+          a.unmatched_tracks==expected_tracks,"empty detections still validate history");
+    Ok(Associate(g,{},TensorOf({0,0}),a));
+    Check(a.matches.empty() && a.unmatched_detections.empty() &&
+          a.unmatched_tracks.empty(),"both axes empty");
     std::cout<<"PASS sigmoid/fusion/ordinary XY distance/class constraints/two-stage association\n";
 }
 void ManagerTest() {

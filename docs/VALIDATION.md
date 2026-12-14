@@ -22,7 +22,43 @@
 
 本次未重新导出模型或重建 Engine。通过的是独立回归与构造输入的功能验证，不代表模型精度或生产部署验收。
 
-GRAE Profiling/Benchmark 已接入正式 Update；实际 x86_64/Orin 的 OFF/ON 输出对照、N/M 分布和端到端性能数据仍待实机验收（NOT RUN）。CPU 计时及报告夹具不替代真实 GPU 计时。
+## GRAE 全后端双平台基线：2026-12-14
+
+维护者实测日志对应 [0767ffbd](https://github.com/permanentchange/perception-sdk/commit/0767ffbd46b349da64ba3ecf598bf1c0f635fdcc)，[CPU contracts #68](https://github.com/permanentchange/perception-sdk/actions/runs/49230964636) PASS。两个平台均启用三个真实后端、Release、严格警告、Tests/Examples；使用各自目标 GPU 的 FP16 mixed Engine（外部 FP32，N=1/64/128、M=1/48/256）。x86 版本工具报告 dirty，Orin 构建前工作树 clean；不等同于发布验收。
+
+| 项目 | x86_64 / RTX 4090 SM89 | Orin SM87 |
+|---|---|---|
+| 环境 | CUDA 12.8.61 / TRT 10.3.0.26 / GCC 11.4 | CUDA 12.6.68 / TRT 10.3.0.30 / GCC 11.4 |
+| 全后端编译 / Python discovery | PASS / 43/43 | PASS / 43/43 |
+| CTest | 30 PASS / 0 FAIL / 2 SKIP | 30 PASS / 0 FAIL / 2 SKIP |
+| GPU | 11 PASS / 2 SKIP | 11 PASS / 2 SKIP |
+| GRAE 真实 API、Engine reference、geometry、tracking | 4/4 PASS | 4/4 PASS（补齐 Temporal Engine 后） |
+| 联合 smoke | SKIP：两个真实序列配置未提供 | SKIP：同左 |
+
+构造连续序列 Benchmark：预热 10、测量 100、实际 N=M、Profiling OFF；以下均为 Update（不含检测器）毫秒。
+
+| N=M | x86 Mean | x86 P95 | Orin Mean | Orin P95 |
+|---:|---:|---:|---:|---:|
+| 1 | 0.4853 | 0.5027 | 1.1613 | 1.1996 |
+| 8 | 0.6232 | 0.6437 | 1.5011 | 1.5324 |
+| 16 | 0.8414 | 0.8675 | 2.0608 | 2.0880 |
+| 32 | 1.6340 | 1.6605 | 3.7485 | 3.9177 |
+| 64 | 5.0501 | 5.0903 | 10.4776 | 10.5465 |
+| 96 | 11.8221 | 11.9289 | 24.6656 | 24.8288 |
+| 128 | 22.5394 | 23.0193 | 42.5077 | 42.7814 |
+
+Profiling ON 的阶段均值（ms）；网络 GPU Event 已包含在对应 CPU Runtime 中，不能相加为总耗时。
+
+| 平台 / N=M | Update | Features | Association | Spatial Runtime | Temporal Runtime | GPU Spatial | GPU Temporal |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| x86 / 64 | 5.1577 | 2.2597 | 1.9045 | 0.2295 | 0.4017 | 0.1386 | 0.3126 |
+| Orin / 64 | 10.5265 | 3.3669 | 1.7644 | 1.8839 | 3.0334 | 1.4945 | 2.8812 |
+| Orin / 96 | 24.6315 | 7.3174 | 4.5216 | 5.0822 | 6.9428 | 4.6531 | 6.7407 |
+| Orin / 128 | 42.4225 | 12.8563 | 9.2143 | 8.6374 | 10.6217 | 8.1631 | 10.3609 |
+
+Orin 空检测基线：seed 128、N=0、实际 M=0..128、0 warmup / 15 measured、Profiling ON。Update Mean/P50/P95 为 5.6033/6.9221/7.1436 ms，Association Mean 5.1479 ms，无网络调用。空轴 Assignment 的冗余虚拟节点求解已定位；优化后双平台 GPU 回归与性能：NOT RUN（上述数据是优化前基线）。
+
+真实移动自车序列、MOT 精度、当前正式 DEB/apt 安装及长时热状态/内存/尾延迟：NOT RUN。单轮 OFF/ON 的差值不能直接认定为 Profiling 固定开销。
 
 ## exp20261111 / epoch_50 源包交接：2026-12-14
 

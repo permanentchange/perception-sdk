@@ -11,6 +11,9 @@ Status SolveAssignment(const std::vector<double>& costs, std::size_t rows, std::
                 "Invalid GRAE assignment dimensions/cost limit",ErrorCode::InvalidArgument);
         for (auto c:costs) Require(!std::isnan(c) && c>=0,"Invalid assignment cost",ErrorCode::InvalidArgument);
         Assignment next{std::vector<int>(rows,-1),std::vector<int>(columns,-1)};
+        // No real edge exists when either axis is empty. Keep the validated
+        // unmatched maps, without solving a graph made entirely of dummy nodes.
+        if (rows==0 || columns==0) {output=std::move(next);return {};}
         const int size=static_cast<int>(rows+columns);
         const double inf=std::numeric_limits<double>::infinity();
         auto cost=[&](int i,int j) {
