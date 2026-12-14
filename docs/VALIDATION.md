@@ -2,6 +2,18 @@
 
 源码版本 0.3.0。此处记录实测证据，不等同于正式发布验收。PASS、FAIL、SKIP、NOT RUN 分别记录；历史提交通过不代表当前源码或模型通过。
 
+## GRAE-only 回归：2026-12-14
+
+维护者提供的实机日志对应 [dd91103](https://github.com/permanentchange/perception-sdk/commit/dd91103036d11de425195889ca2f37a33d6bdad2)。x86_64、GCC 11.4.0、Release、CUDA 12.8.61、TensorRT 头文件 10.3.0.26；仅启用真实 GRAE 后端，复用既有 SM89 FP16 Spatial/Temporal Engine 和参考数据。版本工具报告 Git tree dirty；测试前 Git 状态仅列出未跟踪的示例脚本，非干净源码发布验收。
+
+| 项目 | 结果及边界 |
+|---|---|
+| CTest | PASS 23/23，0 FAIL、0 SKIP；4/4 GPU（grae_tracker_api、grae_runtime、grae_geometry_runtime、grae_tracking_runtime） |
+| 公共 GRAE Demo | PASS；三帧构造目标与自车平移/Yaw 旋转，Track ID 始终为 1，Reset 成功 |
+| 真实移动自车、MOT、Orin、性能与正式 DEB | NOT RUN |
+
+本次未重新导出模型或重建 Engine。通过的是独立回归与构造输入的功能验证，不代表模型精度或生产部署验收。
+
 ## exp20261111 / epoch_50 源包交接：2026-12-14
 
 本次从同级训练仓库的 `work_dirs/deploy/exp20261111_epoch50/export` 接入；独立数值报告为其同级 `numerical.json`。checkpoint SHA256 为 `f747d2018f0fa97208bdebdebd8c3b49195b0c2c5bea5496d527b7d89fbaf4d2`，`export.yaml` SHA256 为 `f9e8a8b814d52e6f3e105408fa2f3a74cef8a7fd15567dc1f1b2fb228f663865`。操作入口见 [BEVFusionDet](BEVFUSION_DET.md)。

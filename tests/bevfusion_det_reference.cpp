@@ -58,13 +58,20 @@ bool ReferenceCapacity(const Voxels& vox) {
         const std::array<int,3> stride=layer==3?std::array<int,3>{2,1,1}:std::array<int,3>{2,2,2};
         const std::array<int,3> pad=layer==3?std::array<int,3>{0,0,0}:layer==2?std::array<int,3>{0,1,1}:std::array<int,3>{1,1,1};
         std::unordered_set<int> unique;std::vector<std::array<int,3>> next;
-        for(auto p:active)for(int z=0;z<kernel[0];++z)for(int y=0;y<kernel[1];++y)for(int x=0;x<kernel[2];++x) {
-            std::array<int,3> o{p[0]+pad[0]-z,p[1]+pad[1]-y,p[2]+pad[2]-x};bool valid=true;
-            for(int a=0;a<3;++a){if(o[a]%stride[a])valid=false;o[a]/=stride[a];if(o[a]<0||o[a]>=shapes[layer][a])valid=false;}
-            if(!valid)continue;
-            const int key=(o[0]*shapes[layer][1]+o[1])*shapes[layer][2]+o[2];
-            if(unique.insert(key).second){if(unique.size()>200000)return false;next.push_back(o);}
-        }active=std::move(next);
+        for(auto p:active) {
+            for(int z=0;z<kernel[0];++z) {
+                for(int y=0;y<kernel[1];++y) {
+                    for(int x=0;x<kernel[2];++x) {
+                        std::array<int,3> o{p[0]+pad[0]-z,p[1]+pad[1]-y,p[2]+pad[2]-x};bool valid=true;
+                        for(int a=0;a<3;++a){if(o[a]%stride[a])valid=false;o[a]/=stride[a];if(o[a]<0||o[a]>=shapes[layer][a])valid=false;}
+                        if(!valid)continue;
+                        const int key=(o[0]*shapes[layer][1]+o[1])*shapes[layer][2]+o[2];
+                        if(unique.insert(key).second){if(unique.size()>200000)return false;next.push_back(o);}
+                    }
+                }
+            }
+        }
+        active=std::move(next);
     }return true;
 }
 PointCloudView Cloud(std::vector<float>& points,int stride=5,int offset=0) {
