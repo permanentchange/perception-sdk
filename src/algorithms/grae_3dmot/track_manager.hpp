@@ -61,6 +61,8 @@ private:
     mutable TrackingPlan prepare_scratch_;
     mutable FeatureWorkspace feature_workspace_;
     mutable std::vector<TrackSnapshot> snapshots_;
+    AssociationWorkspace association_workspace_;
+    Association association_;
     std::vector<TrackState> candidate_tracks_;
     std::vector<int> matched_;
     std::vector<double> confidences_;

@@ -17,9 +17,11 @@ template<class F> Status Guard(F work) {
 }
 void CheckTensor(const Tensor& tensor,std::initializer_list<std::int64_t> shape) {
     std::size_t count=1;for (auto d:shape) count*=static_cast<std::size_t>(d);
-    Require(tensor.shape==std::vector<std::int64_t>(shape) && tensor.values.size()==count,
+    Require(tensor.shape.size()==shape.size() &&
+            std::equal(shape.begin(),shape.end(),tensor.shape.begin()) && tensor.values.size()==count,
             "Invalid tracking inference tensor shape",ErrorCode::InvalidArgument);
-    for (auto x:tensor.values) Require(std::isfinite(x),"Non-finite tracking inference feature",ErrorCode::InvalidArgument);
+    for (auto x:tensor.values)
+        if (!std::isfinite(x)) throw Failure(ErrorCode::InvalidArgument,"Non-finite tracking inference feature");
 }
 std::array<float,kFeatureDimension> Row(const Tensor& tensor,std::size_t index) {
     std::array<float,kFeatureDimension> result{};
@@ -89,7 +91,8 @@ Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,Trac
         // actual snapshots into reusable storage; never borrow another plan.
         snapshots_.resize(m);
         for (std::size_t j=0;j<m;++j) snapshots_[j]=plan.predicted[j].snapshot;
-        Association association;Success(Associate(frame,snapshots_,inference.affinity_logits,association));
+        auto& association=association_;
+        Success(Associate(frame,snapshots_,inference.affinity_logits,association,association_workspace_));
         stage.Next("track_update");
         auto& matched=matched_;
         auto& confidences=confidences_;
@@ -118,7 +121,8 @@ Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,Trac
                     next.snapshot.motion_feature[k]=static_cast<float>(old.snapshot.motion_feature[k]*(1-*confidence)+next.snapshot.motion_feature[k] * (*confidence));
             } else Success(AllocateTrackId(next_id,next.id));
             ValidateGeometry(next.snapshot.predicted);
-            for (auto value:next.snapshot.motion_feature) Require(std::isfinite(value),"Updated Motion Feature overflow",ErrorCode::InvalidArgument);
+            for (auto value:next.snapshot.motion_feature)
+                if (!std::isfinite(value)) throw Failure(ErrorCode::InvalidArgument,"Updated Motion Feature overflow");
             result.objects.push_back({next.id,next.snapshot.predicted,false,g.original_detection_index,confidence});
             next_tracks.push_back(std::move(next));
         }

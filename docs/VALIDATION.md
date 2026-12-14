@@ -60,6 +60,24 @@ Orin 空检测基线：seed 128、N=0、实际 M=0..128、0 warmup / 15 measured
 
 真实移动自车序列、MOT 精度、当前正式 DEB/apt 安装及长时热状态/内存/尾延迟：NOT RUN。单轮 OFF/ON 的差值不能直接认定为 Profiling 固定开销。
 
+## GRAE CPU 热路径优化后 Orin 基线：2026-12-14
+
+[f7f89fe](https://github.com/permanentchange/perception-sdk/commit/f7f89fefe0e902bfd9c197ba3a4afb25043da09a) 的 [CPU contracts #69](https://github.com/permanentchange/perception-sdk/actions/runs/49245697679) PASS（GCC/Clang）。维护者提供同版本 Orin 构造序列 Benchmark 输出；尚未提供该版本实机 CTest、版本工具和 x86 性能日志。以下按日志记录的版本归档，不代替完整实机验收。
+
+| N=M | OFF Mean (ms) | OFF P95 (ms) | ON Features (ms) | ON Association (ms) | ON Spatial Runtime (ms) | ON Temporal Runtime (ms) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1.1507 | 1.1840 | 0.0026 | 0.0141 | 0.4181 | 0.7146 |
+| 8 | 1.4250 | 1.4530 | 0.0128 | 0.0700 | 0.4514 | 0.8500 |
+| 16 | 1.8293 | 1.8615 | 0.0375 | 0.1554 | 0.5226 | 1.0130 |
+| 32 | 2.9385 | 2.9894 | 0.1344 | 0.4554 | 0.7236 | 1.4066 |
+| 64 | 7.6387 | 7.7304 | 0.5122 | 1.7279 | 1.8140 | 3.0370 |
+| 96 | 18.2907 | 18.4173 | 1.1475 | 4.3793 | 5.0776 | 6.9514 |
+| 128 | 31.2541 | 31.4158 | 2.0381 | 8.8561 | 8.6344 | 10.6182 |
+
+预热 10、测量 100；N=M=128 的 OFF Max 31.5570 ms、ON Update 31.2134 ms，GPU Spatial/Temporal 为 8.1652/10.3544 ms。空检测（seed 128、N=0、M=0..128、15 帧、ON）Update Mean/P95/Max 为 0.1132/0.2227/0.2709 ms，Association Mean 0.0195 ms，Features Mean 0.0338 ms，无 GPU 网络阶段。仅为独立 Update，不能推断完整检测跟踪实时性或真实 MOT 精度。
+
+非空关联/分配优化后的实机功能、性能和跨平台验收：NOT RUN。已有 Engine、输入/输出契约和非空匹配策略保持不变；CPU 对照测试以优化前固定求解器及关联实现为参考，比较实际匹配索引、置信度、未匹配顺序和错误行为。
+
 ## exp20261111 / epoch_50 源包交接：2026-12-14
 
 本次从同级训练仓库的 `work_dirs/deploy/exp20261111_epoch50/export` 接入；独立数值报告为其同级 `numerical.json`。checkpoint SHA256 为 `f747d2018f0fa97208bdebdebd8c3b49195b0c2c5bea5496d527b7d89fbaf4d2`，`export.yaml` SHA256 为 `f9e8a8b814d52e6f3e105408fa2f3a74cef8a7fd15567dc1f1b2fb228f663865`。操作入口见 [BEVFusionDet](BEVFUSION_DET.md)。

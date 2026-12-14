@@ -1,6 +1,8 @@
 #include "algorithms/grae_3dmot/assignment.hpp"
 #include "algorithms/grae_3dmot/track_manager.hpp"
 #include "profiling.hpp"
+#include "grae_association_reference.hpp"
+#include <random>
 #include <set>
 #include <cmath>
 #include <iostream>
@@ -185,6 +187,133 @@ void AssociationTest() {
     Check(a.matches.empty() && a.unmatched_detections.empty() &&
           a.unmatched_tracks.empty(),"both axes empty");
     std::cout<<"PASS sigmoid/fusion/ordinary XY distance/class constraints/two-stage association\n";
+}
+void AssociationEquivalenceTest() {
+    // Reference is the frozen pre-optimization implementation, not a call
+    // through the optimized production solver. Compare both directions of
+    // assignment, exact confidence, and stable original unmatched ordering.
+    std::mt19937 rng(0x47524145u);
+    const auto inf=std::numeric_limits<double>::infinity();
+    AssignmentWorkspace solver,other_solver;
+    Assignment actual,expected;
+    auto compare_assignment=[&](const std::vector<double>& costs,int n,int m,double limit) {
+        const auto before=actual;
+        const auto ref=test_reference::SolveAssignmentReference(costs,n,m,limit,expected);
+        const auto got=SolveAssignment(costs,n,m,limit,actual,solver);
+        Check(ref.code==got.code && ref.message==got.message,"assignment reference status");
+        Check(actual.row_to_column==expected.row_to_column &&
+              actual.column_to_row==expected.column_to_row,"assignment exact reference maps");
+        if (!got.ok())
+            Check(actual.row_to_column==before.row_to_column &&
+                  actual.column_to_row==before.column_to_row,"assignment failure preserves result");
+    };
+    for (int trial=0;trial<2000;++trial) {
+        const int n=static_cast<int>(rng()%17),m=static_cast<int>(rng()%23);
+        const double limit=trial%4==0 ? 0.0 : trial%4==1 ? .8 : trial%4==2 ? .9 : 1.0;
+        std::vector<double> costs(static_cast<std::size_t>(n)*m);
+        const double choices[]={0.0,-0.0,.1,.2,limit,std::nextafter(limit,inf),
+                                .9,1.,2.,inf,std::nextafter(limit,0.0)};
+        for (auto& cost:costs) cost=choices[rng()%11];
+        compare_assignment(costs,n,m,limit);
+        if (trial%11==0) {
+            // Interleave independent workspaces with different shapes.
+            Assignment second;
+            Ok(SolveAssignment({.1,.2,.3,.1},2,2,.9,second,other_solver));
+            Check(second.row_to_column==std::vector<int>({0,1}),"independent solver workspace");
+        }
+    }
+    for (const auto axes : {std::array<int,2>{128,256},{1,256},{128,1},{128,128},{0,256},{128,0},{0,0}}) {
+        const int n=axes[0],m=axes[1];
+        std::vector<double> costs(static_cast<std::size_t>(n)*m,inf);
+        compare_assignment(costs,n,m,.9);
+        for (auto& cost:costs) cost=.1*(rng()%8);
+        compare_assignment(costs,n,m,.9);
+    }
+    compare_assignment({std::numeric_limits<double>::quiet_NaN()},1,1,.9);
+    compare_assignment({-.1},1,1,.9);
+    compare_assignment({},1,1,.9);
+    compare_assignment({},129,0,.9);
+    compare_assignment({},0,257,.9);
+    compare_assignment({},0,0,inf);
+    compare_assignment({0},1,1,0);
+    const auto c=Context(kTime);
+    GeometryFrame seed;
+    Ok(DetectionsToReference({c.header,{Det()}},c,Config(),seed));
+    AssociationWorkspace workspace,other_workspace;
+    Association actual_association,expected_association;
+    auto same_association=[](const Association& a,const Association& b) {
+        Check(a.unmatched_detections==b.unmatched_detections &&
+              a.unmatched_tracks==b.unmatched_tracks &&
+              a.matches.size()==b.matches.size(),"association exact reference lists");
+        for (std::size_t k=0;k<a.matches.size();++k)
+            Check(a.matches[k].detection==b.matches[k].detection &&
+                  a.matches[k].track==b.matches[k].track &&
+                  a.matches[k].confidence==b.matches[k].confidence,"association exact reference match/confidence");
+    };
+    auto compare_association=[&](const GeometryFrame& frame,const std::vector<TrackSnapshot>& tracks,const Tensor& logits) {
+        const auto before=actual_association;
+        const auto ref=test_reference::AssociateReference(frame,tracks,logits,expected_association);
+        const auto got=Associate(frame,tracks,logits,actual_association,workspace);
+        Check(ref.code==got.code && ref.message==got.message,"association reference status");
+        same_association(actual_association,expected_association);
+        if (!got.ok()) same_association(actual_association,before);
+    };
+    const float scores[]{0.f,.05f,.12f,.24f,std::nextafter(.24f,1.f),.9f,1.f};
+    const float values[]{-1000.f,-3.f,-1.f,-0.f,0.f,1.f,3.f,1000.f};
+    auto case_at=[&](int n,int m,int kind) {
+        auto frame=seed;
+        frame.objects.resize(n,seed.objects[0]);
+        std::vector<TrackSnapshot> tracks(m);
+        for (int i=0;i<n;++i) {
+            auto& g=frame.objects[i];
+            g.center.x=static_cast<int>(rng()%9)-4;
+            g.center.y=static_cast<int>(rng()%9)-4;
+            g.score=kind==1?.9f:kind==2?.24f:scores[rng()%7];
+            g.model_class_index=kind==3?0:static_cast<int>(rng()%kClassCount);
+            g.class_id=-42-i; // business aliases must not change model-class matching
+        }
+        for (int j=0;j<m;++j) {
+            auto& g=tracks[j].predicted;
+            g=seed.objects[0];
+            g.center.x=static_cast<int>(rng()%9)-4;
+            g.center.y=static_cast<int>(rng()%9)-4;
+            g.model_class_index=kind==3?1:static_cast<int>(rng()%kClassCount);
+            g.class_id=100+j;
+        }
+        auto logits=TensorOf({n,m});
+        for (auto& value:logits.values) value=values[rng()%8];
+        compare_association(frame,tracks,logits);
+        if (n>0 && m>0 && kind==3) {
+            // Even an entirely class-forbidden matrix must reject bad logits.
+            logits.values.back()=std::numeric_limits<float>::quiet_NaN();
+            compare_association(frame,tracks,logits);
+            logits.values.back()=std::numeric_limits<float>::infinity();
+            compare_association(frame,tracks,logits);
+            logits.values.back()=0;
+            compare_association(frame,tracks,logits);
+        }
+        if (m>0) {
+            tracks.back().predicted.header.timestamp_ns--;
+            compare_association(frame,tracks,logits);
+            tracks.back().predicted.header.timestamp_ns++;
+        }
+        if (n>0) {
+            frame.objects[0].model_class_index=kClassCount;
+            compare_association(frame,tracks,logits);
+        }
+        logits.shape.push_back(1);
+        compare_association(frame,tracks,logits);
+    };
+    for (int trial=0;trial<240;++trial) case_at(static_cast<int>(rng()%19),static_cast<int>(rng()%25),trial%4);
+    for (const auto axes : {std::array<int,2>{128,256},{0,256},{128,0},{3,1},{128,128},{0,0}})
+        case_at(axes[0],axes[1],axes[0]==128?1:0);
+    case_at(128,256,3);
+    Association second;
+    Ok(Associate(seed,{},TensorOf({1,0}),second,other_workspace));
+    Check(second.unmatched_detections==std::vector<std::size_t>{0} &&
+          second.matches.empty(),"independent association workspace");
+    compare_association(seed,{},TensorOf({1,0}));
+    std::cout<<"PASS exact frozen reference assignment/association, ties, dynamic axes, errors and workspace reuse\n";
 }
 void ManagerTest() {
     TrackManager manager;TrackingFrame out;
@@ -425,6 +554,6 @@ void ProfilingTest() {
 }
 } // namespace
 int main() {
-    try {InputPathTest();ExplicitMappingTrackingTest();AssignmentTest();AssociationTest();ManagerTest();CapacityTest();ProfileCapacityTest();WorkspaceTest();ProfilingTest();return 0;}
+    try {InputPathTest();ExplicitMappingTrackingTest();AssignmentTest();AssociationTest();AssociationEquivalenceTest();ManagerTest();CapacityTest();ProfileCapacityTest();WorkspaceTest();ProfilingTest();return 0;}
     catch (const std::exception& e) {std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
 }

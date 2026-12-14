@@ -1,48 +1,72 @@
 #include "assignment.hpp"
 #include "config.hpp"
+#include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace perception::grae {
 Status SolveAssignment(const std::vector<double>& costs, std::size_t rows, std::size_t columns,
                        double limit, Assignment& output) {
+    AssignmentWorkspace workspace;
+    return SolveAssignment(costs,rows,columns,limit,output,workspace);
+}
+Status SolveAssignment(const std::vector<double>& costs, std::size_t rows, std::size_t columns,
+                       double limit, Assignment& output, AssignmentWorkspace& workspace) {
     try {
         Require(rows<=kMaxDetections && columns<=kMaxTracks && costs.size()==rows*columns && std::isfinite(limit) && limit>=0 && limit<=1,
                 "Invalid GRAE assignment dimensions/cost limit",ErrorCode::InvalidArgument);
-        for (auto c:costs) Require(!std::isnan(c) && c>=0,"Invalid assignment cost",ErrorCode::InvalidArgument);
-        Assignment next{std::vector<int>(rows,-1),std::vector<int>(columns,-1)};
-        // No real edge exists when either axis is empty. Keep the validated
-        // unmatched maps, without solving a graph made entirely of dummy nodes.
-        if (rows==0 || columns==0) {output=std::move(next);return {};}
+        for (auto c:costs)
+            if (std::isnan(c) || c<0) throw Failure(ErrorCode::InvalidArgument,"Invalid assignment cost");
+        auto& next=workspace.candidate;
+        next.row_to_column.assign(rows,-1);
+        next.column_to_row.assign(columns,-1);
+        // No real edge exists when either axis is empty.
+        if (rows==0 || columns==0) {std::swap(output,next);return {};}
         const int size=static_cast<int>(rows+columns);
+        const auto stride=static_cast<std::size_t>(size)+1;
         const double inf=std::numeric_limits<double>::infinity();
-        auto cost=[&](int i,int j) {
-            if (i<static_cast<int>(rows) && j<static_cast<int>(columns)) {
-                const double c=costs[static_cast<std::size_t>(i)*columns+j];
-                return c<=limit ? c : inf;
+        // The original extended graph has rows real rows and columns
+        // identical dummy rows. Store only one dummy row (index 0), and
+        // precompute gated real costs once. Index 0 in each row is unused.
+        auto& cost_rows=workspace.cost_rows;
+        cost_rows.resize((rows+1)*stride);
+        const double endpoint=limit/2;
+        std::fill_n(cost_rows.data()+1,columns,endpoint);
+        std::fill_n(cost_rows.data()+1+columns,rows,0.0);
+        for (std::size_t i=0;i<rows;++i) {
+            auto* row=cost_rows.data()+(i+1)*stride;
+            for (std::size_t j=0;j<columns;++j) {
+                const double c=costs[i*columns+j];
+                row[j+1]=c<=limit ? c : inf;
             }
-            if (i>=static_cast<int>(rows) && j>=static_cast<int>(columns)) return 0.0;
-            return limit/2;
-        };
-        // Original shortest augmenting-path Hungarian implementation. Ascending
-        // row/column scans and strict comparisons make equal-cost ties repeatable.
-        std::vector<double> u(size+1),v(size+1);
-        std::vector<int> p(size+1),way(size+1);
+            std::fill_n(row+1+columns,rows,endpoint);
+        }
+        // Same shortest augmenting-path Hungarian algorithm, same ascending
+        // scans, strict comparisons and floating-point subtraction order.
+        auto& u=workspace.u;auto& v=workspace.v;auto& best=workspace.best;
+        auto& p=workspace.p;auto& way=workspace.way;auto& used=workspace.used;
+        u.assign(stride,0.0);v.assign(stride,0.0);
+        p.assign(stride,0);way.assign(stride,0);
+        best.resize(stride);used.resize(stride);
         for (int i=1;i<=size;++i) {
             p[0]=i;
             int j0=0;
-            std::vector<double> best(size+1,inf);
-            std::vector<bool> used(size+1,false);
+            std::fill(best.begin(),best.end(),inf);
+            std::fill(used.begin(),used.end(),0);
             do {
-                used[j0]=true;
+                used[j0]=1;
                 const int i0=p[j0];
+                const auto* row=cost_rows.data()+(i0<=static_cast<int>(rows) ? static_cast<std::size_t>(i0)*stride : 0);
+                const double ui=u[i0];
                 int j1=0; double delta=inf;
                 for (int j=1;j<=size;++j) if (!used[j]) {
-                    const double candidate=cost(i0-1,j-1)-u[i0]-v[j];
+                    const double candidate=row[j]-ui-v[j];
                     if (candidate<best[j]) {best[j]=candidate;way[j]=j0;}
                     if (best[j]<delta) {delta=best[j];j1=j;}
                 }
-                Require(std::isfinite(delta),"Assignment dummy graph infeasible",ErrorCode::InternalError);
+                if (!std::isfinite(delta))
+                    throw Failure(ErrorCode::InternalError,"Assignment dummy graph infeasible");
                 for (int j=0;j<=size;++j) {
                     if (used[j]) {u[p[j]]+=delta;v[j]-=delta;}
                     else best[j]-=delta;
@@ -57,7 +81,7 @@ Status SolveAssignment(const std::vector<double>& costs, std::size_t rows, std::
                 next.row_to_column[i]=j-1; next.column_to_row[j-1]=i;
             }
         }
-        output=std::move(next); return {};
+        std::swap(output,next);return {};
     } catch (const Failure& e) {return {e.code,e.what()};}
       catch (const std::bad_alloc&) {return {ErrorCode::OutOfMemory,"Assignment allocation failed"};}
       catch (const std::exception& e) {return {ErrorCode::InternalError,e.what()};}
