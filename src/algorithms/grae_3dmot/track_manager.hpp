@@ -33,8 +33,9 @@ private:
 };
 // Checked internal counter helper; zero means exhausted. UINT64_MAX is usable.
 Status AllocateTrackId(std::uint64_t& next, std::uint64_t& assigned);
-// CPU-only two-phase transaction: Prepare does not mutate; Apply commits state
-// and caller output together. Plans are instance-bound and invalid after commit/reset.
+// CPU-only serial two-phase transaction: Prepare only mutates private scratch;
+// Apply commits state and caller output together. Plans own their buffers,
+// are instance-bound, and are invalid after commit/reset.
 class TrackManager {
 public:
     explicit TrackManager(Limits limits = {}) : limits_(limits) {}
@@ -55,5 +56,14 @@ private:
     std::vector<TrackState> tracks_;
     std::uint64_t next_id_{1},revision_{0};
     std::optional<FrameHeader> last_header_;
+    // Two candidate plans (this scratch and the caller's) alternate ownership.
+    // Scratch is never a live plan; a failed Prepare cannot modify caller data.
+    mutable TrackingPlan prepare_scratch_;
+    mutable FeatureWorkspace feature_workspace_;
+    mutable std::vector<TrackSnapshot> snapshots_;
+    std::vector<TrackState> candidate_tracks_;
+    std::vector<int> matched_;
+    std::vector<double> confidences_;
+    std::vector<TrackEstimate> fresh_;
 };
 } // namespace perception::grae

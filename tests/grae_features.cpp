@@ -250,6 +250,9 @@ void ExactFeatureTest() {
     const auto c=Context();
     GeometryFrame seed;
     Success(DetectionsToReference(Detections(c),c,Config(),seed));
+    ClassMapping mapping;
+    Success(BuildClassMapping(Config().object_classes,mapping));
+    int phase=0;
     auto geometry=[&](int i) {
         auto g=seed.objects[0];
         g.center={16777216.0+0.125*i, -25.0+0.75*i, (i%5)*0.125};
@@ -257,7 +260,9 @@ void ExactFeatureTest() {
         g.rotation={sign*std::cos(angle),0,0,sign*std::sin(angle)};
         g.size_wlh={1.25+0.01*i,2.75+0.02*i,1.5};
         g.score=static_cast<float>(i%11)/10;
-        g.model_class_index=i%kClassCount;
+        g.model_class_index=(i+phase)%kClassCount;
+        const std::array<int,kClassCount> ids{-42,5,19,12,8,30,0};
+        g.class_id=ids[g.model_class_index];
         g.observation_time_ns=kTime-i;
         return g;
     };
@@ -279,7 +284,10 @@ void ExactFeatureTest() {
                "exact feature value/zero sign mismatch");
     };
     Features features;
-    for (const auto axes : {std::array<int,2>{0,0}, {0,256}, {128,0}, {7,3}, {1,2}, {128,256}, {3,1}}) {
+    FeatureWorkspace workspace;
+    PreparedInput scratch;
+    for (const auto axes : {std::array<int,2>{0,0}, {0,256}, {128,0}, {7,3}, {1,2}, {128,256}, {3,1}, {128,256}, {0,0}}) {
+        ++phase; // change classes even when storage and axes are reused
         const int n=axes[0],m=axes[1];
         auto frame=seed;
         frame.objects.clear();
@@ -291,8 +299,16 @@ void ExactFeatureTest() {
                 tracks[j].motion_feature[k]=static_cast<float>(j-k)/256;
         }
         Success(BuildFeatures(frame,tracks,features));
-        const auto& s=features.spatial;
-        const auto& h=features.history;
+        Success(PrepareInputsScratch(frame,mapping,tracks,scratch,workspace,{}));
+        const auto& s=scratch.features.spatial;
+        const auto& h=scratch.features.history;
+        const Tensor* actual[]={&s.coordinate_info,&s.spatial_info,&s.spatial_dist,
+                                &h.temporal_info,&h.temporal_dist,&h.tracked_feature};
+        const Tensor* expected[]={&features.spatial.coordinate_info,&features.spatial.spatial_info,&features.spatial.spatial_dist,
+                                  &features.history.temporal_info,&features.history.temporal_dist,&features.history.tracked_feature};
+        for (int k=0;k<6;++k)
+            Expect(actual[k]->shape==expected[k]->shape && actual[k]->values==expected[k]->values,
+                   "reused scratch equals owning feature construction");
         auto shape=[](const Tensor& tensor,std::initializer_list<std::int64_t> expected) {
             std::size_t count=1;
             for (const auto dim:expected) count*=static_cast<std::size_t>(dim);
@@ -336,7 +352,7 @@ void ExactFeatureTest() {
         for (int j=0;j<m;++j) for (int k=0;k<kFeatureDimension;++k)
             equal(h.tracked_feature.values[static_cast<std::size_t>(j)*kFeatureDimension+k],tracks[j].motion_feature[k]);
     }
-    std::cout<<"PASS all six feature ports against scalar formulas across dynamic profiles\\n";
+    std::cout<<"PASS all six feature ports against scalar formulas and reused scratch across dynamic profiles\n";
 }
 } // namespace
 int main() {

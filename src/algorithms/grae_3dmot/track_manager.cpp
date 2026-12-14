@@ -41,16 +41,18 @@ Status TrackManager::Prepare(GeometryFrame geometry,const ClassMapping& mapping,
         }
         Require(ValidLimits(limits_),"Invalid tracking profile limits",ErrorCode::InvalidConfig);
         Require(tracks_.size()<=static_cast<std::size_t>(limits_.m),"Stored track capacity exceeded",ErrorCode::InvalidState);
-        TrackingPlan plan;plan.owner=this;plan.revision=revision_;plan.predicted=tracks_;
-        std::vector<TrackSnapshot> snapshots;
-        for (auto& track:plan.predicted) {
+        auto& plan=prepare_scratch_;
+        plan.owner=this;plan.revision=revision_;plan.predicted=tracks_;
+        snapshots_.resize(plan.predicted.size());
+        for (std::size_t j=0;j<plan.predicted.size();++j) {
+            auto& track=plan.predicted[j];
             auto& g=track.snapshot.predicted;
             const double dt=static_cast<double>(geometry.header.timestamp_ns-g.header.timestamp_ns)*1e-9;
             if (g.velocity) {
                 g.center.x+=g.velocity->value.x*dt;g.center.y+=g.velocity->value.y*dt;
             }
             g.header=geometry.header; // observation time and original observed center stay unchanged
-            ValidateGeometry(g); snapshots.push_back(track.snapshot);
+            ValidateGeometry(g); snapshots_[j]=track.snapshot;
         }
         if (tracks_.empty()) {
             // Stable in-place filtering retains original SDK indices, with no
@@ -65,8 +67,11 @@ Status TrackManager::Prepare(GeometryFrame geometry,const ClassMapping& mapping,
             std::sort(filtered.begin(),filtered.end());
         }
         stage.Next("features");
-        Success(PrepareInputs(std::move(geometry),mapping,snapshots,plan.input,limits_));
-        output=std::move(plan);
+        Success(PrepareInputsScratch(std::move(geometry),mapping,snapshots_,plan.input,feature_workspace_,limits_));
+        static_assert(std::is_nothrow_swappable_v<TrackingPlan>);
+        // Transfer the complete candidate, recycling the caller's old buffers.
+        // Other outstanding plans retain independent owning storage.
+        std::swap(output,plan);
     });
 }
 Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,TrackingFrame& output,
@@ -80,13 +85,19 @@ Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,Trac
         CheckTensor(inference.instance_feature,{static_cast<std::int64_t>(n),kFeatureDimension});
         CheckTensor(inference.motion_feature,{static_cast<std::int64_t>(n),kFeatureDimension});
         CheckTensor(inference.affinity_logits,{static_cast<std::int64_t>(n),static_cast<std::int64_t>(m)});
-        std::vector<TrackSnapshot> snapshots;for (const auto& t:plan.predicted) snapshots.push_back(t.snapshot);
-        Association association;Success(Associate(frame,snapshots,inference.affinity_logits,association));
+        // The supplied plan can differ from the most recent Prepare. Copy its
+        // actual snapshots into reusable storage; never borrow another plan.
+        snapshots_.resize(m);
+        for (std::size_t j=0;j<m;++j) snapshots_[j]=plan.predicted[j].snapshot;
+        Association association;Success(Associate(frame,snapshots_,inference.affinity_logits,association));
         stage.Next("track_update");
-        std::vector<int> matched(n,-1);std::vector<double> confidences(n);
+        auto& matched=matched_;
+        auto& confidences=confidences_;
+        matched.assign(n,-1);confidences.assign(n,0);
         for (const auto& match:association.matches) {matched[match.detection]=static_cast<int>(match.track);confidences[match.detection]=match.confidence;}
         auto next_id=next_id_;
-        std::vector<TrackState> next_tracks;
+        auto& next_tracks=candidate_tracks_;
+        next_tracks.clear();
         TrackingFrame result;result.header=frame.header;
         for (std::size_t i=0;i<n;++i) {
             const auto& g=frame.objects[i];
@@ -111,7 +122,8 @@ Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,Trac
             result.objects.push_back({next.id,next.snapshot.predicted,false,g.original_detection_index,confidence});
             next_tracks.push_back(std::move(next));
         }
-        std::vector<TrackEstimate> fresh;
+        auto& fresh=fresh_;
+        fresh.clear();
         for (auto j:association.unmatched_tracks) {
             auto track=plan.predicted[j];track.observed=false;
             if (n>0 && track.age<2) {
@@ -127,18 +139,20 @@ Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,Trac
         Require(next_tracks.size()<=static_cast<std::size_t>(limits_.m),"Next historical state exceeds actual Temporal profile capacity",ErrorCode::InvalidArgument);
         // All allocations/validation precede this no-throw commit.
         std::optional<FrameHeader> header=frame.header;
-        static_assert(std::is_nothrow_move_assignable_v<decltype(tracks_)>);
+        static_assert(std::is_nothrow_swappable_v<decltype(tracks_)>);
         static_assert(std::is_nothrow_move_assignable_v<decltype(last_header_)>);
         static_assert(std::is_nothrow_move_assignable_v<TrackingFrame>);
         stage.Stop();
         if (before_commit) Success(before_commit(result));
         stage.Next("track_update");
-        tracks_=std::move(next_tracks);last_header_=std::move(header);next_id_=next_id;++revision_;
+        tracks_.swap(next_tracks);last_header_=std::move(header);next_id_=next_id;++revision_;
         output=std::move(result);
     });
 }
 Status TrackManager::Reset() {
     if (revision_==std::numeric_limits<std::uint64_t>::max()) return {ErrorCode::InvalidState,"Track revision exhausted; recreate manager"};
-    tracks_.clear();last_header_.reset();next_id_=1;++revision_;return {};
+    tracks_.clear();candidate_tracks_.clear();snapshots_.clear();fresh_.clear();
+    prepare_scratch_.predicted.clear();matched_.clear();confidences_.clear();
+    last_header_.reset();next_id_=1;++revision_;return {};
 }
 } // namespace perception::grae

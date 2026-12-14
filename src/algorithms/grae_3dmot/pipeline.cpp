@@ -27,7 +27,8 @@ Status Pipeline::Update(const DetectionResult& detections,const FrameContext& co
     auto status=DetectionsToReference(detections,context,config_.ego_frame_id,mapping_,geometry);
     stage.Stop();
     if (!status.ok()) return status;
-    TrackingPlan plan;status=manager_.Prepare(std::move(geometry),mapping_,plan);
+    auto& plan=plan_;
+    status=manager_.Prepare(std::move(geometry),mapping_,plan);
     if (!status.ok()) return status;
     Output inference;status=runtime_->Cascade(plan.input.features.spatial,plan.input.features.history,inference);
     if (!status.ok()) return status;

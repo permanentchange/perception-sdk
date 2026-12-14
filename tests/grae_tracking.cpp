@@ -303,6 +303,87 @@ void CapacityTest() {
     Check(out.objects.empty() && unsupported.tracks()[0].age==2,"all unsupported advances without predicted output");
     std::cout<<"PASS input/next-state capacity, exact age boundary and rollback\n";
 }
+void WorkspaceTest() {
+    TrackManager manager,reference;
+    TrackingPlan reused;
+    TrackingFrame actual,expected;
+    ClassMapping mapping;Ok(BuildClassMapping(Config().object_classes,mapping));
+    auto same_plan=[](const TrackingPlan& a,const TrackingPlan& b) {
+        const auto& x=a.input.features;const auto& y=b.input.features;
+        Check(x.spatial.n==y.spatial.n && x.history.m==y.history.m &&
+              a.predicted.size()==b.predicted.size(),"workspace plan axes/history");
+        const Tensor* l[]={&x.spatial.coordinate_info,&x.spatial.spatial_info,&x.spatial.spatial_dist,
+                           &x.history.temporal_info,&x.history.temporal_dist,&x.history.tracked_feature};
+        const Tensor* r[]={&y.spatial.coordinate_info,&y.spatial.spatial_info,&y.spatial.spatial_dist,
+                           &y.history.temporal_info,&y.history.temporal_dist,&y.history.tracked_feature};
+        for (int k=0;k<6;++k) Check(l[k]->shape==r[k]->shape && l[k]->values==r[k]->values,"workspace exact tensors");
+        Check(a.input.detections.header.timestamp_ns==b.input.detections.header.timestamp_ns &&
+              a.input.detections.filtered_detection_indices==b.input.detections.filtered_detection_indices,
+              "workspace frame metadata");
+        for (std::size_t j=0;j<a.predicted.size();++j)
+            Check(a.predicted[j].id==b.predicted[j].id && a.predicted[j].age==b.predicted[j].age &&
+                  a.predicted[j].snapshot.motion_feature==b.predicted[j].snapshot.motion_feature &&
+                  a.predicted[j].snapshot.predicted.center.x==b.predicted[j].snapshot.predicted.center.x,
+                  "workspace predicted history ownership");
+    };
+    const std::vector<int> counts{128,8,0,32,3,0,64,2,0,16,1,0,0,0,128};
+    for (std::size_t i=0;i<counts.size();++i) {
+        const auto time=kTime+static_cast<std::int64_t>(i)*1000000000LL;
+        auto c=Context(time);
+        std::vector<Detection> objects;
+        for (int j=0;j<counts[i];++j) objects.push_back(Det(j*8.f,.9f,j%2 ? 7 : -42));
+        const auto other=Plan(reference,time,objects);
+        Ok(Prepare(manager,{c.header,objects},c,Config(),reused));
+        same_plan(reused,other);
+        // A second outstanding candidate of a different shape must not alias
+        // the first. A failure part-way through feature filling preserves both.
+        const auto held=reused;
+        auto alternate=Plan(manager,time,{Det(42)});
+        Check(alternate.input.features.spatial.n==1,"alternate candidate");
+        same_plan(reused,held);
+        auto bad=alternate.input.detections;
+        bad.objects[0].center.x=std::numeric_limits<double>::max();
+        Check(manager.Prepare(bad,mapping,reused).code==ErrorCode::InvalidArgument,
+              "late feature failure");
+        same_plan(reused,held);
+        // Apply the older plan, not the latest scratch contents.
+        const auto old_id=manager.next_id();
+        const auto old_time=manager.last_header();
+        if (i==3) {
+            const auto reject=[](const TrackingFrame&) -> Status {return {ErrorCode::UnsupportedFormat,"test rejection"};};
+            const auto old_count=actual.objects.size();
+            Check(manager.Apply(reused,Inference(reused),actual,reject).code==ErrorCode::UnsupportedFormat &&
+                  manager.next_id()==old_id && manager.last_header()->timestamp_ns==old_time->timestamp_ns &&
+                  actual.objects.size()==old_count,"reused candidate callback rollback");
+        }
+        Ok(manager.Apply(reused,Inference(reused),actual));
+        Ok(reference.Apply(other,Inference(other),expected));
+        Check(manager.Apply(alternate,Inference(alternate),actual).code==ErrorCode::InvalidState,
+              "commit invalidates other outstanding plan");
+        Check(actual.objects.size()==expected.objects.size() && manager.tracks().size()==reference.tracks().size() &&
+              manager.next_id()==reference.next_id(),"workspace exact output/state sizes");
+        for (std::size_t j=0;j<actual.objects.size();++j)
+            Check(actual.objects[j].id==expected.objects[j].id &&
+                  actual.objects[j].predicted==expected.objects[j].predicted &&
+                  actual.objects[j].confidence==expected.objects[j].confidence &&
+                  actual.objects[j].detection_index==expected.objects[j].detection_index &&
+                  actual.objects[j].geometry.center.x==expected.objects[j].geometry.center.x,
+                  "workspace exact output decision");
+        for (std::size_t j=0;j<manager.tracks().size();++j) {
+            const auto& a=manager.tracks()[j];const auto& b=reference.tracks()[j];
+            Check(a.id==b.id && a.age==b.age && a.observed==b.observed &&
+                  a.snapshot.motion_feature==b.snapshot.motion_feature,"workspace exact history");
+        }
+    }
+    Ok(manager.Reset());Ok(reference.Reset());
+    auto c=Context(0);
+    Ok(Prepare(manager,{c.header,{Det()}},c,Config(),reused));
+    const auto other=Plan(reference,0,{Det()});
+    same_plan(reused,other);
+    Ok(manager.Apply(reused,Inference(reused),actual));
+    Check(actual.objects.size()==1 && actual.objects[0].id==1,"workspace Reset lifetime");
+    std::cout<<"PASS reused candidates, dynamic axes, independent plans/instances and transactional retry\n";
+}
 void ProfilingTest() {
     SetInferenceProfilingEnabled(false);
     TrackManager baseline;
@@ -344,6 +425,6 @@ void ProfilingTest() {
 }
 } // namespace
 int main() {
-    try {InputPathTest();ExplicitMappingTrackingTest();AssignmentTest();AssociationTest();ManagerTest();CapacityTest();ProfileCapacityTest();ProfilingTest();return 0;}
+    try {InputPathTest();ExplicitMappingTrackingTest();AssignmentTest();AssociationTest();ManagerTest();CapacityTest();ProfileCapacityTest();WorkspaceTest();ProfilingTest();return 0;}
     catch (const std::exception& e) {std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
 }

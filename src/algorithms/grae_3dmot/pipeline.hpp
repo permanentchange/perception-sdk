@@ -23,5 +23,8 @@ private:
     const ClassMapping mapping_;
     std::unique_ptr<Runtime> runtime_;
     TrackManager manager_;
+    // Serial Update reuses the caller-side owning candidate buffers. The
+    // manager keeps a separate scratch plan for transactional Prepare.
+    TrackingPlan plan_;
 };
 } // namespace perception::grae
