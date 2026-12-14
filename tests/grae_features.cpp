@@ -243,8 +243,103 @@ void FeatureTest() {
     Expect(prepared.detections.objects.empty() && prepared.detections.filtered_detection_indices.size()==129,"all unsupported filtering");
     std::cout << "PASS exact Spatial/Temporal layout, fourth-root distances, nanosecond deltas, empty/capacity/errors\n";
 }
+// Check every port against the scalar formulas and original rounding order,
+// independently of the production loop order/caches. Include asymmetric and
+// maximum profiles, all classes, negative quaternion signs and 1ns ages.
+void ExactFeatureTest() {
+    const auto c=Context();
+    GeometryFrame seed;
+    Success(DetectionsToReference(Detections(c),c,Config(),seed));
+    auto geometry=[&](int i) {
+        auto g=seed.objects[0];
+        g.center={16777216.0+0.125*i, -25.0+0.75*i, (i%5)*0.125};
+        const double angle=0.013*i,sign=i%2 ? -1.0 : 1.0;
+        g.rotation={sign*std::cos(angle),0,0,sign*std::sin(angle)};
+        g.size_wlh={1.25+0.01*i,2.75+0.02*i,1.5};
+        g.score=static_cast<float>(i%11)/10;
+        g.model_class_index=i%kClassCount;
+        g.observation_time_ns=kTime-i;
+        return g;
+    };
+    auto values=[](const ObjectGeometry& g) {
+        return std::array<double,kGeometryDimension>{g.center.x,g.center.y,g.center.z,
+            g.rotation.w,g.rotation.x,g.rotation.y,g.rotation.z,
+            g.size_wlh.x,g.size_wlh.y,g.size_wlh.z};
+    };
+    auto temporal=[&](const ObjectGeometry& g) {
+        std::array<float,kTemporalDimension> result{};
+        const auto v=values(g);
+        for (std::size_t k=0;k<v.size();++k) result[k]=static_cast<float>(v[k]);
+        result[10]=g.score;
+        result[11]=static_cast<float>(static_cast<double>(kTime-g.observation_time_ns)*1e-9);
+        return result;
+    };
+    auto equal=[](float actual,float expected) {
+        Expect(actual==expected && (actual!=0 || std::signbit(actual)==std::signbit(expected)),
+               "exact feature value/zero sign mismatch");
+    };
+    Features features;
+    for (const auto axes : {std::array<int,2>{0,0}, {0,256}, {128,0}, {7,3}, {1,2}, {128,256}, {3,1}}) {
+        const int n=axes[0],m=axes[1];
+        auto frame=seed;
+        frame.objects.clear();
+        for (int i=0;i<n;++i) frame.objects.push_back(geometry(i));
+        std::vector<TrackSnapshot> tracks(m);
+        for (int j=0;j<m;++j) {
+            tracks[j].predicted=geometry(j+1);
+            for (int k=0;k<kFeatureDimension;++k)
+                tracks[j].motion_feature[k]=static_cast<float>(j-k)/256;
+        }
+        Success(BuildFeatures(frame,tracks,features));
+        const auto& s=features.spatial;
+        const auto& h=features.history;
+        auto shape=[](const Tensor& tensor,std::initializer_list<std::int64_t> expected) {
+            std::size_t count=1;
+            for (const auto dim:expected) count*=static_cast<std::size_t>(dim);
+            Expect(tensor.shape==std::vector<std::int64_t>(expected) && tensor.values.size()==count,
+                   "exact feature shape and count");
+        };
+        Expect(s.n==n && h.m==m,"exact feature axes");
+        shape(s.coordinate_info,{n,18});shape(s.spatial_info,{n,n,19});shape(s.spatial_dist,{n,n});
+        shape(h.temporal_info,{n,m,12});shape(h.temporal_dist,{m,n});shape(h.tracked_feature,{m,128});
+        for (int i=0;i<n;++i) {
+            const auto& a=frame.objects[i];
+            const auto av=values(a);
+            const auto co=static_cast<std::size_t>(i)*18;
+            for (int k=0;k<10;++k) equal(s.coordinate_info.values[co+k],static_cast<float>(av[k]));
+            equal(s.coordinate_info.values[co+10],a.score);
+            for (int k=0;k<kClassCount;++k) equal(s.coordinate_info.values[co+11+k],k==a.model_class_index?1.f:0.f);
+            for (int j=0;j<n;++j) {
+                const auto& b=frame.objects[j];
+                const auto bv=values(b);
+                const auto pair=static_cast<std::size_t>(i)*n+j;
+                const auto off=pair*19;
+                for (int k=0;k<10;++k) equal(s.spatial_info.values[off+k],static_cast<float>(av[k]-bv[k]));
+                equal(s.spatial_info.values[off+10],b.score);
+                for (int k=0;k<kClassCount;++k)
+                    equal(s.spatial_info.values[off+11+k],static_cast<float>((k==a.model_class_index)-(k==b.model_class_index)));
+                const float dist=static_cast<float>(std::sqrt(std::hypot(a.center.x-b.center.x,a.center.y-b.center.y,a.center.z-b.center.z)));
+                equal(s.spatial_dist.values[pair],dist);
+                equal(s.spatial_info.values[off+18],dist);
+            }
+            const auto at=temporal(a);
+            for (int j=0;j<m;++j) {
+                const auto& b=tracks[j].predicted;
+                const auto bt=temporal(b);
+                const auto off=(static_cast<std::size_t>(i)*m+j)*12;
+                for (int k=0;k<12;++k)
+                    equal(h.temporal_info.values[off+k],static_cast<float>(double(at[k])-bt[k]));
+                equal(h.temporal_dist.values[static_cast<std::size_t>(j)*n+i],
+                      static_cast<float>(std::sqrt(std::hypot(a.center.x-b.center.x,a.center.y-b.center.y))));
+            }
+        }
+        for (int j=0;j<m;++j) for (int k=0;k<kFeatureDimension;++k)
+            equal(h.tracked_feature.values[static_cast<std::size_t>(j)*kFeatureDimension+k],tracks[j].motion_feature[k]);
+    }
+    std::cout<<"PASS all six feature ports against scalar formulas across dynamic profiles\\n";
+}
 } // namespace
 int main() {
-    try { GeometryTest(); ExplicitMappingTest(); FeatureTest(); return 0; }
+    try { GeometryTest(); ExplicitMappingTest(); FeatureTest(); ExactFeatureTest(); return 0; }
     catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
 }

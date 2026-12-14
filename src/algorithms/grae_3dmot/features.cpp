@@ -1,13 +1,16 @@
 #include "features.hpp"
 #include "config.hpp"
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
 namespace perception::grae {
 namespace {
 float Float(double value) {
-    Require(std::isfinite(value) && std::abs(value) <= std::numeric_limits<float>::max(),
-            "GRAE feature cannot be represented as finite FP32", ErrorCode::InvalidArgument);
+    // Construct diagnostics only on the exceptional path (this is called
+    // for every pairwise feature element).
+    if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max())
+        throw Failure(ErrorCode::InvalidArgument,"GRAE feature cannot be represented as finite FP32");
     return static_cast<float>(value);
 }
 Tensor Zeros(std::initializer_list<std::int64_t> shape) {
@@ -52,23 +55,27 @@ Status BuildFeatures(const GeometryFrame& frame, const std::vector<TrackSnapshot
         for (const auto& track : tracks) {
             AtCurrentTime(track.predicted,frame.header);
             for (auto value : track.motion_feature)
-                Require(std::isfinite(value), "Non-finite historical Motion Feature", ErrorCode::InvalidArgument);
+                if (!std::isfinite(value))
+                    throw Failure(ErrorCode::InvalidArgument,"Non-finite historical Motion Feature");
         }
         const int n = static_cast<int>(frame.objects.size()), m = static_cast<int>(tracks.size());
         Features next;
         next.spatial = {n,Zeros({n,kCoordinateDimension}),Zeros({n,n,kSpatialDimension}),Zeros({n,n})};
         // Zero axes are logical tensors only; Runtime never submits them to TRT.
         next.history = {m,Zeros({n,m,kTemporalDimension}),Zeros({m,n}),Zeros({m,kFeatureDimension})};
+        std::vector<std::array<double,kGeometryDimension>> geometry_values;
+        geometry_values.reserve(n);
+        for (const auto& object : frame.objects) geometry_values.push_back(GeometryValues(object));
         for (int i = 0; i < n; ++i) {
             const auto& a = frame.objects[i];
-            const auto a_values = GeometryValues(a);
+            const auto& a_values = geometry_values[i];
             const auto row = static_cast<std::size_t>(i)*kCoordinateDimension;
             for (std::size_t k = 0; k < kGeometryDimension; ++k) next.spatial.coordinate_info.values[row+k] = Float(a_values[k]);
             next.spatial.coordinate_info.values[row+kGeometryDimension] = a.score;
             next.spatial.coordinate_info.values[row+kGeometryDimension+1+a.model_class_index] = 1;
             for (int j = 0; j < n; ++j) {
                 const auto& b = frame.objects[j];
-                const auto b_values = GeometryValues(b);
+                const auto& b_values = geometry_values[j];
                 const auto pair = static_cast<std::size_t>(i)*n+j;
                 const auto spatial_row = pair*kSpatialDimension;
                 for (std::size_t k = 0; k < kGeometryDimension; ++k)
@@ -84,11 +91,18 @@ Status BuildFeatures(const GeometryFrame& frame, const std::vector<TrackSnapshot
         if (m == 0) { output = std::move(next); return; } // first frame: Spatial only
         // Build the two 12D temporary FP32 arrays before subtracting, as upstream.
         std::vector<std::array<float,kTemporalDimension>> detection_info, track_info;
+        detection_info.reserve(n);
+        track_info.reserve(m);
         for (const auto& object : frame.objects) detection_info.push_back(TemporalValues(object,frame.header.timestamp_ns));
         for (const auto& track : tracks) track_info.push_back(TemporalValues(track.predicted,frame.header.timestamp_ns));
         for (int j = 0; j < m; ++j) {
-            for (std::size_t k = 0; k < kFeatureDimension; ++k) next.history.tracked_feature.values[static_cast<std::size_t>(j)*kFeatureDimension+k] = tracks[j].motion_feature[k];
-            for (int i = 0; i < n; ++i) {
+            const auto& motion=tracks[j].motion_feature;
+            std::copy(motion.begin(),motion.end(),next.history.tracked_feature.values.begin()+static_cast<std::size_t>(j)*kFeatureDimension);
+        }
+        // The much larger 12D tensor is [N,M,12]; write its rows contiguously.
+        // The distance tensor retains its distinct [M,N] port layout.
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < m; ++j) {
                 const auto pair = (static_cast<std::size_t>(i)*m+j)*kTemporalDimension;
                 for (std::size_t k = 0; k < kTemporalDimension; ++k)
                     next.history.temporal_info.values[pair+k] = Float(double(detection_info[i][k])-track_info[j][k]);
