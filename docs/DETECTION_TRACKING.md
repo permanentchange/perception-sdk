@@ -15,10 +15,10 @@
 
 `centerpoint_grae_demo` 和 `bevfusion_det_grae_demo` 的参数为 detector.yaml grae.yaml sequences.yaml output.jsonl。
 
-- CenterPoint 点云须已经位于 Ego，CLI 显式 `--assume-ego`。BEVFusionDet 使用 [V2 模型与 prepared 输入](BEVFUSION_DET.md)，不支持 V1 资产。
+- CenterPoint 点云须已经位于 Ego，CLI 显式 `--assume-ego`。BEVFusionDet 使用 [部署模型与 prepared 输入](BEVFUSION_DET.md)，资产必须满足当前模型契约。
 - 每帧提供真实且严格递增的 int64 纳秒时间戳，Detection 与 Context Header 一致；同序列参考系固定，序列边界 Reset。
 - 默认要求有效 EgoPose；仅测试时显式 `--static-ego` 才使用静止假设，报告标明来源，不覆盖已提供的位姿。
-- 创建 Tracker 前以 detector->object_classes() 绑定业务类别；GRAE 按精确名称识别支持类别，通过 supported_class_ids() 查询。不得把 bi/ped 或通用车辆名称自动当成模型类别。V2 的 classes 表与 model_spec.classes 必须一致；不通过改写导出 manifest 欺骗类别匹配。
+- 创建 Tracker 前以 detector->object_classes() 绑定业务类别；GRAE 按精确名称识别支持类别，通过 supported_class_ids() 查询。不得把 bi/ped 或通用车辆名称自动当成模型类别。部署模型的 classes 表与 model_spec.classes 必须一致；不通过改写导出 manifest 欺骗类别匹配。
 - 可选 `--score-threshold VALUE` 覆盖检测器公共最终阈值，范围 [0,1]；不改变模型过滤、NMS 或匹配规则。容量超限不截断。
 
 示例序列清单（相对路径以清单目录解析）：
@@ -49,7 +49,7 @@ BEV 序列添加 `jobs: prepared/jobs.yaml`，frames 不含 pcd；ID、数量、
 
 `tools/prepare_grae_tracking_sequence.py` 用于特定本地 nuScenes 风格元数据：沿 scene/sample 链选取场景内真实时间戳与 PCD，BEV 复用传感器准备工具。不支持直接使用官方微秒时间戳或原始 LiDAR BIN；仅在确认本地 ns 元数据时使用 `--timestamps-are-ns`。工具生成静止假设序列、smoke.json 与来源记录；移动场景需要应用提供真实位姿和清单。BEV 准备依赖对应数据集的相机槽映射，非标准槽用 BEV 输入准备工具显式处理。
 
-以 CenterPoint 为例（BEV 改用 --backend bevfusion_det 和 --model-config 指向 V2 model.yaml）：
+以 CenterPoint 为例（BEV 改用 --backend bevfusion_det 和 --model-config 指向部署 model.yaml）：
 
 ~~~bash
 python3 -B tools/prepare_grae_tracking_sequence.py \
@@ -78,4 +78,4 @@ BUILD_DIR=/path/to/build
 
 JSONL 首行 metadata 记录类别、配置、位姿来源与阈值；frame 记录时间、Header、EgoPose、detections 和 tracks，框为 [cx,cy,cz,length,width,height,yaw]，未知速度为 null。错误返回非零并在已创建的结果文件追加 error 记录，不写失败帧成功结果；历史成功帧可能保留。
 
-现有历史烟测包含静止自车假设，不代表移动场景或 MOT 指标。当前 V2 联合链路需独立复测，见 [验证状态](VALIDATION.md)。
+现有历史烟测包含静止自车假设，不代表移动场景或 MOT 指标。当前 BEVFusionDet 联合链路需独立复测，见 [验证状态](VALIDATION.md)。

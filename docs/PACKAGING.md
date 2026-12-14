@@ -47,7 +47,7 @@ test -f "$LIBDIR/perception-sdk/libspconv.so"
 
 ## 独立已安装消费者验收（BEVFusionDet）
 
-在目标 GPU 上准备 V2 模型资产（FP32 或 FP16）与对应 prepared 帧。以下测试直接读取目标架构 DEB，使用 `dpkg-deb -x` 解包至隔离目录，**不需要 sudo，不覆盖 /usr，也不链接源码树构建产物**。
+在目标 GPU 上准备 BEVFusionDet 模型资产（FP32 或 FP16）与对应 prepared 帧。以下测试直接读取目标架构 DEB，使用 `dpkg-deb -x` 解包至隔离目录，**不需要 sudo，不覆盖 /usr，也不链接源码树构建产物**。
 它从包内 `PerceptionConfig.cmake` 构建两个独立工程，使用 `ldd` 验证加载包内 `libperception`，然后真实推理一帧和按序循环两遍。
 
 ~~~bash
@@ -61,7 +61,7 @@ python3 -B tests/installed_bevfusion_det_consumer.py \
   --work-dir "$PWD/test_outputs/bevfusion_det/installed-consumer-new"
 ~~~
 
-仅在已有该模型、精度和数据的有效参考计数时使用 `--expected-counts`。V1 历史计数不适用于 V2。
+仅在已有该模型、精度和数据的有效参考计数时使用 `--expected-counts`。其他模型或旧资产的历史计数不能用于本次验收。
 
 `--work-dir` 必须不存在；报告、cmake 构建日志、ldd 映射和 `verification.json` 保留在该目录。不指定时创建临时目录并在完成后删除。
 也可使用 `--prefix "$HOME/.local/perception-sdk"` 检验普通安装。

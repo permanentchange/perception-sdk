@@ -43,7 +43,7 @@ libperception.so
 模型固有参数归模型 manifest；设备、安装标定、坐标关系及明确支持的最终阈值归部署配置。Engine 需要匹配目标 GPU、CUDA 和 TensorRT。运行库不下载、导出、转换或重建模型，不依赖 Python 或训练仓库。
 
 - CenterPointVoxel：schema 1 manifest，稀疏 ONNX + Head Engine。
-- BEVFusionDet：只接受部署格式 V2；源 V2 export.yaml 由离线工具转换，`model_spec` 声明相机、类别、网格、采样轴、容量、Query 和解码语义。只支持已实现的算法族，不是任意 BEVFusion 模型执行器。
+- BEVFusionDet：只接受 `kind: bevfusion_det`、`deployment_format_version: 2` 的部署 manifest；源 `export.yaml` 由离线工具构建部署资产，`model_spec` 声明相机、类别、网格、采样轴、容量、Query 和解码语义。只支持已实现的算法族，不是任意 BEVFusion 模型执行器。
 - GRAE-3DMOT：独立 manifest、Spatial/Temporal Engine、业务类别绑定及动态 Profile。
 
 资产准备入口和兼容性见 [CenterPoint](CENTERPOINT_VOXEL.md)、[BEVFusionDet](BEVFUSION_DET.md)、[GRAE](GRAE_3DMOT.md) 与 [离线工具](TENSORRT_TOOLS.md)。
