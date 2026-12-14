@@ -77,6 +77,9 @@ void FactoryTest(const GRAETrackerConfig& config,std::unique_ptr<ITracker>& trac
     ITracker* original=tracker.get();
     auto bad=config;bad.object_classes.push_back(bad.object_classes.front());
     Check(!CreateGRAETracker(bad,tracker).ok() && tracker.get()==original,"invalid classes preserve instance");
+    bad=config;bad.class_mapping.emplace();
+    Check(CreateGRAETracker(bad,tracker).code==ErrorCode::InvalidConfig && tracker.get()==original,
+          "invalid explicit mapping preserves instance");
     bad=config;bad.device_id=-1;
     Check(CreateGRAETracker(bad,tracker).code==ErrorCode::InvalidConfig && tracker.get()==original,"invalid device preserves instance");
     bad=config;bad.ego_frame_id.clear();
@@ -136,6 +139,29 @@ void ConversionRollbackTest(ITracker& tracker) {
     Near(Find(out,1).velocity->x,.25);
     std::cout<<"PASS tilted output failure preserves state, timestamp, ID counter and complete public output; same-time retry\n";
 }
+void ExplicitMappingTest(GRAETrackerConfig config) {
+    config.object_classes={{-42,"alias_a"},{7,"alias_b"},{9,"car"}};
+    config.class_mapping=GRAEClassMapping{{"alias_a","car"},{"alias_b","car"},{"car",std::nullopt}};
+    std::unique_ptr<ITracker> tracker;
+    Ok(CreateGRAETracker(config,tracker));
+    config.class_mapping.reset();
+    Check(tracker->supported_class_ids()==std::vector<std::int32_t>({-42,7}),
+          "explicit supported IDs cached in declaration order");
+    TrackingResult out;
+    Update(*tracker,Context(kTime),{Det(0,-42),Det(5,9)},out);
+    Check(out.objects.size()==1 && out.objects[0].class_id==-42 && out.objects[0].track_id==1,
+          "explicit null filtered, original input ID preserved");
+    Update(*tracker,Context(kTime+1000000000),{Det(0,7)},out);
+    Check(out.objects.size()==1 && out.objects[0].class_id==7 && out.objects[0].track_id==1,
+          "same model class may match across input IDs without changing association");
+    const auto saved=out;
+    const auto c=Context(kTime+2000000000);
+    Check(tracker->Update({c.header,{Det(0,999)}},c,out).code==ErrorCode::InvalidArgument && Same(out,saved),
+          "unknown ID rejected transactionally");
+    Update(*tracker,c,{Det(0,7)},out);
+    Check(out.objects.size()==1 && out.objects[0].track_id==1,"retry after invalid input");
+    std::cout<<"PASS explicit mapping with real public API and immutable instance configuration\n";
+}
 void IndependentTest(const GRAETrackerConfig& config,ITracker& first) {
     std::unique_ptr<ITracker> second;Ok(CreateGRAETracker(config,second));
     TrackingResult out;Update(*second,Context(0),{Det(0,7)},out);Check(out.objects[0].track_id==1,"independent tracker lifetime/time");
@@ -160,9 +186,10 @@ int main(int argc,char** argv) {
         }
         Check(cuda_status==cudaSuccess,"CUDA device enumeration failed");
         config.ego_frame_id="vehicle";
+        config.class_mapping.reset(); // use independent deterministic test fixtures
         config.object_classes={{7,"truck"},{-1,"car"},{9,"barrier"},{100,"pedestrian"}};
         std::unique_ptr<ITracker> tracker;
-        FactoryTest(config,tracker);ContinuousTest(*tracker);ConversionRollbackTest(*tracker);IndependentTest(config,*tracker);
+        FactoryTest(config,tracker);ContinuousTest(*tracker);ConversionRollbackTest(*tracker);IndependentTest(config,*tracker);ExplicitMappingTest(config);
         std::cout<<"PASS real public API Spatial/Temporal continuous-frame tracking\n";return 0;
     } catch (const std::exception& e) {std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
 }

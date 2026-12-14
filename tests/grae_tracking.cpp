@@ -25,7 +25,7 @@ Output Inference(const TrackingPlan& p,float feature=4,float logit=0) {
 }
 Status Prepare(TrackManager& manager,const DetectionResult& detections,const FrameContext& context,
                const GRAETrackerConfig& config,TrackingPlan& plan) {
-    ClassMapping mapping;auto status=BuildClassMapping(config.object_classes,mapping);
+    ClassMapping mapping;auto status=BuildClassMapping(config.object_classes,mapping,config.class_mapping);
     if (!status.ok()) return status;
     GeometryFrame geometry;status=DetectionsToReference(detections,context,config.ego_frame_id,mapping,geometry);
     if (!status.ok()) return status;
@@ -38,7 +38,7 @@ void InputPathTest() {
     const auto config=Config();auto c=Context(kTime);
     c.ego_pose->T_reference_from_ego={{2,-3,4},{std::cos(.2),std::sin(.2),0,0}};
     const DetectionResult detections{c.header,{Det(0,.12f),Det(1,.7f),Det(2,.9f,3),Det(3,.8f,7),Det(4,.01f)}};
-    ClassMapping mapping;Ok(BuildClassMapping(config.object_classes,mapping));
+    ClassMapping mapping;Ok(BuildClassMapping(config.object_classes,mapping,config.class_mapping));
     GeometryFrame geometry;Ok(DetectionsToReference(detections,c,config.ego_frame_id,mapping,geometry));
     TrackManager manager;TrackingPlan plan;Ok(manager.Prepare(geometry,mapping,plan));
     Check(plan.input.detections.filtered_detection_indices==std::vector<std::size_t>({0,2,4}),"merged original filtered indices");
@@ -74,6 +74,25 @@ void InputPathTest() {
     TrackManager empty;bad={c.header,std::vector<Detection>(129,Det(0,.01f))};
     Check(!Prepare(empty,bad,c,config,plan).ok(),"fixed limit still checked before first-frame score filter");
     std::cout<<"PASS single geometry path, exact tensors, source indices and prefilter validation\n";
+}
+void ExplicitMappingTrackingTest() {
+    GRAETrackerConfig config;
+    config.object_classes={{-42,"alias_a"},{7,"alias_b"},{3,"excluded"}};
+    config.class_mapping=GRAEClassMapping{{"alias_a","car"},{"alias_b","car"},{"excluded",std::nullopt}};
+    TrackManager manager;
+    TrackingPlan plan;
+    TrackingFrame out;
+    auto c=Context(kTime);
+    Ok(Prepare(manager,{c.header,{Det(0,.9f,-42),Det(2,.9f,3)}},c,config,plan));
+    Ok(manager.Apply(plan,Inference(plan),out));
+    Check(out.objects.size()==1 && out.objects[0].id==1 && out.objects[0].geometry.class_id==-42,
+          "first observed business ID preserved");
+    c=Context(kTime+1000000000);
+    Ok(Prepare(manager,{c.header,{Det(0,.9f,7)}},c,config,plan));
+    Ok(manager.Apply(plan,Inference(plan),out));
+    Check(out.objects.size()==1 && out.objects[0].id==1 && out.objects[0].geometry.class_id==7 &&
+          out.objects[0].geometry.model_class_index==0,"aliases share original model-class association and latest input ID");
+    std::cout<<"PASS explicit mapping across frames retains original association semantics\n";
 }
 void AssignmentTest() {
     Assignment a;
@@ -240,6 +259,6 @@ void CapacityTest() {
 }
 } // namespace
 int main() {
-    try {InputPathTest();AssignmentTest();AssociationTest();ManagerTest();CapacityTest();ProfileCapacityTest();return 0;}
+    try {InputPathTest();ExplicitMappingTrackingTest();AssignmentTest();AssociationTest();ManagerTest();CapacityTest();ProfileCapacityTest();return 0;}
     catch (const std::exception& e) {std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
 }

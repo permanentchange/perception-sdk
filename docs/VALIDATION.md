@@ -8,7 +8,7 @@
 - CPU ELF/CPack 夹具：PASS。七种后端组合均生成并解包 DEB，核对依赖、RUNPATH、libspconv 字节一致性及安装组件选择；无 SONAME、错误 SONAME、绝对 DT_NEEDED 和 GRAE-only 意外检测器依赖的回归检查通过。
 - 以上使用真实主机 CMake/CPack 与合成库/路径，不是实际 CUDA 后端构建或推理。目标 x86_64/Orin 的新交付流程、各组合真实 DEB/apt 安装及模型推理：NOT RUN。
 
-此前 [6210d674](https://github.com/permanentchange/perception-sdk/commit/6210d6745f7b4ca148ed480beb9c02a6447748c7) 的 [CPU contracts #65](https://github.com/permanentchange/perception-sdk/actions/runs/49226198973) 为 PASS；不能代替本次提交的 CI。
+此前 [6210d674](https://github.com/permanentchange/perception-sdk/commit/6210d6745f7b4ca148ed480beb9c02a6447748c7) 的 [CPU contracts #65](https://github.com/permanentchange/perception-sdk/actions/runs/49226198973) 为 PASS。[b167a81d 的 CPU contracts #66](https://github.com/permanentchange/perception-sdk/actions/runs/49227986565) 为 FAIL：安装夹具预检缺少系统路径下的 CMake/CPack，未通过完整 CI。后续 CI 显式安装 Ubuntu cmake；新结果以对应提交的 CI 为准。
 
 ## GRAE-only 回归：2026-12-14
 

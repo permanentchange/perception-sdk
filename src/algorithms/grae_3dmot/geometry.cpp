@@ -97,15 +97,30 @@ void ValidateGeometry(const ObjectGeometry& g) {
             "Invalid GRAE geometry/time/class/velocity", ErrorCode::InvalidArgument);
     (void)Unit(g.rotation);
 }
-Status BuildClassMapping(const ClassTable& table, ClassMapping& output) {
+Status BuildClassMapping(const ClassTable& table, ClassMapping& output,
+                         const std::optional<GRAEClassMapping>& bindings) {
     return Guard([&] {
         Require(!table.empty(), "Empty object_classes", ErrorCode::InvalidConfig);
+        Require(!bindings || bindings->size() == table.size(),
+                "class_mapping must cover every object class exactly once", ErrorCode::InvalidConfig);
         ClassMapping next;
         std::set<std::string> seen;
         for (const auto& c : table) {
             Require(!c.name.empty() && seen.insert(c.name).second && next.count(c.id) == 0,
                     "Invalid/duplicate object_classes", ErrorCode::InvalidConfig);
-            const auto it = std::find(kClasses.begin(),kClasses.end(),c.name);
+            const std::string* model_name = &c.name;
+            if (bindings) {
+                const auto binding = bindings->find(c.name);
+                Require(binding != bindings->end(), "Missing class_mapping entry: " + c.name, ErrorCode::InvalidConfig);
+                if (!binding->second) {
+                    next.emplace(c.id,-1);
+                    continue;
+                }
+                model_name = &*binding->second;
+            }
+            const auto it = std::find(kClasses.begin(),kClasses.end(),*model_name);
+            Require(!bindings || it != kClasses.end(),
+                    "Unknown GRAE model class: " + *model_name, ErrorCode::InvalidConfig);
             next.emplace(c.id,it == kClasses.end() ? -1 : static_cast<int>(it-kClasses.begin()));
         }
         output = std::move(next);
@@ -149,7 +164,7 @@ Status DetectionsToReference(const DetectionResult& detections, const FrameConte
 Status DetectionsToReference(const DetectionResult& detections, const FrameContext& context,
                              const GRAETrackerConfig& config, GeometryFrame& output) {
     ClassMapping mapping;
-    const auto status = BuildClassMapping(config.object_classes,mapping);
+    const auto status = BuildClassMapping(config.object_classes,mapping,config.class_mapping);
     if (!status.ok()) return status;
     return DetectionsToReference(detections,context,config.ego_frame_id,mapping,output);
 }

@@ -264,6 +264,7 @@ Status CreateGRAETracker(const GRAETrackerConfig& c, std::unique_ptr<ITracker>& 
     return guard([&]() -> Status {
         if (c.model_config_path != "mock://grae_3dmot" || c.device_id < 0 || c.ego_frame_id.empty() || !classes_ok(c.object_classes))
             return config_error("TEST-ONLY mock requires mock://grae_3dmot and valid class table");
+        if (c.class_mapping) return unsupported("TEST-ONLY mock does not implement GRAE class_mapping");
         auto next = std::make_unique<MockTracker>(c);
         if (next->supported_class_ids().empty()) return config_error("no supported mock class");
         instance = std::move(next); return {};

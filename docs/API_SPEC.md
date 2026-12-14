@@ -28,7 +28,9 @@ CenterPointVoxelConfig公开model_config_path、device_id、ego_frame_id、optio
 
 BEVFusionDetConfig 持有 model_config_path、device_id、model_frame_id、ego_frame_id、T_ego_from_lidar、静态标定（pinhole 或原生 Float32 矩阵二选一）、禁用相机 ID、max_time_delta_ns、score_threshold（默认 0.3，仅最终过滤）及可选诊断目录。部署 YAML 的 model_config 指向 BEVFusionDet 部署 manifest；相机槽、类别、Query、图外参数均由模型声明，Engine 端口由运行时核对。仅接受符合 [BEVFusionDet 契约](BEVFUSION_DET.md) 的输入。
 
-BEVFusionConfig另有固定cameras与occupancy_memory_type；GRAETrackerConfig有绑定的Object类别表。模型固有输入输出、权重、预处理、网格、类别映射在模型manifest；设备、安装标定、输出位置、已明确支持的阈值属于部署参数。按真实需求增加强类型字段，不设计动态配置字典。
+BEVFusionConfig 另有固定 cameras 与 occupancy_memory_type；GRAETrackerConfig 持有输入 Object 类别表及可选 class_mapping，属于 GRAE 专属部署参数，见 [GRAE](GRAE_3DMOT.md)。模型固有输入输出、权重、预处理、网格及模型固有类别规则在模型 manifest；设备、安装标定、输出位置、已明确支持的阈值属于部署参数。按真实需求增加强类型字段，不设计动态配置字典。
+
+GRAETrackerConfig 新增 class_mapping 后内存布局发生变化，涉及该类型的消费者必须使用匹配头文件与库重新编译链接；不得混用旧二进制。ITracker 和公共结果类型不变。
 
 各执行接口提供object_classes()。BEVFusionDet 另提供 required_camera_ids()，BEVFusion 另提供 occupancy_classes()/required_camera_ids()，Tracker 提供 supported_class_ids()。const引用在实例生命期内稳定；销毁后需要使用则自行拷贝。相机按ID匹配，不按输入vector位置猜槽位。
 

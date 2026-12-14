@@ -121,7 +121,7 @@ Status PrepareInputs(const DetectionResult& detections, const FrameContext& cont
     return Guard([&] {
         Require(ValidLimits(limits) && tracks.size() <= static_cast<std::size_t>(limits.m), "GRAE history exceeds actual profile", ErrorCode::InvalidArgument);
         ClassMapping mapping;
-        Success(BuildClassMapping(config.object_classes,mapping));
+        Success(BuildClassMapping(config.object_classes,mapping,config.class_mapping));
         GeometryFrame geometry;
         Success(DetectionsToReference(detections,context,config.ego_frame_id,mapping,geometry));
         Success(PrepareInputs(std::move(geometry),mapping,tracks,output,limits));

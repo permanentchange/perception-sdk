@@ -18,7 +18,7 @@
 - CenterPoint 点云须已经位于 Ego，CLI 显式 `--assume-ego`。BEVFusionDet 使用 [部署模型与 prepared 输入](BEVFUSION_DET.md)，资产必须满足当前模型契约。
 - 每帧提供真实且严格递增的 int64 纳秒时间戳，Detection 与 Context Header 一致；同序列参考系固定，序列边界 Reset。
 - 默认要求有效 EgoPose；仅测试时显式 `--static-ego` 才使用静止假设，报告标明来源，不覆盖已提供的位姿。
-- 创建 Tracker 前以 detector->object_classes() 绑定业务类别；GRAE 按精确名称识别支持类别，通过 supported_class_ids() 查询。不得把 bi/ped 或通用车辆名称自动当成模型类别。部署模型的 classes 表与 model_spec.classes 必须一致；不通过改写导出 manifest 欺骗类别匹配。
+- 创建 Tracker 前以 detector->object_classes() 提供实际输入类别表；GRAE 默认精确名称匹配，也可在自身部署配置中显式设置 class_mapping（须覆盖实际输入名称）。通过 supported_class_ids() 查询支持类别。应用负责提供真实类别语义；不自动猜测别名，不改写检测模型 manifest。多对一映射及输出 ID 语义见 [GRAE 类别适配](GRAE_3DMOT.md#输入类别适配)。
 - 可选 `--score-threshold VALUE` 覆盖检测器公共最终阈值，范围 [0,1]；不改变模型过滤、NMS 或匹配规则。容量超限不截断。
 
 示例序列清单（相对路径以清单目录解析）：

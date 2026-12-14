@@ -1,4 +1,5 @@
 #include "config.hpp"
+#include "geometry.hpp"
 #include <yaml-cpp/yaml.h>
 #include <filesystem>
 #include <set>
@@ -63,7 +64,7 @@ namespace perception {
 Status LoadGRAETrackerConfig(const std::string& path, GRAETrackerConfig& output) {
     try {
         const auto root = YAML::LoadFile(path);
-        grae::Keys(root, {"model_config", "device_id", "ego_frame_id", "object_classes"});
+        grae::Keys(root, {"model_config", "device_id", "ego_frame_id", "object_classes", "class_mapping"});
         GRAETrackerConfig config;
         config.model_config_path = grae::Resolve(std::filesystem::absolute(path).parent_path(), root["model_config"].as<std::string>());
         config.device_id = root["device_id"].as<std::int32_t>();
@@ -71,16 +72,27 @@ Status LoadGRAETrackerConfig(const std::string& path, GRAETrackerConfig& output)
         grae::Require(config.device_id >= 0 && !config.ego_frame_id.empty(), "Invalid device/frame", ErrorCode::InvalidConfig);
         grae::Require(root["object_classes"].IsSequence() && root["object_classes"].size() > 0,
                       "object_classes must be a nonempty sequence", ErrorCode::InvalidConfig);
-        std::set<std::int32_t> ids;
-        std::set<std::string> names;
         for (const auto& item : root["object_classes"]) {
             grae::Keys(item, {"id", "name"});
-            const auto id = item["id"].as<std::int32_t>();
-            const auto name = item["name"].as<std::string>();
-            grae::Require(!name.empty() && ids.insert(id).second && names.insert(name).second,
-                          "Invalid/duplicate object class", ErrorCode::InvalidConfig);
-            config.object_classes.push_back({id, name});
+            config.object_classes.push_back({item["id"].as<std::int32_t>(), item["name"].as<std::string>()});
         }
+        const auto bindings = root["class_mapping"];
+        if (bindings.IsDefined()) {
+            grae::Require(bindings.IsMap(), "class_mapping must be a map", ErrorCode::InvalidConfig);
+            auto& mapping = config.class_mapping.emplace();
+            for (const auto& item : bindings) {
+                grae::Require(item.first.IsScalar() && (item.second.IsScalar() || item.second.IsNull()),
+                              "Expected input class name and model class name or null", ErrorCode::InvalidConfig);
+                const auto name = item.first.as<std::string>();
+                std::optional<std::string> target;
+                if (!item.second.IsNull()) target = item.second.as<std::string>();
+                grae::Require(mapping.emplace(name,std::move(target)).second,
+                              "Duplicate class_mapping key: " + name, ErrorCode::InvalidConfig);
+            }
+        }
+        grae::ClassMapping mapping;
+        const auto checked = grae::BuildClassMapping(config.object_classes,mapping,config.class_mapping);
+        if (!checked.ok()) return {checked.code,path + ": " + checked.message};
         grae::Model model;
         const auto status = grae::LoadModel(config.model_config_path, model);
         if (!status.ok()) return status;

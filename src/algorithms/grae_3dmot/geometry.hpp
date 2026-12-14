@@ -36,7 +36,8 @@ struct TrackSnapshot {
 };
 // -1 means a declared but unsupported class, not an unknown class ID.
 using ClassMapping = std::map<std::int32_t,int>;
-Status BuildClassMapping(const ClassTable&, ClassMapping& output);
+Status BuildClassMapping(const ClassTable&, ClassMapping& output,
+                         const std::optional<GRAEClassMapping>& bindings = std::nullopt);
 Status InverseTransform(const RigidTransform&, RigidTransform& output);
 Status TransformGeometry(const ObjectGeometry&, const RigidTransform& target_from_source,
                          const std::string& source_frame, const std::string& target_frame,

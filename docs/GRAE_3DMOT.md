@@ -14,10 +14,48 @@
 Runtime 返回原始 Logits，Sigmoid 属于 Association。示例 Profile 为 N=1/64/128、M=1/48/256；唯一 Profile 的 MIN/OPT/MAX、端口数量/名称/方向、dtype、device/linear 格式、动态声明和解析输出 Shape 均与真实 Engine 核对。
 
 - [model.example.yaml](../models/grae_3dmot/model.example.yaml) 描述 schema、Engine 相对路径、Profile、固定 feature_dimension=128 和模型类别顺序：`car, pedestrian, bicycle, bus, motorcycle, trailer, truck`。
-- [deployment.example.yaml](../models/grae_3dmot/deployment.example.yaml) 描述 model_config、device_id、ego_frame_id、object_classes。路径相对所属 YAML 解析；加载失败保留旧配置。
-- `object_classes` 是业务表，ID 可为完整有符号 int32_t，不等于模型索引。创建时按精确名称建立一次只读映射，公共支持 ID 按配置声明顺序缓存。不支持名称过滤，未声明业务 ID 拒绝，历史业务/模型类别必须一致。
+- [deployment.example.yaml](../models/grae_3dmot/deployment.example.yaml) 描述 model_config、device_id、ego_frame_id、object_classes 和可选 class_mapping。路径相对所属 YAML 解析；加载失败保留旧配置。
+- `object_classes` 是输入业务表，ID 可为完整有符号 int32_t，不等于模型索引。实例创建时建立一次只读映射，公共支持 ID 按配置声明顺序缓存。不支持类别过滤，未声明业务 ID 拒绝，历史业务/模型类别必须一致。
 - 私有 `contract.hpp` 集中固定维度、类别及实现上限。合法较小 Profile 仍支持；真实 Engine 验证后的实际 N/M 上限传入 Features 和 TrackManager。固定 N 上限在类别过滤后、首帧分数过滤前检查；实际 N 在特征构建前检查；下一历史 M 在提交前检查，不截断或暗中删除轨迹。
 - N=0 不执行 TensorRT，输出 [0,128] 特征与 [0,M] affinity；N>0、M=0 仅执行 Spatial，motion 等于 instance，affinity 为 [N,0]。零轴只表示逻辑空 Tensor，不提交 Engine。
+
+
+### 输入类别适配
+
+`class_mapping` 是 GRAE 自身的部署配置，与检测器实现无关，不属于模型 manifest 或 SDK 公共类别机制。
+
+- 省略时保留按名称精确匹配的行为，不匹配的已声明类别过滤。
+- 显式提供时必须覆盖 `object_classes` 中所有名称且没有额外键；值为固定七类别之一或 YAML null（不参与跟踪）。空映射、重复键、缺项、未知名称或非法模型类别均返回 InvalidConfig；不做模糊匹配或业务别名猜测。
+- C++ 使用 `GRAETrackerConfig::class_mapping`（`std::optional<GRAEClassMapping>`）；nullopt 表示使用默认规则。加载和创建采用相同校验，失败保留旧配置或实例。映射在实例生命周期内不变，修改需重新创建。
+- 多个输入名称可映射到同一模型类别，仍使用 GRAE 原有模型类别约束进行关联；匹配成功时同一 Track ID 的 class_id 可随最新观测改变，预测保留最后观测 ID。输出始终使用输入业务 ID，不返回模型索引。配置者负责类别语义正确性及多对一关联的适用性。
+
+以下仅为假设输入类别的配置示例，不是针对任何检测模型的推荐映射：
+
+~~~yaml
+model_config: model.yaml
+device_id: 0
+ego_frame_id: ego
+object_classes:
+  - {id: -7, name: walking_person}
+  - {id: 21, name: passenger_car}
+  - {id: 99, name: excluded_object}
+class_mapping:
+  walking_person: pedestrian
+  passenger_car: car
+  excluded_object: null
+~~~
+
+C++ 对应字段可直接赋值：
+
+~~~cpp
+config.class_mapping = perception::GRAEClassMapping{
+    {"walking_person", "pedestrian"},
+    {"passenger_car", "car"},
+    {"excluded_object", std::nullopt},
+};
+~~~
+
+`GRAETrackerConfig` 新增成员改变了其 ABI；使用该类型、加载器或工厂的消费者须以同一 SDK 版本源码重新编译、重新链接，不可混用新旧头文件与二进制。其他算法的配置、公共数据和 ITracker 接口未改变。Mock 不实现显式类别映射，请求时返回 UnsupportedFormat。
 
 ## 内部职责和执行流
 
@@ -65,7 +103,7 @@ SDK XY 速度采用明确的源平面假设 `(vx,vy,0)` 再旋转，内部标记
 
 - 稳定 Sigmoid 使用 `exp(-abs(logit))`，避免大正/负 Logits 溢出。
 - `affinity=0.5*sigmoid(logit)+0.5*exp(-hypot(dx,dy))`，这里为普通 XY 欧氏距离，**不是模型输入的四次方根距离**；`cost=1-affinity`。
-- 模型类别不同的边设为禁止，不使用距离或类别近似绕过。高分 score>0.24 先与全部历史匹配，limit=0.9；低分 score≤0.24 仅与剩余历史匹配，limit=0.8；检测和轨迹索引映射回原 Tensor 顺序。
+- 模型类别不同的边设为禁止，不使用距离或类别近似绕过；显式映射的多个业务别名可共享模型类别，关联规则不变。高分 score>0.24 先与全部历史匹配，limit=0.9；低分 score≤0.24 仅与剩余历史匹配，limit=0.8；检测和轨迹索引映射回原 Tensor 顺序。
 - 仓库没有可复用的 LAPJV。私有原生 C++ 匈牙利求解器采用 `N+M` 方阵：真实边为 cost，真实行→虚拟列及虚拟行→真实列各为 limit/2，虚拟→虚拟为 0。最小化 `sum(matched costs)+unmatched endpoints*limit/2`，与 `lap.lapjv(extend_cost=True,cost_limit=...)` 的核心数学目标一致。禁止边及超过 limit 的边在求解前排除；不是强制匹配后过滤，也不最大化匹配数量或使用贪心。
 - 求解器面向 GRAE 的非负代价和 [0,1] limit，支持矩形及零行/列矩阵。按行列升序扫描，严格小于时更新最短路径，不添加扰动。相同代价时结果确定，但不承诺与 LAPJV 的同成本选择相同；等于 limit 的边可能与虚拟未匹配方案并列。
 - 没有引入第三方求解器源码、库或 Python Runtime。

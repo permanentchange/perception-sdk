@@ -124,6 +124,9 @@ int main() {
     const std::set<std::int32_t> supported(other->supported_class_ids().begin(),other->supported_class_ids().end());
     CHECK(supported.size()==2 && supported.count(41) && supported.count(-7) && !supported.count(99));
     auto* original_tracker=other.get();
+    auto explicit_mapping=mapped;
+    explicit_mapping.class_mapping.emplace();
+    CHECK(CreateGRAETracker(explicit_mapping,other).code==ErrorCode::UnsupportedFormat && other.get()==original_tracker);
     auto bad_table=mapped; bad_table.object_classes.push_back({41,"truck"});
     CHECK(CreateGRAETracker(bad_table,other).code==ErrorCode::InvalidConfig && other.get()==original_tracker);
     bad_table=mapped; bad_table.object_classes.push_back({100,"car"});

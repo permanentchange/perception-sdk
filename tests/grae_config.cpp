@@ -1,4 +1,5 @@
 #include "algorithms/grae_3dmot/config.hpp"
+#include "algorithms/grae_3dmot/geometry.hpp"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -44,6 +45,39 @@ int main(int argc, char** argv) {
         GRAETrackerConfig config;
         Expect(LoadGRAETrackerConfig(deploy_file.string(),config).ok(),"deployment load failed");
         Expect(config.model_config_path == model_file.string() && config.device_id == 1 && config.object_classes[0].id == std::numeric_limits<std::int32_t>::min(),"deployment mismatch");
+        Expect(!config.class_mapping.has_value(),"omitted mapping must preserve exact-name mode");
+        const auto aliases = Changed(deployment,"name: pedestrian","name: ped");
+        const std::string explicit_deployment = aliases + "class_mapping:\n  car: null\n  ped: pedestrian\n";
+        Write(deploy_file,explicit_deployment);
+        Expect(LoadGRAETrackerConfig(deploy_file.string(),config).ok(),"explicit mapping load failed");
+        Expect(config.class_mapping && config.class_mapping->size()==2 &&
+               !config.class_mapping->at("car") && config.class_mapping->at("ped")==std::string("pedestrian"),
+               "mapping/null lost during YAML load");
+        const auto saved_mapping=config.class_mapping;
+        grae::ClassMapping resolved;
+        Expect(grae::BuildClassMapping(config.object_classes,resolved,config.class_mapping).ok() &&
+               resolved.at(std::numeric_limits<std::int32_t>::min())==-1 && resolved.at(12)==1,
+               "parsed mapping must resolve to model indices");
+        for (const auto& bad_mapping : {
+                std::string("class_mapping: {}\n"), std::string("class_mapping: null\n"),
+                std::string("class_mapping: [car, ped]\n"),
+                std::string("class_mapping:\n  car: car\n"),
+                std::string("class_mapping:\n  car: car\n  other: pedestrian\n"),
+                std::string("class_mapping:\n  car: car\n  ped: pedestrian\n  other: null\n"),
+                std::string("class_mapping:\n  car: car\n  ped: Pedestrian\n"),
+                std::string("class_mapping:\n  car: car\n  ped: ''\n"),
+                std::string("class_mapping:\n  car: car\n  ped: [pedestrian]\n"),
+                std::string("class_mapping:\n  car: car\n  ped: pedestrian\n  ped: null\n")}) {
+            Write(deploy_file,aliases+bad_mapping);
+            Expect(LoadGRAETrackerConfig(deploy_file.string(),config).code==ErrorCode::InvalidConfig,
+                   "invalid explicit mapping accepted");
+            Expect(config.class_mapping==saved_mapping && config.object_classes.at(1).name=="ped" &&
+                   config.device_id==1 && config.model_config_path==model_file.string(),
+                   "invalid explicit mapping modified config");
+        }
+        Write(deploy_file,deployment);
+        Expect(LoadGRAETrackerConfig(deploy_file.string(),config).ok() && !config.class_mapping,
+               "reloading legacy configuration must clear explicit mapping");
         for (const auto& bad : {
                 Changed(deployment,"device_id: 1","device_id: -1"),
                 Changed(deployment,"ego_frame_id: ego","ego_frame_id: ''"),

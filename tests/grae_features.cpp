@@ -118,6 +118,63 @@ void GeometryTest() {
     Expect(BuildClassMapping(duplicate,mapping).code==ErrorCode::InvalidConfig && mapping==old_map,"transactional duplicate class validation");
     std::cout << "PASS geometry transforms, upright boundary, metadata and class mapping\n";
 }
+void ExplicitMappingTest() {
+    auto config=Config();
+    config.object_classes={{-42,"road_user"},{5,"walking"},{9,"pedestrian"},{77,"rider"}};
+    config.class_mapping=GRAEClassMapping{{"road_user","car"},{"walking","pedestrian"},
+                                         {"pedestrian",std::nullopt},{"rider","pedestrian"}};
+    const auto c=Context();
+    auto detections=Detections(c);
+    auto ignored=detections.objects.back(); ignored.class_id=9;
+    auto rider=detections.objects.back(); rider.class_id=77;
+    detections.objects.push_back(ignored);
+    detections.objects.push_back(rider);
+    ClassMapping mapping;
+    Success(BuildClassMapping(config.object_classes,mapping,config.class_mapping));
+    Expect(mapping==ClassMapping({{-42,0},{5,1},{9,-1},{77,1}}),"explicit model indices");
+    PreparedInput prepared;
+    Success(PrepareInputs(detections,c,config,{},prepared));
+    const auto& frame=prepared.detections;
+    Expect(frame.objects.size()==3 && frame.filtered_detection_indices==std::vector<std::size_t>({2}),
+           "explicit null overrides exact-name matching");
+    Expect(frame.objects[0].class_id==-42 && frame.objects[1].class_id==5 &&
+           frame.objects[2].class_id==77 && frame.objects[2].original_detection_index==3,
+           "input IDs and source indices survive mapping");
+    const auto& coord=prepared.features.spatial.coordinate_info;
+    for (int row=0;row<3;++row)
+        for (int cls=0;cls<kClassCount;++cls)
+            Near(coord.values[row*kCoordinateDimension+kGeometryDimension+1+cls],
+                 cls==(row==0?0:1)?1:0,0);
+    Detection ego;
+    Success(GeometryToEgo(frame.objects[2],c,"ego",ego));
+    Expect(ego.class_id==77,"public result must not return the model index");
+    GeometryFrame standalone;
+    Success(DetectionsToReference(detections,c,config,standalone));
+    Expect(standalone.objects.size()==3 && standalone.objects[2].model_class_index==1,
+           "standalone geometry uses configured mapping");
+    const auto old=mapping;
+    for (int kind=0;kind<5;++kind) {
+        auto bad=config;
+        if (kind==0) bad.class_mapping->clear();
+        if (kind==1) bad.class_mapping->erase("walking");
+        if (kind==2) {bad.class_mapping->erase("walking");bad.class_mapping->emplace("typo","pedestrian");}
+        if (kind==3) bad.class_mapping->at("walking")="not_a_model_class";
+        if (kind==4) bad.object_classes.back().id=-42;
+        Expect(BuildClassMapping(bad.object_classes,mapping,bad.class_mapping).code==ErrorCode::InvalidConfig &&
+               mapping==old,"invalid mapping preserves resolved output");
+    }
+    auto invalid=detections;invalid.objects[2].box.length=0;
+    Expect(DetectionsToReference(invalid,c,config,standalone).code==ErrorCode::InvalidArgument &&
+           standalone.objects.size()==3,"filtered detection still validated");
+    invalid=detections;invalid.objects[2].class_id=999;
+    Expect(DetectionsToReference(invalid,c,config,standalone).code==ErrorCode::InvalidArgument,
+           "undeclared class is not a filtered class");
+    for (auto& entry:*config.class_mapping) entry.second.reset();
+    Success(PrepareInputs(detections,c,config,{},prepared));
+    Expect(prepared.detections.objects.empty() && prepared.detections.filtered_detection_indices.size()==4,
+           "all explicitly unsupported classes remain legal");
+    std::cout<<"PASS explicit class mapping, one-hot, filtering, original IDs and transactional validation\n";
+}
 void FeatureTest() {
     const auto c=Context(); const auto config=Config(); const auto detections=Detections(c);
     PreparedInput prepared;
@@ -188,6 +245,6 @@ void FeatureTest() {
 }
 } // namespace
 int main() {
-    try { GeometryTest(); FeatureTest(); return 0; }
+    try { GeometryTest(); ExplicitMappingTest(); FeatureTest(); return 0; }
     catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
 }

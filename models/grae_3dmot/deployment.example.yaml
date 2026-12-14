@@ -2,7 +2,9 @@
 model_config: model.example.yaml
 device_id: 0
 ego_frame_id: ego
-# Business class IDs are mapped by name to the fixed model class order.
+# Business class IDs are mapped by exact name by default.
+# Optional class_mapping: cover every object_classes name with a model class name or null.
+# See docs/GRAE_3DMOT.md; never change the model's fixed class order.
 object_classes:
   - {id: 0, name: car}
   - {id: 1, name: pedestrian}
