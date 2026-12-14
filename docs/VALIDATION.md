@@ -8,7 +8,7 @@
 - CPU ELF/CPack 夹具：PASS。七种后端组合均生成并解包 DEB，核对依赖、RUNPATH、libspconv 字节一致性及安装组件选择；无 SONAME、错误 SONAME、绝对 DT_NEEDED 和 GRAE-only 意外检测器依赖的回归检查通过。
 - 以上使用真实主机 CMake/CPack 与合成库/路径，不是实际 CUDA 后端构建或推理。目标 x86_64/Orin 的新交付流程、各组合真实 DEB/apt 安装及模型推理：NOT RUN。
 
-此前 [6210d674](https://github.com/permanentchange/perception-sdk/commit/6210d6745f7b4ca148ed480beb9c02a6447748c7) 的 [CPU contracts #65](https://github.com/permanentchange/perception-sdk/actions/runs/49226198973) 为 PASS。[b167a81d 的 CPU contracts #66](https://github.com/permanentchange/perception-sdk/actions/runs/49227986565) 为 FAIL：安装夹具预检缺少系统路径下的 CMake/CPack，未通过完整 CI。后续 CI 显式安装 Ubuntu cmake；新结果以对应提交的 CI 为准。
+此前 [6210d674](https://github.com/permanentchange/perception-sdk/commit/6210d6745f7b4ca148ed480beb9c02a6447748c7) 的 [CPU contracts #65](https://github.com/permanentchange/perception-sdk/actions/runs/49226198973) 为 PASS。[b167a81d 的 CPU contracts #66](https://github.com/permanentchange/perception-sdk/actions/runs/49227986565) 为 FAIL：安装夹具预检缺少系统路径下的 CMake/CPack，未通过完整 CI。后续 CI 显式安装 Ubuntu cmake；[d3936aac 的 CPU contracts #67](https://github.com/permanentchange/perception-sdk/actions/runs/49229392989) 已恢复 PASS（含 GRAE 类别适配 CPU 回归）。
 
 ## GRAE-only 回归：2026-12-14
 
@@ -21,6 +21,8 @@
 | 真实移动自车、MOT、Orin、性能与正式 DEB | NOT RUN |
 
 本次未重新导出模型或重建 Engine。通过的是独立回归与构造输入的功能验证，不代表模型精度或生产部署验收。
+
+GRAE Profiling/Benchmark 已接入正式 Update；实际 x86_64/Orin 的 OFF/ON 输出对照、N/M 分布和端到端性能数据仍待实机验收（NOT RUN）。CPU 计时及报告夹具不替代真实 GPU 计时。
 
 ## exp20261111 / epoch_50 源包交接：2026-12-14
 

@@ -1,5 +1,7 @@
 #include "algorithms/grae_3dmot/assignment.hpp"
 #include "algorithms/grae_3dmot/track_manager.hpp"
+#include "profiling.hpp"
+#include <set>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -257,8 +259,47 @@ void CapacityTest() {
     Check(out.objects.empty() && unsupported.tracks()[0].age==2,"all unsupported advances without predicted output");
     std::cout<<"PASS input/next-state capacity, exact age boundary and rollback\n";
 }
+void ProfilingTest() {
+    SetInferenceProfilingEnabled(false);
+    TrackManager baseline;
+    const auto first=Plan(baseline,kTime,{Det()});
+    TrackingFrame expected;
+    Ok(baseline.Apply(first,Inference(first),expected));
+    Check(GetLastInferenceProfile().algorithm.empty(),"disabled profiling publishes no sample");
+    struct ResetProfiling {~ResetProfiling(){SetInferenceProfilingEnabled(false);}} reset;
+    SetInferenceProfilingEnabled(true);
+    TrackManager manager;
+    TrackingFrame actual;
+    {
+        profiling::InferenceScope profile("GRAE3DMOT");
+        const auto plan=Plan(manager,kTime,{Det()});
+        Ok(manager.Apply(plan,Inference(plan),actual));
+        profile.Success();
+    }
+    const auto profile=GetLastInferenceProfile();
+    Check(profile.success && profile.complete && profile.algorithm=="GRAE3DMOT" &&
+          std::isfinite(profile.wall_ms) && profile.wall_ms>=0,"CPU tracking profile");
+    std::set<std::string> stages;
+    for (const auto& stage:profile.stages) {
+        Check(stage.timer=="cpu" && std::isfinite(stage.elapsed_ms) && stage.elapsed_ms>=0 &&
+              stages.insert(stage.name).second,"valid aggregated CPU stage");
+    }
+    Check(stages==std::set<std::string>({"prediction","features","association","track_update"}),
+          "tracking CPU stage coverage");
+    Check(actual.objects.size()==expected.objects.size() && actual.objects.size()==1 &&
+          actual.objects[0].id==expected.objects[0].id &&
+          actual.objects[0].geometry.class_id==expected.objects[0].geometry.class_id &&
+          actual.objects[0].geometry.center.x==expected.objects[0].geometry.center.x &&
+          actual.objects[0].geometry.score==expected.objects[0].geometry.score,
+          "profiling must preserve track result");
+    const auto next=Plan(manager,kTime+1000000000,{});
+    Ok(manager.Apply(next,Inference(next),actual));
+    Check(GetLastInferenceProfile().wall_ms==profile.wall_ms,
+          "private calls outside public scope must not alter the snapshot");
+    std::cout<<"PASS CPU tracking stage profiling and disabled/scope contracts\n";
+}
 } // namespace
 int main() {
-    try {InputPathTest();ExplicitMappingTrackingTest();AssignmentTest();AssociationTest();ManagerTest();CapacityTest();ProfileCapacityTest();return 0;}
+    try {InputPathTest();ExplicitMappingTrackingTest();AssignmentTest();AssociationTest();ManagerTest();CapacityTest();ProfileCapacityTest();ProfilingTest();return 0;}
     catch (const std::exception& e) {std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
 }

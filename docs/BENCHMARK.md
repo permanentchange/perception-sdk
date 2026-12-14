@@ -1,6 +1,6 @@
 # Profiling 和 Benchmark
 
-Benchmark 复用已有 C++ demo、模型和输入，不训练、不导出模型。默认预热 10 次，测量 100 次；关闭 Profiling 的完整 `infer_wall` 作为主要性能指标。读取文件、创建 Detector、绘图及写报告不计入 `Infer`。
+Benchmark 复用正式算法实现和已有模型资产，不训练、不导出模型。默认预热 10 次、测量 100 次；关闭 Profiling 的完整 `infer_wall`（检测）或 `update_wall`（跟踪）作为主要性能指标。输入读取、实例创建及报告写入不计入单次执行时间。
 
 ## CenterPointVoxel
 
@@ -34,25 +34,69 @@ python3 -B tools/benchmark_bevfusion_det.py \
 
 若使用自定义安装库环境，可添加 `--keep-library-env`，并确保加载的是本次构建的 SDK，而非旧安装。每轮生成独立报告目录，包括 `report.json`、`measurements.csv` 和检测结果；不会覆盖模型配置或原始数据。
 
+## GRAE-3DMOT
+
+启用真实 GRAE 后端，且 `BUILD_TESTING` 或 `PERCEPTION_BUILD_EXAMPLES` 至少一项为 ON 时，构建 `grae_3dmot_benchmark`。该私有开发工具直接链接正式 GRAE/Profiling 对象代码，通过公共 `ITracker::Update` 执行并观察内部实际 N/M；不链接检测器，不新增公开诊断接口，不随 SDK 安装。安装后消费者仍可用公共 Profiling API。模型准备见 [GRAE](GRAE_3DMOT.md)。
+
+~~~bash
+DEPLOY=/path/to/deployment.yaml
+BENCH=/path/to/build/grae_3dmot_benchmark
+
+# 构造固定目标数量的连续序列（真实 TensorRT，非 Mock）
+python3 -B tools/benchmark_grae_3dmot.py "$DEPLOY" \
+  --benchmark "$BENCH" --objects 64 --warmup 10 --iterations 100
+
+# 相同输入的阶段分析，独立输出目录
+python3 -B tools/benchmark_grae_3dmot.py "$DEPLOY" \
+  --benchmark "$BENCH" --objects 64 --warmup 10 --iterations 100 --profile
+
+# 单帧建立历史后，测量 N=0 时仍有历史的空检测路径
+python3 -B tools/benchmark_grae_3dmot.py "$DEPLOY" \
+  --benchmark "$BENCH" --objects 0 --seed-objects 32 --warmup 0 --iterations 15 --profile
+~~~
+
+`--objects` 与 `--seed-objects` 范围 0..128（实际 Engine Profile 可更小）。构造序列采用静止 Ego、固定目标和递增 100ms 时间戳，使用配置中的第一个支持类；种子只通过正常 Update 建立历史，不注入或强制历史数量。种子和预热均推进同一实例状态但不计入测量，M 由算法实际状态决定。超出实际容量直接失败，不截断。
+
+真实序列可直接使用 [联合示例](DETECTION_TRACKING.md) 的 JSONL，或者外部系统提供相同 frame 契约的 JSONL：
+
+~~~bash
+python3 -B tools/benchmark_grae_3dmot.py "$DEPLOY" \
+  --benchmark "$BENCH" --sequence /path/to/detections.jsonl \
+  --sequence-id scene_0 --warmup 10 --iterations 100 --profile
+~~~
+
+每行 frame 使用 `record_type: "frame"`、sequence、id、timestamp_ns、sequence_id、frame_id、ego_pose（reference_frame_id、timestamp_ns、translation xyz、rotation wxyz）及 detections（class_id、score、box [cx,cy,cz,l,w,h,yaw]、可选 velocity xy）。可选首行 metadata 声明 object_classes（联合示例为 detector_classes）；存在时核对输入类别表。只选择一个连续序列，不重排、跨序列匹配、重复播放、改写时间或补造 EgoPose；帧数至少为 warmup+iterations。真实位姿来源按输入记录，静止假设不视为实测。Benchmark 不执行检测器，也不使用原 JSONL 的 tracks 作为历史。
+
+| GRAE Profile stage | 含义 |
+|---|---|
+| cpu.geometry | 输入验证、类别过滤与参考系转换 |
+| cpu.prediction / cpu.features | 历史预测、首帧过滤和特征构建 |
+| cpu.runtime_validation | TensorRT 输入检查 |
+| cpu.spatial_runtime / cpu.temporal_runtime | 整个模块调用，含 Shape、缓冲、传输、提交和既有同步 |
+| gpu.spatial / gpu.temporal | 各网络 enqueueV3 前后 CUDA Event；不含显式 H2D/D2H |
+| cpu.association / cpu.track_update / cpu.output_geometry | 关联、候选状态更新/提交和公共结果转换 |
+
+每帧记录实际 N（首帧及类别过滤后的特征数量）、M（关联前历史数量，包括未输出的保留轨迹）、原始检测/输出轨迹数量。N=0 跳过两网络，M=0 仅可能执行 Spatial，未执行的阶段不填 0。报告另按实际 (N,M) 分组统计 Update。生成 `report.json`、`measurements.csv`、带跟踪结果的 `measurements.jsonl`、runtime.log（真实输入还保存选定 replay.jsonl）；记录 GPU、构建信息及配置、Engine、输入和工具的 SHA256。此为开发工具的同对象代码测量，不替代独立安装库消费者的性能或生产验收。
+
 ## 报告含义
 
-- `infer_wall`：从调用 Infer 到返回的 wall-clock 时间，含必要同步和数据传输；报告 Mean、Std、P50、P95、P99 和串行 `1000/Mean_ms` FPS。
+- `infer_wall` / `update_wall`：从调用 Infer / Update 到返回的 wall-clock 时间，含必要同步、数据传输和公共结果构建；报告 Mean、Std、Min、Max、P50、P95、P99 和串行 `1000/Mean_ms` FPS。
 - `initialization_wall`：实例创建时间，单独统计。
 - `cpu.*`：主机线程阶段的 wall-clock 区间；名称含 `submit` / `wait` 时，不表示纯 CPU 算术。
 - `gpu.*`：各执行 Stream 上的 CUDA Event 区间，包含调度、等待及队列效应，不等于单纯 Kernel 运行时间。BEVFusionDet 相机/LiDAR 分支可能重叠，`gpu.camera_branch_join` 不是相机计算时间。
-- **不得将 CPU/GPU 阶段时间相加当作完整 Infer 时间。** 不同精度、平台、输入位置或 Engine 的数据必须注明口径。
-- GPU 测试返回 77/Skipped 不能标为通过；Profiling 不完整或实际 Infer 失败也不得进入成功样本统计。
+- **不得将 CPU/GPU 阶段时间相加当作完整 Infer/Update 时间。** 不同精度、平台、输入位置或 Engine 的数据必须注明口径。
+- GPU 测试返回 77/Skipped 不能标为通过；Profiling 不完整或实际 Infer/Update 失败也不得进入成功样本统计。
 
 ## C++ Profiling API
 
-默认关闭，按调用线程开启；不改变 Detector 的 ABI：
+默认关闭，按调用线程开启；不改变现有算法的 ABI：
 
 ~~~cpp
 #include <perception/profiling.hpp>
 perception::SetInferenceProfilingEnabled(true);
-auto status = detector->Infer(input, result);
+auto status = detector->Infer(input, result); // 或 tracker->Update(detections, context, tracks);
 const auto profile = perception::GetLastInferenceProfile();
 perception::SetInferenceProfilingEnabled(false);
 ~~~
 
-只使用 `status.ok()`、`profile.success` 且 `profile.complete` 的记录。每次 Profiling 应和 OFF 交替对照，同时比较检测输出，不能把设备状态波动误认为加速或计时成本。目标平台测试范围和尚缺的验收见 [验证状态](VALIDATION.md)。
+只使用 `status.ok()`、`profile.success` 且 `profile.complete` 的记录。每次 Profiling 应和 OFF 交替对照，同时比较检测或跟踪输出，不能把设备状态波动误认为加速或计时成本。目标平台测试范围和尚缺的验收见 [验证状态](VALIDATION.md)。

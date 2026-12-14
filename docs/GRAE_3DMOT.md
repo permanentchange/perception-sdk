@@ -179,6 +179,10 @@ Suite 检查 n1_m1 → n64_m48 → n1_m1、三个推理入口、空输入/首帧
 
 退出码 0=PASS、1=FAIL、77=SKIP。未配置模型或无 GPU/驱动时 SKIP；明确提供的配置/资产缺失或加载执行失败为 FAIL。`grae_runtime_errors` 只给定错误码测试排空错误传播，没有真实 GPU 故障注入。完整 CPU/Mock/联合构建方式见 [BUILD_AND_RUN](BUILD_AND_RUN.md)。
 
+## 性能测量
+
+公共 Profiling 默认关闭，可在 Update 调用线程按需开启；GRAE 使用相同 CPU/ CUDA Event 基础设施，不增加同步或改变关联策略。独立 Benchmark 支持构造序列和外部检测/EgoPose JSONL，记录实际 N/M、Update 延迟、分阶段耗时及资产哈希。命令和口径见 [Benchmark](BENCHMARK.md)。
+
 ## 验证范围与限制
 
 平台、模型、数值、移动自车及长时验收状态统一见 [VALIDATION](VALIDATION.md)。静止自车烟测、ID 延续、CPU 错误分类测试不代表生产质量验收。

@@ -104,6 +104,16 @@ set_target_properties(perception PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION
 target_include_directories(perception PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 include(cmake/BuildInfo.cmake)
 target_sources(perception PRIVATE "${PROJECT_BINARY_DIR}/perception_version.cpp")
+# Private benchmark uses the exact GRAE objects, not a second inference implementation.
+# It observes actual N/M without adding a public diagnostics API.
+if(PERCEPTION_ENABLE_GRAE_3DMOT AND (BUILD_TESTING OR PERCEPTION_BUILD_EXAMPLES))
+    add_executable(grae_3dmot_benchmark tools/grae_3dmot_benchmark.cpp
+        $<TARGET_OBJECTS:grae_3dmot_backend> $<TARGET_OBJECTS:grae_3dmot_cpu>
+        $<TARGET_OBJECTS:perception_profiling> "${PROJECT_BINARY_DIR}/perception_version.cpp")
+    perception_cpp(grae_3dmot_benchmark)
+    target_compile_definitions(grae_3dmot_benchmark PRIVATE PERCEPTION_DEMO_CUDA=1)
+    target_link_libraries(grae_3dmot_benchmark PRIVATE ${yaml_target} CUDA::cudart ${TENSORRT_LIBRARY})
+endif()
 # The standalone command reports the packaged build even without GPU libraries.
 add_executable(perception_sdk_version tools/perception_version.cpp "${PROJECT_BINARY_DIR}/perception_version.cpp")
 perception_cpp(perception_sdk_version)

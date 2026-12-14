@@ -51,7 +51,7 @@ perception-sdk-version --version
 - [检测器 + GRAE 完整链路](docs/DETECTION_TRACKING.md)：CenterPointVoxel / BEVFusionDet 的真实传感器序列、公共 API 连续跟踪和 JSONL 输出，明确记录位姿来源。
 - [全部工具导航](tools/README.md)：部署、开发诊断、参考验证和数据集专用入口及依赖。
 - [TensorRT 离线工具](docs/TENSORRT_TOOLS.md)：在目标 GPU 构建、检查和验证 Engine。
-- [Profiling / Benchmark](docs/BENCHMARK.md)：测量完整 `Infer`，生成 JSON/CSV 报告。
+- [Profiling / Benchmark](docs/BENCHMARK.md)：测量完整 `Infer` / `Update`，生成 JSON/CSV 报告。
 
 业务应用通过 `find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)` 、`COMPONENTS BEVFusionDet` 或 `COMPONENTS GRAE3DMOT` 选择真实后端，并链接 `Perception::perception`。示例见 `examples/minimal_centerpoint/` 、`examples/minimal_bevfusion_det/` 和 `examples/grae_3dmot/`。
 

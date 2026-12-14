@@ -62,6 +62,18 @@ def stats(values):
             "p95": percentile(.95), "p99": percentile(.99)}
 
 
+def collect_environment():
+    gpu_environment = {}
+    try:
+        result = subprocess.run(["nvidia-smi", "--query-gpu=name,uuid,pci.bus_id,driver_version,pstate,temperature.gpu,power.draw",
+                                 "--format=csv,noheader"], capture_output=True, text=True, timeout=10, check=True)
+        gpu_environment["nvidia_smi_after_run"] = result.stdout.strip().splitlines()
+    except (OSError, subprocess.SubprocessError) as exc:
+        gpu_environment["nvidia_smi_error"] = str(exc)
+    return {"platform": platform.platform(), "python": platform.python_version(),
+            "CUDA_VISIBLE_DEVICES": os.environ.get("CUDA_VISIBLE_DEVICES"), **gpu_environment}
+
+
 def write_report(output, args, command, metadata, rows):
     if len(rows) != args.iterations or any(r["record_type"] != "measurement" for r in rows):
         raise ValueError("Incomplete benchmark output")
@@ -80,18 +92,10 @@ def write_report(output, args, command, metadata, rows):
     total_ms = sum(r["infer_ms"] for r in rows)
     if total_ms <= 0:
         raise ValueError("Invalid total inference time")
-    gpu_environment = {}
-    try:
-        result = subprocess.run(["nvidia-smi", "--query-gpu=name,uuid,pci.bus_id,driver_version,pstate,temperature.gpu,power.draw",
-                                 "--format=csv,noheader"], capture_output=True, text=True, timeout=10, check=True)
-        gpu_environment["nvidia_smi_after_run"] = result.stdout.strip().splitlines()
-    except (OSError, subprocess.SubprocessError) as exc:
-        gpu_environment["nvidia_smi_error"] = str(exc)
     report = {
         "schema_version": 1, "metadata": metadata,
         "options": json.loads(json.dumps(vars(args), default=str)),
-        "command": command, "environment": {"platform": platform.platform(), "python": platform.python_version(),
-            "CUDA_VISIBLE_DEVICES": os.environ.get("CUDA_VISIBLE_DEVICES"), **gpu_environment},
+        "command": command, "environment": collect_environment(),
         "frames": list(dict.fromkeys(r["frame"] for r in rows)),
         "timings_ms": times, "fps": len(rows) * 1000 / total_ms,
         "input_points": stats([r["input_points"] for r in rows]),
@@ -124,7 +128,7 @@ def write_report(output, args, command, metadata, rows):
     return report
 
 
-def execute(args, output, command):
+def execute(args, output, command, report_writer=write_report):
     env = os.environ.copy()
     if not args.keep_library_env:
         env.pop("LD_LIBRARY_PATH", None)
@@ -138,4 +142,4 @@ def execute(args, output, command):
     records = [json.loads(line) for line in (output / "measurements.jsonl").read_text().splitlines()]
     if not records or records[0].get("record_type") != "metadata":
         raise ValueError("Missing benchmark metadata")
-    return write_report(output, args, command, records[0], records[1:])
+    return report_writer(output, args, command, records[0], records[1:])

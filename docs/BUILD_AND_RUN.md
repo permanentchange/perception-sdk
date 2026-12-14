@@ -55,7 +55,7 @@ Orin 使用相同选项。所有组合均支持 `--package`；`--check-only` 仅
 | SDK、版本查询工具 | 正常构建；共享库只链接启用的真实后端或独立 Mock 实现 |
 | CenterPoint / BEV / GRAE 公共示例 | PERCEPTION_BUILD_EXAMPLES=ON 且对应后端启用 |
 | 检测器 + GRAE 组合示例 | Examples=ON，且检测器和 GRAE 同时启用 |
-| centerpoint_reference、BEV/GRAE module probe | 对应后端启用，且 BUILD_TESTING 或 Examples 至少一项开启 |
+| centerpoint_reference、BEV/GRAE module probe、grae_3dmot_benchmark | 对应后端启用，且 BUILD_TESTING 或 Examples 至少一项开启 |
 | 公共合约、CPU 模块测试 | BUILD_TESTING=ON；不把测试所用的禁用算法链接进正式 SDK |
 | GPU 测试 | BUILD_TESTING=ON 且对应后端启用 |
 

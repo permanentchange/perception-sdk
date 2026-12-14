@@ -1,5 +1,6 @@
 #include "track_manager.hpp"
 #include "config.hpp"
+#include "profiling.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -31,6 +32,7 @@ Status AllocateTrackId(std::uint64_t& next,std::uint64_t& assigned) {
 }
 Status TrackManager::Prepare(GeometryFrame geometry,const ClassMapping& mapping,TrackingPlan& output) const {
     return Guard([&] {
+        profiling::CpuStage stage("prediction");
         Require(revision_!=std::numeric_limits<std::uint64_t>::max(),"Track revision exhausted",ErrorCode::InvalidState);
         // SDK validation/conversion has already examined even filtered detections.
         if (last_header_) {
@@ -62,6 +64,7 @@ Status TrackManager::Prepare(GeometryFrame geometry,const ClassMapping& mapping,
             auto& filtered=geometry.filtered_detection_indices;
             std::sort(filtered.begin(),filtered.end());
         }
+        stage.Next("features");
         Success(PrepareInputs(std::move(geometry),mapping,snapshots,plan.input,limits_));
         output=std::move(plan);
     });
@@ -69,6 +72,7 @@ Status TrackManager::Prepare(GeometryFrame geometry,const ClassMapping& mapping,
 Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,TrackingFrame& output,
                            const BeforeCommit& before_commit) {
     return Guard([&] {
+        profiling::CpuStage stage("association");
         Require(plan.owner==this && plan.revision==revision_,"Stale/foreign tracking plan",ErrorCode::InvalidState);
         const auto& frame=plan.input.detections;
         const auto n=frame.objects.size(),m=plan.predicted.size();
@@ -78,6 +82,7 @@ Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,Trac
         CheckTensor(inference.affinity_logits,{static_cast<std::int64_t>(n),static_cast<std::int64_t>(m)});
         std::vector<TrackSnapshot> snapshots;for (const auto& t:plan.predicted) snapshots.push_back(t.snapshot);
         Association association;Success(Associate(frame,snapshots,inference.affinity_logits,association));
+        stage.Next("track_update");
         std::vector<int> matched(n,-1);std::vector<double> confidences(n);
         for (const auto& match:association.matches) {matched[match.detection]=static_cast<int>(match.track);confidences[match.detection]=match.confidence;}
         auto next_id=next_id_;
@@ -125,7 +130,9 @@ Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,Trac
         static_assert(std::is_nothrow_move_assignable_v<decltype(tracks_)>);
         static_assert(std::is_nothrow_move_assignable_v<decltype(last_header_)>);
         static_assert(std::is_nothrow_move_assignable_v<TrackingFrame>);
+        stage.Stop();
         if (before_commit) Success(before_commit(result));
+        stage.Next("track_update");
         tracks_=std::move(next_tracks);last_header_=std::move(header);next_id_=next_id;++revision_;
         output=std::move(result);
     });

@@ -1,6 +1,7 @@
 #include "runtime.hpp"
 #include "config.hpp"
 #include "engine.hpp"
+#include "profiling.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -75,6 +76,7 @@ struct Runtime::Impl {
     }
     Tensor Spatial(const SpatialInput& in) {
         if (in.n == 0) return {{0,kFeatureDimension},{}};
+        profiling::CpuStage stage("spatial_runtime");
         auto outputs = spatial->Run(in.n, 1, {{"coordinate_info", &in.coordinate_info},
             {"spatial_info", &in.spatial_info}, {"spatial_dist", &in.spatial_dist}}, stream.get());
         auto result = std::move(outputs.at("instance_feature"));
@@ -84,6 +86,7 @@ struct Runtime::Impl {
     TemporalOutput Temporal(int n, const Tensor& feature, const HistoryInput& in) {
         if (n == 0) return {{{0,kFeatureDimension},{}}, {{0,in.m},{}}};
         if (in.m == 0) return {feature, {{n,0},{}}};
+        profiling::CpuStage stage("temporal_runtime");
         auto outputs = temporal->Run(n, in.m, {{"instance_feature", &feature}, {"temporal_info", &in.temporal_info},
             {"temporal_dist", &in.temporal_dist}, {"tracked_feature", &in.tracked_feature}}, stream.get());
         TemporalOutput result{std::move(outputs.at("motion_feature")), std::move(outputs.at("affinity_logits"))};
@@ -144,7 +147,9 @@ Status Runtime::Temporal(const TemporalInput& in, TemporalOutput& output) {
 }
 Status Runtime::Cascade(const SpatialInput& in, const HistoryInput& history, Output& output) {
     return impl_->Execute([&] {
+        profiling::CpuStage stage("runtime_validation");
         impl_->Validate(in); impl_->Validate(in.n, history);
+        stage.Stop();
         Output next;
         next.instance_feature = impl_->Spatial(in);
         auto temporal = impl_->Temporal(in.n, next.instance_feature, history);

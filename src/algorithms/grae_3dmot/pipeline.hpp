@@ -2,6 +2,11 @@
 #include "track_manager.hpp"
 
 namespace perception::grae {
+// Private, opt-in diagnostic observation of the actual feature/Engine axes.
+// The caller owns the sink on the Update thread; never exported or installed.
+struct BenchmarkDimensions { int n{-1}, m{-1}; };
+extern thread_local BenchmarkDimensions* benchmark_dimensions;
+
 // Private serial continuous-frame orchestrator; not an ITracker implementation.
 class Pipeline {
 public:

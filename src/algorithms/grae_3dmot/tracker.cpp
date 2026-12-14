@@ -1,6 +1,7 @@
 #include <perception/grae_3dmot.hpp>
 #include "pipeline.hpp"
 #include "config.hpp"
+#include "profiling.hpp"
 #include <type_traits>
 
 namespace perception {
@@ -13,6 +14,7 @@ public:
 
     Status Update(const DetectionResult& detections,const FrameContext& context,
                   TrackingResult& output) override {
+        profiling::InferenceScope profile("GRAE3DMOT");
         try {
             TrackingResult candidate;
             grae::TrackingFrame internal;
@@ -21,6 +23,7 @@ public:
             // candidate state, and commits only if conversion succeeds.
             const auto status=pipeline_->Update(detections,context,internal,
                 [&](const grae::TrackingFrame& frame) -> Status {
+                    profiling::CpuStage stage("output_geometry");
                     candidate.header=context.header;
                     candidate.objects.reserve(frame.objects.size());
                     for (const auto& estimate:frame.objects) {
@@ -35,6 +38,7 @@ public:
             if (!status.ok()) return status;
             static_assert(std::is_nothrow_move_assignable_v<TrackingResult>);
             output=std::move(candidate);
+            profile.Success();
             return {};
         } catch (const std::bad_alloc&) {return {ErrorCode::OutOfMemory,"GRAE tracker output allocation failed"};}
           catch (const std::exception& e) {return {ErrorCode::InternalError,e.what()};}

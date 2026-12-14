@@ -345,3 +345,7 @@ fi
 if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_GRAE_3DMOT" == ON ]]; then
     printf 'GRAE demo: %q DEPLOYMENT.yaml\n' "$BUILD_DIR/grae_3dmot_demo"
 fi
+if [[ "$PERCEPTION_ENABLE_GRAE_3DMOT" == ON && ( "$BUILD_TESTING" == ON || "$PERCEPTION_BUILD_EXAMPLES" == ON ) ]]; then
+    printf 'GRAE benchmark: python3 %q DEPLOYMENT.yaml --benchmark %q --objects 64 --profile\n' \
+        "$SDK_ROOT/tools/benchmark_grae_3dmot.py" "$BUILD_DIR/grae_3dmot_benchmark"
+fi

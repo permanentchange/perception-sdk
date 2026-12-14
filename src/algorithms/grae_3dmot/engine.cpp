@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include "gpu_profiling.hpp"
 #include <NvInfer.h>
 #include <algorithm>
 #include <fstream>
@@ -57,6 +58,8 @@ struct Engine::Impl {
     std::unique_ptr<nvinfer1::IExecutionContext> context;
     std::vector<Spec> specs;
     std::map<std::string, gpu::DeviceBytes> buffers;
+    profiling::GpuProfiler profiler;
+    const char* profile_stage{nullptr};
     void SetShapes(int n, int m) {
         for (const auto& s : specs) if (s.input)
             Require(context->setInputShape(s.name, Shape(s, n, m)),
@@ -69,6 +72,7 @@ struct Engine::Impl {
 };
 Engine::Engine(const Model& model, bool spatial) : impl_(std::make_unique<Impl>()) {
     auto& p = *impl_;
+    p.profile_stage=spatial ? "spatial" : "temporal";
     const auto& file = spatial ? model.spatial_engine : model.temporal_engine;
     std::ifstream in(file, std::ios::binary | std::ios::ate);
     Require(bool(in), "Cannot read engine: " + file, ErrorCode::ModelLoadFailed);
@@ -146,12 +150,16 @@ std::map<std::string, Tensor> Engine::Run(int n, int m, const std::map<std::stri
                 outputs[s.name] = {shape, std::vector<float>(count)};
             }
         }
+        p.profiler.Begin();
+        const int token=p.profiler.Start(p.profile_stage,stream);
         Require(p.context->enqueueV3(stream), "GRAE enqueueV3 failed: " + p.logger.Error(), ErrorCode::InferenceFailed);
         PERCEPTION_CUDA(cudaPeekAtLastError());
+        p.profiler.Stop(token,stream);
         for (auto& item : outputs)
             PERCEPTION_CUDA(cudaMemcpyAsync(item.second.values.data(), p.buffers.at(item.first).data(),
                                             item.second.values.size() * sizeof(float), cudaMemcpyDeviceToHost, stream));
         PERCEPTION_CUDA(cudaStreamSynchronize(stream));
+        p.profiler.Collect(); // Existing synchronization already completed both events.
         return outputs;
     } catch (...) {
         // outputs and caller inputs remain alive until this active drain finishes.

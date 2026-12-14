@@ -25,3 +25,5 @@ build/grae-consumer/grae_3dmot_consumer models/grae_3dmot/deployment.example.yam
 ```
 
 `find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS GRAE3DMOT)` 拒绝 no-backend/Mock 包。程序仅链接 `Perception::perception`；部署时共享库仍需可找到匹配的 CUDA/TensorRT 运行库及 Engine。示例不执行检测器推理，也不承担模型精度验收。
+
+性能测量独立于本三帧接口烟测，见 [Profiling / Benchmark](../../docs/BENCHMARK.md#grae-3dmot)。

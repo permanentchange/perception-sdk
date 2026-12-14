@@ -1,5 +1,7 @@
 // Tracking is exercised exclusively through the installed public SDK API.
 #include <perception/grae_3dmot.hpp>
+#include <perception/profiling.hpp>
+#include <set>
 // CUDA is used only to identify an unavailable GPU for CTest SKIP, never inference.
 #include <cuda_runtime_api.h>
 #include <cmath>
@@ -175,6 +177,51 @@ void IndependentTest(const GRAETrackerConfig& config,ITracker& first) {
     Update(first,Context(0),{Det()},out);Check(out.objects[0].track_id==1,"repeat Reset without Engine reload");
     std::cout<<"PASS independent instances, known velocity, Reset/restart/repeat Reset\n";
 }
+void ProfilingTest(ITracker& tracker) {
+    struct ResetProfiling {~ResetProfiling(){SetInferenceProfilingEnabled(false);}} reset;
+    const std::vector<std::vector<Detection>> inputs{{Det()},{Det(.1f)},{},{Det(.3f)}};
+    std::vector<TrackingResult> expected;
+    SetInferenceProfilingEnabled(false);
+    Ok(tracker.Reset());
+    for (std::size_t i=0;i<inputs.size();++i) {
+        TrackingResult out;
+        Update(tracker,Context(kTime+static_cast<std::int64_t>(i)*1000000000),inputs[i],out);
+        expected.push_back(std::move(out));
+    }
+    Check(GetLastInferenceProfile().algorithm.empty(),"disabled GRAE profiling");
+    Ok(tracker.Reset());
+    SetInferenceProfilingEnabled(true);
+    TrackingResult out;
+    const std::set<std::string> required{"geometry","prediction","features","runtime_validation",
+                                        "association","track_update","output_geometry"};
+    for (std::size_t i=0;i<inputs.size();++i) {
+        const auto c=Context(kTime+static_cast<std::int64_t>(i)*1000000000);
+        Update(tracker,c,inputs[i],out);
+        Check(Same(out,expected[i]),"profiling changes tracking results");
+        const auto profile=GetLastInferenceProfile();
+        Check(profile.algorithm=="GRAE3DMOT" && profile.success && profile.complete &&
+              std::isfinite(profile.wall_ms) && profile.wall_ms>=0,"complete successful Update profile");
+        std::set<std::string> cpu,gpu;
+        for (const auto& stage:profile.stages) {
+            Check(std::isfinite(stage.elapsed_ms) && stage.elapsed_ms>=0,"invalid profile duration");
+            Check((stage.timer=="cpu" && cpu.insert(stage.name).second) ||
+                  (stage.timer=="gpu" && gpu.insert(stage.name).second),"invalid/duplicate profile stage");
+        }
+        for (const auto& name:required) Check(cpu.count(name)==1,"missing CPU profile stage");
+        const bool spatial=!inputs[i].empty(),temporal=spatial && i!=0;
+        Check((gpu.count("spatial")==1)==spatial && (cpu.count("spatial_runtime")==1)==spatial &&
+              (gpu.count("temporal")==1)==temporal && (cpu.count("temporal_runtime")==1)==temporal,
+              "zero-axis network execution timing");
+        const auto saved=out;
+        Check(tracker.Update({c.header,inputs[i]},c,out).code==ErrorCode::InvalidArgument && Same(out,saved),
+              "failed profiled Update preserves output");
+        const auto failed=GetLastInferenceProfile();
+        Check(failed.algorithm=="GRAE3DMOT" && !failed.success,"failed Update profile replaces last success");
+    }
+    SetInferenceProfilingEnabled(false);
+    Check(GetLastInferenceProfile().algorithm.empty(),"disable clears snapshot");
+    std::cout<<"PASS actual GPU profiling, zero axes, failure and OFF/ON result equivalence\n";
+}
 } // namespace
 int main(int argc,char** argv) {
     if (argc!=2 || !*argv[1]) {std::cout<<"SKIP: supply GRAE deployment config\n";return 77;}
@@ -189,7 +236,7 @@ int main(int argc,char** argv) {
         config.class_mapping.reset(); // use independent deterministic test fixtures
         config.object_classes={{7,"truck"},{-1,"car"},{9,"barrier"},{100,"pedestrian"}};
         std::unique_ptr<ITracker> tracker;
-        FactoryTest(config,tracker);ContinuousTest(*tracker);ConversionRollbackTest(*tracker);IndependentTest(config,*tracker);ExplicitMappingTest(config);
+        FactoryTest(config,tracker);ContinuousTest(*tracker);ConversionRollbackTest(*tracker);IndependentTest(config,*tracker);ExplicitMappingTest(config);ProfilingTest(*tracker);
         std::cout<<"PASS real public API Spatial/Temporal continuous-frame tracking\n";return 0;
     } catch (const std::exception& e) {std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
 }
