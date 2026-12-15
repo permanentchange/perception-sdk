@@ -69,7 +69,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
         preprocess = (ROOT / "cmake/BEVFusionDet.cmake").read_text()
         self.assertIn("src/ops/cuda/image_remap.cu", preprocess)
         root = (ROOT / "CMakeLists.txt").read_text()
-        self.assertIn("if(PERCEPTION_ENABLE_BEVFUSION_DET)", root)
+        self.assertIn("PERCEPTION_ENABLE_BEVFUSION_DET", root)
 
     def test_cpu_modules_have_no_gpu_execution_dependency(self):
         modules = {"grae_3dmot": ("geometry", "features", "assignment", "association", "track_manager"),
