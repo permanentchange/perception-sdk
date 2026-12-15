@@ -4,10 +4,9 @@
 
 ## 相机输入去畸变：0.4.0
 
-- 新增可选 OpenCV Fisheye 原图适配；模型-facing `cameras` 继续提供训练时的矫正后 K'，部署配置单独提供原始 K/D/尺寸。
-- CPU 数学/ROI Remap 测试和可选 OpenCV 参考对照已加入；CUDA 预处理回归覆盖 Host 与 HostPinned、原图/目标图尺寸不同。
-- GitHub Actions、目标 x86 GPU、Orin GPU、真实训练图像与完整检测链路：结果待本次提交后记录；未完成的实机测试不得视为通过。
-
+- GitHub Actions CPU contracts run #73：GCC 与 Clang 均 PASS。CPU `camera_undistortion` 测试在 Mock/no-backend 配置中通过；Python contracts、公共消费者示例编译和 no-backend 生产构建通过。
+- 可选 `camera_undistortion_opencv` 对照目标未在该 runner 中生成/执行；需要安装 OpenCV 开发包后单独验证。
+- CUDA Remap 集成测试、真实 BEVFusionDet V2 推理、RTX 4090 与 Orin GPU 构建/性能、真实连续帧及 GRAE 跟踪链路尚未执行，均为 NOT RUN。
 ## 构建与交付契约：2026-12-14
 
 - CPU 安装流程夹具：PASS。两个平台入口的七种非空组合共 14 个预检/配置/安装用例；同时验证默认开关、GRAE-only 打包 staging、非法选项、缺失稀疏依赖和 TensorRT 版本约束。
