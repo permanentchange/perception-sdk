@@ -198,7 +198,7 @@ BF_PREPARED="$BF_DEPLOY_ROOT/xtreme1-prepared"
 
 正式 SDK 使用独立目录，关闭测试和示例构建；依赖设置沿用第 2 节，可按 [构建与安装](BUILD_AND_RUN.md) 安装到自定义前缀。安装本身不代表模型数值验收完成。安装包提供 SDK 库、头文件、CMake 配置和版本查询，不包含 Python 工具或示例程序。
 
-独立应用通过 `find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS BEVFusionDet)` 链接 `Perception::perception`。单帧和持续推理的构建/调用命令见 [minimal](../examples/minimal_bevfusion_det/README.md)、[streaming](../examples/streaming_bevfusion_det/README.md)；可使用第 5 节的 `runtime.yaml`、任一 `.frame.yaml` 或 `jobs.yaml`。核对消费者加载的是安装前缀中的 `libperception.so`，并保留相同 CUDA/TensorRT 库环境。
+独立应用通过 `find_package(Perception 0.4.0 EXACT CONFIG REQUIRED COMPONENTS BEVFusionDet)` 链接 `Perception::perception`。单帧和持续推理的构建/调用命令见 [minimal](../examples/minimal_bevfusion_det/README.md)、[streaming](../examples/streaming_bevfusion_det/README.md)；可使用第 5 节的 `runtime.yaml`、任一 `.frame.yaml` 或 `jobs.yaml`。核对消费者加载的是安装前缀中的 `libperception.so`，并保留相同 CUDA/TensorRT 库环境。
 
 正式 C++ Infer 需要部署 `model.yaml`、其引用的 `assets/` 和实际 `runtime.yaml`；`source/`、NPZ、ONNX Runtime、Python 和模块探针是离线交接/验证资产。移动目录后核对运行配置中的模型与数据路径。安装和性能分别见 [打包](PACKAGING.md)、[Benchmark](BENCHMARK.md)。
 
@@ -209,11 +209,17 @@ BF_PREPARED="$BF_DEPLOY_ROOT/xtreme1-prepared"
 | 项目 | 契约 |
 |---|---|
 | 点云 | Host/HostPinned 交错 Float32，字段 x/y/z/intensity/has_intensity，允许重排和 stride；输入已在 model_frame_id；容量及体素采样遵循模型规格和实现上限 |
-| 图像 | Host/HostPinned 单平面 RGB8，按 model_spec.camera_slots 的 ID 匹配，支持 row stride，不支持 BGR/NV12/Device 图像 |
-| 标定 | cameras（Ego 针孔）或 model_calibrations（原生 Float32 4×4 矩阵）二选一；禁用槽显式列入 disabled_camera_ids，保留槽位，图像、深度与 mask 归零 |
+| 图像 | Host/HostPinned 单平面 RGB8，按 model_spec.camera_slots 的 ID 匹配，支持 row stride，不支持 BGR/NV12/Device 图像；可按槽选择原始鱼眼输入 |
+| 标定 | cameras 表示模型使用的矫正后针孔 K'、尺寸和外参；可选 camera_undistortions 表示原始鱼眼 K/D/尺寸。它们不能与 model_calibrations 同时使用 |
 | 坐标 | T_ego_from_lidar 为显式竖直刚体变换；输出 Ego FLU，几何中心、m/rad |
-| 时间 | 非负时间戳，与 Context 差不超过 max_time_delta_ns；上游同步、去畸变及补偿 |
+| 时间 | 非负时间戳，与 Context 差不超过 max_time_delta_ns；上游负责同步和运动补偿，去畸变由 BEVFusionDet 按配置执行 |
 | 输出 | DetectionResult；不输出 OCC、轨迹或未确认语义的速度 |
+
+`cameras` 中的 `width`、`height`、`intrinsic` 始终描述模型训练时看到的矫正后针孔图像。若对应槽位出现在 `camera_undistortions` 中，输入 `ImageView.width/height` 必须匹配原始图像尺寸，SDK 在 GPU 上先执行 ROI Remap，再复用现有 Bicubic Resize 和 Normalize；没有该项的槽位仍要求输入已矫正图像。每个槽位可独立选择，两种输入可在同一模型中混用。
+
+`camera_undistortions` 只接受 `model: opencv_fisheye`，`source_intrinsic` 顺序为 `[fx, fy, cx, cy]`，`coefficients` 顺序为 `[k1, k2, k3, k4]`。插值和边界规则固定为 OpenCV `INTER_LINEAR` / `BORDER_CONSTANT`，`border_rgb` 默认为黑色；第一版矫正旋转固定为单位矩阵。`cameras.intrinsic` 必须提供训练预处理实际使用的目标 K'，SDK 不会自动估算焦距、balance 或 ROI。该配置仅适用于 `cameras` 标定方式，不适用于预先计算矩阵的 `model_calibrations`。
+
+Remap Plan 在实例初始化时生成并缓存，只为现有预处理 Crop ROI 生成映射；每帧上传原始 RGB8、执行 CUDA Remap，再进入原有两阶段 Bicubic 和 Normalize。不会生成完整的中间矫正图像，也不会改变 Sparse Depth、Frustum Geometry、Pooling 或 V2 模型资产。训练侧的目标 K'、输出尺寸、边界和插值必须与运行配置一致。
 
 输入布局、内存容量及数值必须合法。图像缓冲区覆盖最后一行有效字节即可。不允许通过 clamp 或补最小尺寸修正不合法检测结果。
 
@@ -236,7 +242,7 @@ if (status.ok()) status = detector->Infer(frame, result); // frame: FrameBundle
 ~~~text
 点云 → GPU Voxelization/VFE → LiDAR SparseEncoder ─┐
    └→ GPU Sparse Depth ─┐                          │
-图像 → GPU Bicubic/Normalize → Camera → BEV Pooling ┤
+图像 → 可选 GPU ROI Remap → Bicubic/Normalize → Camera → BEV Pooling ┤
                   实例私有双 Stream / Event 汇合 ──┘
                             ↓
              BEV Features → CPU Top-Q → Query Decoder → Decode

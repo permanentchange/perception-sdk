@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Perception VERSION 0.3.0 LANGUAGES CXX)
+project(Perception VERSION 0.4.0 LANGUAGES CXX)
 option(PERCEPTION_BUILD_MOCK "Build TEST-ONLY CPU mocks instead of real algorithms" OFF)
 if(PERCEPTION_BUILD_MOCK)
     set(default_centerpoint OFF)
@@ -67,6 +67,7 @@ if(PERCEPTION_ENABLE_BEVFUSION_DET OR BUILD_TESTING)
     endif()
     if(TARGET Eigen3::Eigen)
         add_library(bevfusion_det_ops OBJECT src/algorithms/bevfusion_det/ops.cpp
+            src/ops/camera/undistortion.cpp
             src/algorithms/bevfusion_det/static_plan.cpp
             src/algorithms/bevfusion_det/model_spec.cpp
             src/algorithms/bevfusion_det/sparse_capacity.cpp)
@@ -100,7 +101,7 @@ endif()
 target_sources(perception PRIVATE $<TARGET_OBJECTS:perception_profiling>)
 add_library(Perception::perception ALIAS perception)
 perception_cpp(perception)
-set_target_properties(perception PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION 0 EXPORT_NAME perception INSTALL_RPATH "$ORIGIN")
+set_target_properties(perception PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION 1 EXPORT_NAME perception INSTALL_RPATH "$ORIGIN")
 target_include_directories(perception PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 include(cmake/BuildInfo.cmake)
 target_sources(perception PRIVATE "${PROJECT_BINARY_DIR}/perception_version.cpp")

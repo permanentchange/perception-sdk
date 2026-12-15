@@ -65,7 +65,7 @@ GRAE 的 Geometry/Features/Association/TrackManager 与 GPU Runtime 分离。Pip
 - 实例独立持有设备、Stream、Context 和工作区。同一实例串行调用，跨实例并行须验证第三方库行为；不使用全局 GPU Reset。
 - 输入只借用，调用前就绪且返回前保持有效、不可变。成功返回同步完成，结果拥有存储；失败保留旧输出，调用者不得发布为当前帧。
 - Tracker 状态仅在成功时推进；Reset 开始新生命周期。不可恢复执行状态要求重建，DeviceLost 由宿主处理。
-- 上游负责标定、时间同步、去畸变和运动补偿。应用使用公共 DetectionResult 与 FrameContext 组合检测器和 Tracker，不增加 SDK Pipeline API。
+- 上游负责标定、时间同步和运动补偿；BEVFusionDet 可按部署配置对原始鱼眼图像执行输入去畸变，其他算法不隐式依赖相机处理。应用使用公共 DetectionResult 与 FrameContext 组合检测器和 Tracker，不增加 SDK Pipeline API。
 
 完整行为和数据契约见 [API](API_SPEC.md) 与 [DATA](DATA_SPEC.md)。
 

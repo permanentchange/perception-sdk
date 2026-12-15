@@ -4,7 +4,7 @@
 namespace perception::bevfusion_det {
 StaticCameraPlan BuildStaticCameraPlan(const BEVFusionDetConfig& config,const std::vector<std::string>& slots,const ModelSpec& s) {
     Require(slots.size()==std::size_t(s.views),"Camera slot count/spec mismatch",ErrorCode::InvalidConfig);
-    StaticCameraPlan plan;plan.spec=s;plan.cameras.resize(s.views);plan.preprocess.resize(s.views);plan.mask.resize(s.views,0.f);
+    StaticCameraPlan plan;plan.spec=s;plan.cameras.resize(s.views);plan.preprocess.resize(s.views);plan.remap.resize(s.views);plan.remap_enabled.resize(s.views,false);plan.mask.resize(s.views,0.f);
     const Mat4 lidar_from_ego=Transform(config.T_ego_from_lidar).inverse();
     for(std::size_t n=0;n<slots.size();++n) {
         const auto& id=slots[n];
@@ -27,6 +27,30 @@ StaticCameraPlan BuildStaticCameraPlan(const BEVFusionDetConfig& config,const st
         try {plan.preprocess[n]=MakePreprocessPlan(width,height,s);}
         catch(const Failure& e) {throw Failure(ErrorCode::InvalidConfig,"Camera "+id+": "+e.what());}
         c.aug=plan.preprocess[n].augmentation;
+        const auto undistortion=std::find_if(config.camera_undistortions.begin(),config.camera_undistortions.end(),
+            [&](const auto& value){return value.camera_id==id;});
+        if(undistortion!=config.camera_undistortions.end()) {
+            camera::FisheyeCalibration source;
+            source.source_width=undistortion->source_width;
+            source.source_height=undistortion->source_height;
+            source.intrinsic=undistortion->source_intrinsic;
+            source.coefficients=undistortion->coefficients;
+            camera::PinholeCalibration rectified;
+            rectified.width=width;rectified.height=height;
+            rectified.intrinsic={c.K(0,0),c.K(1,1),c.K(0,2),c.K(1,2)};
+            const auto& p=plan.preprocess[n];
+            camera::ImageRegion region{static_cast<std::uint32_t>(p.left),
+                static_cast<std::uint32_t>(p.top),
+                static_cast<std::uint32_t>(p.crop_width),
+                static_cast<std::uint32_t>(p.crop_height)};
+            try {
+                plan.remap[n]=camera::BuildOpenCVFisheyeRemapPlan(
+                    source,rectified,region,undistortion->border_rgb);
+            } catch(const std::exception& e) {
+                throw Failure(ErrorCode::InvalidConfig,"Camera "+id+" undistortion: "+e.what());
+            }
+            plan.remap_enabled[n]=true;
+        }
     }
     // Reuse the original arithmetic, truncation and stable ordering once at Create.
     plan.geometry=Geometry(plan.cameras,s);

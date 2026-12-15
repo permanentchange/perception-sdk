@@ -1,5 +1,6 @@
 #include "image_preprocess.hpp"
 #include "image_preprocess_kernels.hpp"
+#include "ops/cuda/image_remap.hpp"
 #include "static_plan.hpp"
 #include "gpu_profiling.hpp"
 #include "common/cuda.hpp"
@@ -31,10 +32,12 @@ struct Axis {
 };
 struct Slot {
     bool enabled{false};
+    bool remap_enabled{false};
     PreprocessPlan plan;
+    camera::RemapPlan remap;
     Axis horizontal_axis,vertical_axis;
-    PinnedBytes host_crop;
-    DeviceBytes crop,horizontal;
+    PinnedBytes host_crop,host_source;
+    DeviceBytes crop,horizontal,source,map_x,map_y;
 };
 } // namespace
 struct CudaImagePreprocessor::Impl {
@@ -54,7 +57,27 @@ CudaImagePreprocessor::CudaImagePreprocessor(const StaticCameraPlan& plan,cudaSt
                     p.horizontal.size()==std::size_t(p.output_width) && p.vertical.size()==std::size_t(p.output_height),
                     "Invalid cached image plan",ErrorCode::InternalError);
             const auto bytes=std::size_t(p.crop_width)*p.crop_height*3;
-            slot.host_crop.Reserve(bytes);slot.crop.Reserve(bytes);
+            slot.remap_enabled=n<plan.remap_enabled.size() && plan.remap_enabled[n];
+            if(slot.remap_enabled) {
+                slot.remap=plan.remap[n];
+                const auto source_row=std::size_t(slot.remap.source_width)*3;
+                const auto source_bytes=source_row*slot.remap.source_height;
+                const auto map_count=std::size_t(slot.remap.output_width)*slot.remap.output_height;
+                Require(slot.remap.source_width>0 && slot.remap.source_height>0 &&
+                        slot.remap.output_width==static_cast<std::uint32_t>(p.crop_width) &&
+                        slot.remap.output_height==static_cast<std::uint32_t>(p.crop_height) &&
+                        slot.remap.map_x.size()==map_count && slot.remap.map_y.size()==map_count,
+                        "Invalid cached camera remap plan",ErrorCode::InternalError);
+                slot.host_source.Reserve(source_bytes);
+                slot.source.Reserve(source_bytes);
+                slot.map_x.Reserve(map_count*sizeof(float));
+                slot.map_y.Reserve(map_count*sizeof(float));
+                PERCEPTION_CUDA(cudaMemcpyAsync(slot.map_x.data(),slot.remap.map_x.data(),map_count*sizeof(float),cudaMemcpyHostToDevice,stream));
+                PERCEPTION_CUDA(cudaMemcpyAsync(slot.map_y.data(),slot.remap.map_y.data(),map_count*sizeof(float),cudaMemcpyHostToDevice,stream));
+            } else {
+                slot.host_crop.Reserve(bytes);
+            }
+            slot.crop.Reserve(bytes);
             slot.horizontal.Reserve(std::size_t(p.crop_height)*p.output_width*3);
             slot.horizontal_axis.Init(p.horizontal,stream);
             slot.vertical_axis.Init(p.vertical,stream);
@@ -72,7 +95,9 @@ void CudaImagePreprocessor::Validate(const std::vector<const ImageView*>& images
         Require(images[n],"Missing enabled camera image");
         // Same metadata contract as the retained CPU Preprocess reference.
         const auto& im=*images[n];const auto& plan=slot.plan;
-        ValidateImageInput(im,plan.width,plan.height);
+        const unsigned width=slot.remap_enabled?slot.remap.source_width:plan.width;
+        const unsigned height=slot.remap_enabled?slot.remap.source_height:plan.height;
+        ValidateImageInput(im,width,height);
     }
 }
 void CudaImagePreprocessor::Forward(const std::vector<const ImageView*>& images,float* output,
@@ -85,12 +110,21 @@ void CudaImagePreprocessor::Forward(const std::vector<const ImageView*>& images,
         auto& slot=impl_->slots[n];if(!slot.enabled)continue;
         const auto& plane=images[n]->planes[0];
         if(plane.buffer.memory_type==MemoryType::HostPinned)continue;
-        const auto& p=slot.plan;const auto row_bytes=std::size_t(p.crop_width)*3;
-        const auto* source=static_cast<const unsigned char*>(plane.buffer.data)+
-                           std::size_t(p.top)*plane.row_stride_bytes+std::size_t(p.left)*3;
-        for(int y=0;y<p.crop_height;++y)
-            std::memcpy(slot.host_crop.as<unsigned char>()+std::size_t(y)*row_bytes,
-                        source+std::size_t(y)*plane.row_stride_bytes,row_bytes);
+        const auto& p=slot.plan;
+        if(slot.remap_enabled) {
+            const auto row_bytes=std::size_t(slot.remap.source_width)*3;
+            const auto* source=static_cast<const unsigned char*>(plane.buffer.data);
+            for(std::uint32_t y=0;y<slot.remap.source_height;++y)
+                std::memcpy(slot.host_source.as<unsigned char>()+std::size_t(y)*row_bytes,
+                            source+std::size_t(y)*plane.row_stride_bytes,row_bytes);
+        } else {
+            const auto row_bytes=std::size_t(p.crop_width)*3;
+            const auto* source=static_cast<const unsigned char*>(plane.buffer.data)+
+                               std::size_t(p.top)*plane.row_stride_bytes+std::size_t(p.left)*3;
+            for(int y=0;y<p.crop_height;++y)
+                std::memcpy(slot.host_crop.as<unsigned char>()+std::size_t(y)*row_bytes,
+                            source+std::size_t(y)*plane.row_stride_bytes,row_bytes);
+        }
     }
     for(std::size_t n=0;n<impl_->slots.size();++n) {
         auto& slot=impl_->slots[n];auto* target=output+n*impl_->slot_floats;
@@ -103,7 +137,17 @@ void CudaImagePreprocessor::Forward(const std::vector<const ImageView*>& images,
         const auto& p=slot.plan;const auto& plane=images[n]->planes[0];
         const auto row_bytes=std::size_t(p.crop_width)*3;
         int token=profile?profile->Start("images_h2d",stream):-1;
-        if(plane.buffer.memory_type==MemoryType::HostPinned) {
+        if(slot.remap_enabled) {
+            const auto source_row=std::size_t(slot.remap.source_width)*3;
+            if(plane.buffer.memory_type==MemoryType::HostPinned) {
+                PERCEPTION_CUDA(cudaMemcpy2DAsync(slot.source.data(),source_row,
+                    plane.buffer.data,plane.row_stride_bytes,source_row,
+                    slot.remap.source_height,cudaMemcpyHostToDevice,stream));
+            } else {
+                PERCEPTION_CUDA(cudaMemcpyAsync(slot.source.data(),slot.host_source.data(),
+                    source_row*slot.remap.source_height,cudaMemcpyHostToDevice,stream));
+            }
+        } else if(plane.buffer.memory_type==MemoryType::HostPinned) {
             const auto* source=static_cast<const unsigned char*>(plane.buffer.data)+
                                std::size_t(p.top)*plane.row_stride_bytes+std::size_t(p.left)*3;
             PERCEPTION_CUDA(cudaMemcpy2DAsync(slot.crop.data(),row_bytes,source,plane.row_stride_bytes,
@@ -113,6 +157,20 @@ void CudaImagePreprocessor::Forward(const std::vector<const ImageView*>& images,
                                    cudaMemcpyHostToDevice,stream));
         }
         if(profile)profile->Stop(token,stream);
+        if(slot.remap_enabled) {
+            token=profile?profile->Start("image_remap",stream):-1;
+            gpu::ops::RemapRGB8(slot.source.as<std::uint8_t>(),
+                static_cast<int>(slot.remap.source_width),
+                static_cast<int>(slot.remap.source_height),
+                std::size_t(slot.remap.source_width)*3,
+                slot.map_x.as<float>(),slot.map_y.as<float>(),
+                static_cast<int>(slot.remap.output_width),
+                static_cast<int>(slot.remap.output_height),
+                slot.remap.border_rgb.data(),slot.crop.as<std::uint8_t>(),
+                row_bytes,stream);
+            PERCEPTION_CUDA(cudaPeekAtLastError());
+            if(profile)profile->Stop(token,stream);
+        }
         token=profile?profile->Start("image_resize_horizontal",stream):-1;
         ResizeImageHorizontal(slot.crop.as<unsigned char>(),p.crop_width,p.crop_height,p.output_width,
                               slot.horizontal_axis.device_spans.as<ImageResizeSpan>(),

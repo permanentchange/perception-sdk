@@ -32,6 +32,8 @@ BEVFusionConfig 另有固定 cameras 与 occupancy_memory_type；GRAETrackerConf
 
 GRAETrackerConfig 新增 class_mapping 后内存布局发生变化，涉及该类型的消费者必须使用匹配头文件与库重新编译链接；不得混用旧二进制。ITracker 和公共结果类型不变。
 
+Perception SDK 0.4.0 为 BEVFusionDetConfig 追加可选 camera_undistortions，公开结构体布局发生变化，消费者必须使用匹配头文件和 libperception 重新编译链接；库 SOVERSION 升至 1。既有 V2 模型资产和 Infer 签名保持不变。
+
 各执行接口提供object_classes()。BEVFusionDet 另提供 required_camera_ids()，BEVFusion 另提供 occupancy_classes()/required_camera_ids()，Tracker 提供 supported_class_ids()。const引用在实例生命期内稳定；销毁后需要使用则自行拷贝。相机按ID匹配，不按输入vector位置猜槽位。
 
 ## 3. 成功与失败发布

@@ -12,8 +12,25 @@ max_time_delta_ns: 0
 disabled_camera_ids: [] # or [camera_image_3]; never infer this from a directory name
 # Use ONE representation. Every enabled model-declared slot requires one entry.
 cameras: []
-# cameras entries: {id, width, height, intrinsic: [fx,fy,cx,cy],
-#                   T_ego_from_camera: [tx,ty,tz,qw,qx,qy,qz]}
+# cameras entries describe the model-facing rectified pinhole image:
+# {id, width, height, intrinsic: [fx,fy,cx,cy],
+#  T_ego_from_camera: [tx,ty,tz,qw,qx,qy,qz]}
+#
+# Optional raw-fisheye input adaptation. Keep the cameras entry above as the
+# rectified target K'/size used during training. The FrameBundle image for this
+# slot must then have source_width/source_height and raw RGB8 pixels.
+# One entry per camera that needs SDK-side rectification; omitted cameras are
+# already rectified and use the original input path.
+camera_undistortions: []
+# - id: camera_image_0
+#   model: opencv_fisheye
+#   source_width: 640
+#   source_height: 360
+#   source_intrinsic: [fx, fy, cx, cy]
+#   coefficients: [k1, k2, k3, k4]
+#   border_rgb: [0, 0, 0] # optional; default black
+# Uses OpenCV INTER_LINEAR / BORDER_CONSTANT semantics. The rectification
+# rotation is identity. This option requires cameras, not model_calibrations.
 model_calibrations: []
 # model_calibrations entries: {id,width,height,cam2img,cam2lidar,lidar2img}
 # Matrices are row-major Float32 arrays of 16 elements, column-vector convention.

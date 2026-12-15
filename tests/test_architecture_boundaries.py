@@ -62,6 +62,15 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             files, _ = dependencies(ROOT / f"src/algorithms/bevfusion_det/{name}.cu")
             self.assertIn(ROOT / "src/ops/cuda/stable_compact.cuh", files)
 
+    def test_camera_geometry_is_cpu_only_and_remap_is_bev_specific(self):
+        files, imports = dependencies(ROOT / "src/ops/camera/undistortion.cpp")
+        self.assertFalse(any(GPU.search(item) for item in imports))
+        self.assertFalse(any("cuda" in file.name.lower() for file in files))
+        preprocess = (ROOT / "cmake/BEVFusionDet.cmake").read_text()
+        self.assertIn("src/ops/cuda/image_remap.cu", preprocess)
+        root = (ROOT / "CMakeLists.txt").read_text()
+        self.assertIn("if(PERCEPTION_ENABLE_BEVFUSION_DET)", root)
+
     def test_cpu_modules_have_no_gpu_execution_dependency(self):
         modules = {"grae_3dmot": ("geometry", "features", "assignment", "association", "track_manager"),
                    "bevfusion_det": ("ops", "static_plan"), "centerpoint_voxel": ("core",)}

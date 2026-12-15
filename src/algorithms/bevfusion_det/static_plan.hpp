@@ -1,5 +1,6 @@
 #pragma once
 #include "ops.hpp"
+#include "ops/camera/undistortion.hpp"
 
 namespace perception::bevfusion_det {
 // Private immutable-by-convention plan for the lifetime of one detector.
@@ -8,6 +9,8 @@ struct StaticCameraPlan {
     ModelSpec spec;
     std::vector<Camera> cameras;
     std::vector<PreprocessPlan> preprocess;
+    std::vector<camera::RemapPlan> remap;
+    std::vector<bool> remap_enabled;
     std::vector<float> mask;
     std::vector<float> geometry;
     PoolPlan pool;

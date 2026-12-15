@@ -3,7 +3,7 @@ project(MinimalBEVFusionDet LANGUAGES CXX)
 
 # Resolve only the installed public SDK, not source-tree/private GPU headers.
 # [SDK API] Require an installed real BEVFusionDet public component.
-find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS BEVFusionDet)
+find_package(Perception 0.4.0 EXACT CONFIG REQUIRED COMPONENTS BEVFusionDet)
 # [EXAMPLE ONLY] YAML/JPEG/PNG are needed by our prepared-frame file reader,
 # not by the public BEVFusionDet C++ API.
 find_package(yaml-cpp CONFIG REQUIRED)

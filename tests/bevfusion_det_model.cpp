@@ -4,6 +4,7 @@
 #include <fstream>
 #include <chrono>
 #include <iostream>
+#include <limits>
 #define CHECK(x) do{if(!(x))throw std::runtime_error(#x);}while(false)
 using namespace perception;
 using namespace perception::bevfusion_det;

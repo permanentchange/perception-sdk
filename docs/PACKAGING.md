@@ -1,6 +1,6 @@
 # DEB 打包和发布
 
-DEB 在目标平台本机编译，生成 `perception-sdk_0.3.0-1_<arch>.deb`（SDK 版本由根 CMakeLists.txt 决定，`DEB_REVISION` 默认 1）。可包含 CenterPointVoxel、BEVFusionDet、GRAE-3DMOT 的任意非空组合；不支持 Mock 或 no-backend 的正式 DEB 打包。
+DEB 在目标平台本机编译，生成 `perception-sdk_0.4.0-1_<arch>.deb`（SDK 版本由根 CMakeLists.txt 决定，`DEB_REVISION` 默认 1）。可包含 CenterPointVoxel、BEVFusionDet、GRAE-3DMOT 的任意非空组合；不支持 Mock 或 no-backend 的正式 DEB 打包。
 
 ## 构建 DEB
 
@@ -32,7 +32,7 @@ PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF PERCEPTION_ENABLE_BEVFUSION_DET=OFF \
 ## 检查与安装
 
 ~~~bash
-DEB="$PWD/dist/perception-sdk_0.3.0-1_$(dpkg --print-architecture).deb"
+DEB="$PWD/dist/perception-sdk_0.4.0-1_$(dpkg --print-architecture).deb"
 dpkg-deb -f "$DEB" Package Version Architecture Depends
 dpkg-deb -c "$DEB"
 sha256sum "$DEB"
@@ -63,7 +63,7 @@ CPack 在 staging 中校验实际 ELF，禁止带路径的 DT_NEEDED、非预期
 它从包内 `PerceptionConfig.cmake` 构建两个独立工程，使用 `ldd` 验证加载包内 `libperception`，然后真实推理一帧和按序循环两遍。
 
 ~~~bash
-DEB=/absolute/path/to/perception-sdk_0.3.0-1_target_arch.deb
+DEB=/absolute/path/to/perception-sdk_0.4.0-1_target_arch.deb
 PREPARED=/absolute/path/to/prepared
 MODEL=/absolute/path/to/v2/model.yaml
 python3 -B tests/installed_bevfusion_det_consumer.py \

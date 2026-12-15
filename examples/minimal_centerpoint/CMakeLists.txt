@@ -3,7 +3,7 @@ project(MinimalCenterPoint LANGUAGES CXX)
 
 # This example requires a real installed backend, never Mock or no-backend.
 # [SDK API] Resolve the real installed CenterPoint public component.
-find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)
+find_package(Perception 0.4.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)
 
 # [EXAMPLE ONLY] BIN reader, adapter and printer live in main.cpp.
 add_executable(minimal_centerpoint main.cpp)

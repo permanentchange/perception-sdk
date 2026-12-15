@@ -5,6 +5,7 @@
 #include <perception/types/sensor.hpp>
 #include <memory>
 #include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,21 @@ struct BEVFusionDetCameraCalibration {
     std::array<float,16> cam2img{};
     std::array<float,16> cam2lidar{};
     std::array<float,16> lidar2img{};
+};
+// Optional input adaptation for a raw OpenCV fisheye image. The matching
+// CameraCalibration remains the model-facing rectified pinhole calibration.
+enum class BEVFusionDetCameraDistortionModel : std::uint8_t {
+    OpenCVFisheye = 0
+};
+struct BEVFusionDetCameraUndistortion {
+    std::string camera_id;
+    BEVFusionDetCameraDistortionModel model{
+        BEVFusionDetCameraDistortionModel::OpenCVFisheye};
+    std::uint32_t source_width{0}, source_height{0};
+    // Raw fisheye intrinsic and k1,k2,k3,k4, each in the documented order.
+    std::array<double,4> source_intrinsic{}; // fx, fy, cx, cy
+    std::array<double,4> coefficients{};
+    std::array<std::uint8_t,3> border_rgb{};
 };
 // BEVFusionDet detection only. Host RGB8 images and host Float32 point fields.
 // Input points are already in model_frame_id. No synchronization/deskew is performed.
@@ -36,6 +52,10 @@ struct BEVFusionDetConfig {
     float score_threshold{0.3f};
     // Optional diagnostics, new subdirectory per successful inference; no tensor injection.
     std::string diagnostic_directory;
+    // Optional raw-camera adaptation. Each entry matches one cameras.id.
+    // Existing fields and Infer signatures are unchanged; consumers must
+    // rebuild against this ABI when upgrading the SDK.
+    std::vector<BEVFusionDetCameraUndistortion> camera_undistortions;
 };
 class PERCEPTION_API IBEVFusionDet {
 public:

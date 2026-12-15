@@ -143,6 +143,75 @@ void Test(unsigned width,unsigned height,unsigned disabled_mask) {
     PERCEPTION_CUDA(cudaStreamSynchronize(stream.value));
     CHECK(std::memcmp(actual.data(),expected.data(),expected.size()*sizeof(float))==0);
 }
+void TestRemap(bool pinned_input) {
+    Stream stream;
+    auto plan=FixtureCameraPlan();
+    plan.remap.resize(5);
+    plan.remap_enabled.assign(5,false);
+    plan.cameras[0].valid=true;
+    plan.preprocess[0]=MakePreprocessPlan(960,540);
+
+    camera::FisheyeCalibration source_calibration;
+    source_calibration.source_width=640;source_calibration.source_height=360;
+    source_calibration.intrinsic={175.46810733666666,174.34818774333333,319.2322813233333,183.08219648};
+    source_calibration.coefficients={0.08312177,0.00255294,-0.0186778,0.00443242};
+    camera::PinholeCalibration target_calibration;
+    target_calibration.width=960;target_calibration.height=540;
+    target_calibration.intrinsic={260,260,480,270};
+    const auto& p=plan.preprocess[0];
+    plan.remap[0]=camera::BuildOpenCVFisheyeRemapPlan(
+        source_calibration,target_calibration,
+        {static_cast<std::uint32_t>(p.left),static_cast<std::uint32_t>(p.top),
+         static_cast<std::uint32_t>(p.crop_width),static_cast<std::uint32_t>(p.crop_height)},
+        {0,0,0});
+    plan.remap_enabled[0]=true;
+
+    const unsigned width=source_calibration.source_width;
+    const unsigned height=source_calibration.source_height;
+    const std::size_t stride=std::size_t(width)*3+19;
+    const std::size_t source_bytes=(height-1)*stride+std::size_t(width)*3;
+    std::vector<unsigned char> raw(source_bytes,0xa5);
+    for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x)for(unsigned c=0;c<3;++c)
+        raw[std::size_t(y)*stride+x*3+c]=static_cast<unsigned char>((x*13+y*7+c*61)%256);
+    PinnedBytes pinned;
+    const unsigned char* input=raw.data();
+    if(pinned_input){pinned.Reserve(source_bytes);std::memcpy(pinned.data(),raw.data(),source_bytes);input=pinned.as<unsigned char>();}
+
+    ImageView image;image.width=width;image.height=height;image.pixel_format=PixelFormat::RGB8;
+    image.planes={{{const_cast<unsigned char*>(input),source_bytes,
+        pinned_input?MemoryType::HostPinned:MemoryType::Host,-1},stride}};
+    std::vector<const ImageView*> images(5,nullptr);images[0]=&image;
+
+    const std::size_t roi_stride=std::size_t(p.crop_width)*3;
+    std::vector<unsigned char> roi(roi_stride*p.crop_height);
+    camera::RemapRGB8Reference(raw.data(),stride,plan.remap[0],roi.data(),roi_stride);
+    ImageView rectified_roi;rectified_roi.width=p.crop_width;rectified_roi.height=p.crop_height;
+    rectified_roi.pixel_format=PixelFormat::RGB8;
+    rectified_roi.planes={{{roi.data(),roi.size(),MemoryType::Host,-1},roi_stride}};
+    auto cropped_plan=p;cropped_plan.width=p.crop_width;cropped_plan.height=p.crop_height;
+    cropped_plan.left=0;cropped_plan.top=0;
+    std::vector<float> expected(kTotal,0.f),actual(kTotal,0.f);
+    ImageWorkspace reference;
+    Preprocess(rectified_roi,cropped_plan,reference,expected.data(),kSlot);
+
+    DeviceBytes output;
+    output.Reserve(kTotal*sizeof(float));
+    std::unique_ptr<CudaImagePreprocessor> gpu;
+    Drain drain{stream.value};
+    gpu=std::make_unique<CudaImagePreprocessor>(plan,stream.value);
+    profiling::GpuProfiler profiler;
+    SetInferenceProfilingEnabled(true);
+    {
+        profiling::InferenceScope scope("BEVFusionDetImageRemap");
+        profiler.Begin();gpu->Validate(images);
+        gpu->Forward(images,output.as<float>(),kTotal,stream.value,&profiler);
+        PERCEPTION_CUDA(cudaMemcpyAsync(actual.data(),output.data(),kTotal*sizeof(float),cudaMemcpyDeviceToHost,stream.value));
+        PERCEPTION_CUDA(cudaStreamSynchronize(stream.value));profiler.Collect();scope.Success();
+    }
+    SetInferenceProfilingEnabled(false);
+    CHECK(std::memcmp(actual.data(),expected.data(),kTotal*sizeof(float))==0);
+    const auto profile=GetLastInferenceProfile();CHECK(profile.success&&profile.complete&&!profile.stages.empty());
+}
 } // namespace
 int main() {
     int count=0;const auto status=cudaGetDeviceCount(&count);
@@ -156,7 +225,9 @@ int main() {
         Test(16,9,(1u<<0)|(1u<<4)); // Upsample, boundary slots disabled.
         Test(20,16,0);              // 5:4 upsample.
         Test(640,360,31);            // No enabled camera, no stale image data.
-        std::cout<<"CUDA Bicubic matches CPU: UInt8 intermediate, Float32 CHW, Host/HostPinned, stride, slots, reuse and validation\n";
+        TestRemap(false);            // Raw fisheye, pageable RGB8, source/target dimensions differ.
+        TestRemap(true);             // Raw fisheye, HostPinned RGB8.
+        std::cout<<"CUDA image preprocessing matches CPU: Bicubic UInt8 intermediate, Float32 CHW, Host/HostPinned, stride, ROI fisheye remap, slots, reuse and validation\n";
         return 0;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

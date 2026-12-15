@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(BEVFusionDetConsumer LANGUAGES CXX)
 # [SDK API] The installed public SDK component.
-find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS BEVFusionDet)
+find_package(Perception 0.4.0 EXACT CONFIG REQUIRED COMPONENTS BEVFusionDet)
 # [EXAMPLE ONLY] YAML/JPEG/PNG serve the offline CLI test inputs, not
 # production C++ applications supplying a FrameBundle directly.
 find_package(yaml-cpp CONFIG REQUIRED)

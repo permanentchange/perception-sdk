@@ -1,6 +1,6 @@
 # Perception SDK
 
-C++17 原生感知推理库，支持 Ubuntu 22.04 / NVIDIA GPU（x86_64、Jetson Orin）。当前源码版本为 **0.3.0**，公开库为 `libperception.so`。模型权重、ONNX 和 TensorRT Engine 由使用者提供，不随 SDK 打包。平台及精度验收范围见 [VALIDATION](docs/VALIDATION.md)。
+C++17 原生感知推理库，支持 Ubuntu 22.04 / NVIDIA GPU（x86_64、Jetson Orin）。当前源码版本为 **0.4.0**，公开库为 `libperception.so`。模型权重、ONNX 和 TensorRT Engine 由使用者提供，不随 SDK 打包。平台及精度验收范围见 [VALIDATION](docs/VALIDATION.md)。
 
 | 后端 | 输入 | 输出 | 状态 |
 |---|---|---|---|
@@ -53,7 +53,7 @@ perception-sdk-version --version
 - [TensorRT 离线工具](docs/TENSORRT_TOOLS.md)：在目标 GPU 构建、检查和验证 Engine。
 - [Profiling / Benchmark](docs/BENCHMARK.md)：测量完整 `Infer` / `Update`，生成 JSON/CSV 报告。
 
-业务应用通过 `find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)` 、`COMPONENTS BEVFusionDet` 或 `COMPONENTS GRAE3DMOT` 选择真实后端，并链接 `Perception::perception`。示例见 `examples/minimal_centerpoint/` 、`examples/minimal_bevfusion_det/` 和 `examples/grae_3dmot/`。
+业务应用通过 `find_package(Perception 0.4.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)` 、`COMPONENTS BEVFusionDet` 或 `COMPONENTS GRAE3DMOT` 选择真实后端，并链接 `Perception::perception`。示例见 `examples/minimal_centerpoint/` 、`examples/minimal_bevfusion_det/` 和 `examples/grae_3dmot/`。
 
 ## 开发与验证
 

@@ -137,6 +137,30 @@ BEVFusionDetConfig ReadConfig(const std::string& path) {
         auto k=item["intrinsic"].as<std::vector<double>>();Require(k.size()==4,"Intrinsic needs fx fy cx cy",ErrorCode::InvalidConfig);
         a.fx=k[0];a.fy=k[1];a.cx=k[2];a.cy=k[3];a.T_ego_from_camera=Pose(item["T_ego_from_camera"]);c.cameras.push_back(a);
     }
+    for(auto item:n["camera_undistortions"]) {
+        BEVFusionDetCameraUndistortion a;
+        a.camera_id=item["id"].as<std::string>();
+        Require(item["model"] && item["model"].as<std::string>()=="opencv_fisheye",
+                "Only opencv_fisheye camera undistortion is supported",ErrorCode::InvalidConfig);
+        a.model=BEVFusionDetCameraDistortionModel::OpenCVFisheye;
+        a.source_width=item["source_width"].as<unsigned>();
+        a.source_height=item["source_height"].as<unsigned>();
+        auto intrinsic=item["source_intrinsic"].as<std::vector<double>>();
+        auto coefficients=item["coefficients"].as<std::vector<double>>();
+        Require(intrinsic.size()==4 && coefficients.size()==4,
+                "source_intrinsic and coefficients need four values",ErrorCode::InvalidConfig);
+        std::copy(intrinsic.begin(),intrinsic.end(),a.source_intrinsic.begin());
+        std::copy(coefficients.begin(),coefficients.end(),a.coefficients.begin());
+        if(item["border_rgb"]) {
+            auto border=item["border_rgb"].as<std::vector<int>>();
+            Require(border.size()==3,"border_rgb needs three values",ErrorCode::InvalidConfig);
+            for(std::size_t i=0;i<3;++i) {
+                Require(border[i]>=0 && border[i]<=255,"border_rgb values must be in [0,255]",ErrorCode::InvalidConfig);
+                a.border_rgb[i]=static_cast<std::uint8_t>(border[i]);
+            }
+        }
+        c.camera_undistortions.push_back(a);
+    }
     for(auto item:n["model_calibrations"]) {
         BEVFusionDetCameraCalibration a;a.camera_id=item["id"].as<std::string>();
         if(std::find(c.disabled_camera_ids.begin(),c.disabled_camera_ids.end(),a.camera_id)!=c.disabled_camera_ids.end()){c.model_calibrations.push_back(a);continue;}
@@ -158,6 +182,8 @@ void ValidateConfig(const BEVFusionDetConfig& c,const Model& m) {
     for(auto id:c.disabled_camera_ids) Require(std::find(m.slots.begin(),m.slots.end(),id)!=m.slots.end() && disabled.insert(id).second,"Unknown/duplicate disabled camera",ErrorCode::InvalidConfig);
     Require(disabled.size()<m.slots.size(),"At least one camera required",ErrorCode::InvalidConfig);
     Require(c.cameras.empty() || c.model_calibrations.empty(),"Choose one calibration representation",ErrorCode::InvalidConfig);
+    Require(c.camera_undistortions.empty() || (!c.cameras.empty() && c.model_calibrations.empty()),
+            "Camera undistortion requires the cameras calibration representation",ErrorCode::InvalidConfig);
     for(const auto& a:c.model_calibrations) {
         Require(std::find(m.slots.begin(),m.slots.end(),a.camera_id)!=m.slots.end() && cal.insert(a.camera_id).second,"Unknown/duplicate model calibration",ErrorCode::InvalidConfig);
         if(disabled.count(a.camera_id))continue;
@@ -173,6 +199,24 @@ void ValidateConfig(const BEVFusionDetConfig& c,const Model& m) {
         Require(std::find(m.slots.begin(),m.slots.end(),a.camera_id)!=m.slots.end() && cal.insert(a.camera_id).second,"Unknown/duplicate calibration",ErrorCode::InvalidConfig);
         if(disabled.count(a.camera_id))continue;
         Require(a.image_width>0&&a.image_height>0&&std::isfinite(a.fx)&&std::isfinite(a.fy)&&std::isfinite(a.cx)&&std::isfinite(a.cy)&&a.fx>0&&a.fy>0,"Invalid pinhole calibration",ErrorCode::InvalidConfig);(void)Transform(a.T_ego_from_camera);
+    }
+    std::set<std::string> undistortion_ids;
+    for(const auto& a:c.camera_undistortions) {
+        Require(std::find(m.slots.begin(),m.slots.end(),a.camera_id)!=m.slots.end() &&
+                undistortion_ids.insert(a.camera_id).second,
+                "Unknown/duplicate camera undistortion: "+a.camera_id,ErrorCode::InvalidConfig);
+        Require(a.model==BEVFusionDetCameraDistortionModel::OpenCVFisheye,
+                "Unsupported camera distortion model",ErrorCode::InvalidConfig);
+        const auto camera=std::find_if(c.cameras.begin(),c.cameras.end(),[&](const auto& value){return value.camera_id==a.camera_id;});
+        Require(camera!=c.cameras.end(),"Camera undistortion has no matching cameras entry: "+a.camera_id,ErrorCode::InvalidConfig);
+        Require(a.source_width>0 && a.source_height>0 && a.source_width<=16384 && a.source_height<=16384,
+                "Invalid raw fisheye image dimensions: "+a.camera_id,ErrorCode::InvalidConfig);
+        Require(std::isfinite(a.source_intrinsic[0]) && std::isfinite(a.source_intrinsic[1]) &&
+                std::isfinite(a.source_intrinsic[2]) && std::isfinite(a.source_intrinsic[3]) &&
+                a.source_intrinsic[0]>0.0 && a.source_intrinsic[1]>0.0,
+                "Invalid raw fisheye intrinsic: "+a.camera_id,ErrorCode::InvalidConfig);
+        for(const auto coefficient:a.coefficients)
+            Require(std::isfinite(coefficient),"Non-finite fisheye coefficient: "+a.camera_id,ErrorCode::InvalidConfig);
     }
     for(auto id:m.slots) Require(disabled.count(id)||cal.count(id),"Missing camera calibration: "+id,ErrorCode::InvalidConfig);
 }

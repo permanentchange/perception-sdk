@@ -9,7 +9,8 @@ if(NOT bf_trt_major STREQUAL "10" OR bf_trt_minor STREQUAL "" OR bf_trt_minor LE
 endif()
 add_library(bevfusion_det_image_preprocess OBJECT
     src/algorithms/bevfusion_det/image_preprocess.cpp
-    src/algorithms/bevfusion_det/image_preprocess.cu)
+    src/algorithms/bevfusion_det/image_preprocess.cu
+    src/ops/cuda/image_remap.cu)
 perception_cpp(bevfusion_det_image_preprocess)
 target_link_libraries(bevfusion_det_image_preprocess PRIVATE Eigen3::Eigen CUDA::cudart)
 target_compile_options(bevfusion_det_image_preprocess PRIVATE
