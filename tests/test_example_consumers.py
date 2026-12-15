@@ -59,7 +59,7 @@ class InstalledConsumerExampleTest(unittest.TestCase):
 
     def test_legacy_consumer_no_longer_targets_0_2(self):
         cmake = self.read("examples/bevfusion_det/CMakeLists.txt")
-        self.assertIn("Perception 0.3.0 EXACT CONFIG REQUIRED", cmake)
+        self.assertIn("Perception 0.4.0 EXACT CONFIG REQUIRED", cmake)
         self.assertNotIn("Perception 0.2.0", cmake)
 
     def test_example_api_boundaries_are_documented(self):
