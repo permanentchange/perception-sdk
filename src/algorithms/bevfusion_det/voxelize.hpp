@@ -8,6 +8,7 @@ namespace perception::profiling { class GpuProfiler; }
 namespace perception::bevfusion_det {
 struct Voxels;
 struct ModelSpec;
+struct SparseContract;
 // Borrowed device storage, valid until the next Forward or destruction. Points
 // are ALL strict-ROI points in input order, not just the samples selected by VFE.
 struct DeviceVoxels {
@@ -20,7 +21,10 @@ struct DeviceVoxels {
 };
 class CudaVoxelizer {
 public:
-    explicit CudaVoxelizer(const ModelSpec&);
+    explicit CudaVoxelizer(const ModelSpec&,const SparseContract* =nullptr,cudaStream_t =nullptr);
+    // If a supplied graph needs intermediate coordinate propagation, the caller
+    // must perform the full CPU check before submitting either network.
+    bool NeedsCpuSparseCapacity() const noexcept;
     ~CudaVoxelizer();
     CudaVoxelizer(const CudaVoxelizer&)=delete;
     CudaVoxelizer& operator=(const CudaVoxelizer&)=delete;

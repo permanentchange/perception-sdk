@@ -13,7 +13,9 @@ using gpu::DeviceBytes;
 using gpu::PinnedBytes;
 struct CudaVoxelizer::Impl {
     DeviceBytes input,points,keys_in,keys_out,ids_in,ids_out,flags,prefix,starts;
-    DeviceBytes means,features,coors,counts,metadata,temp;
+    DeviceBytes means,features,coors,counts,metadata,temp,capacity_bitmap;
+    SparseCapacityPlan capacity_plan;
+    std::vector<DeviceBytes> capacity_axes;
     PinnedBytes staging,host_metadata;
     pointops::Parameters parameters{};
     std::size_t capacity{0};
@@ -29,9 +31,26 @@ struct CudaVoxelizer::Impl {
         metadata.Reserve(sizeof(pointops::Metadata));host_metadata.Reserve(sizeof(pointops::Metadata));
     }
 };
-CudaVoxelizer::CudaVoxelizer(const ModelSpec& s):impl_(std::make_unique<Impl>()) {
+CudaVoxelizer::CudaVoxelizer(const ModelSpec& s,const SparseContract* contract,cudaStream_t stream):impl_(std::make_unique<Impl>()) {
     auto& p=impl_->parameters;std::copy(s.point_range.begin(),s.point_range.end(),p.range);std::copy(s.voxel.begin(),s.voxel.end(),p.voxel);std::copy(s.grid.begin(),s.grid.end(),p.grid);p.max_voxels=s.max_voxels[1];p.max_points=s.max_points;
+    if(contract) {
+        auto& w=*impl_;
+        w.capacity_plan=BuildSparseCapacityPlan(*contract,p.max_voxels);
+        w.capacity_bitmap.Reserve(w.capacity_plan.bitmap_words*sizeof(unsigned));
+        w.capacity_axes.resize(w.capacity_plan.checks.size());
+        try {
+            for(std::size_t i=0;i<w.capacity_plan.checks.size();++i) {
+                const auto& spans=w.capacity_plan.checks[i].spans;
+                if(spans.empty())continue;
+                const auto bytes=spans.size()*sizeof(SparseAxisSpan);
+                w.capacity_axes[i].Reserve(bytes);
+                PERCEPTION_CUDA(cudaMemcpyAsync(w.capacity_axes[i].data(),spans.data(),bytes,cudaMemcpyHostToDevice,stream));
+            }
+            if(w.capacity_plan.bitmap_words)PERCEPTION_CUDA(cudaStreamSynchronize(stream));
+        }catch(...) {(void)cudaStreamSynchronize(stream);throw;}
+    }
 }
+bool CudaVoxelizer::NeedsCpuSparseCapacity() const noexcept {return impl_->capacity_plan.cpu_fallback;}
 CudaVoxelizer::~CudaVoxelizer()=default;
 DeviceVoxels CudaVoxelizer::Forward(const PointCloudView& cloud,cudaStream_t stream,profiling::GpuProfiler* profile) {
     const auto offsets=ValidatePointInput(cloud);auto& w=*impl_;const int n=static_cast<int>(cloud.point_count);
@@ -74,6 +93,25 @@ DeviceVoxels CudaVoxelizer::Forward(const PointCloudView& cloud,cudaStream_t str
         pointops::MakeVoxels(w.input.as<float>(),n,w.parameters,w.keys_out.as<std::uint32_t>(),w.ids_out.as<int>(),w.flags.as<int>(),
                             w.prefix.as<int>(),w.starts.as<int>(),w.means.as<float>(),w.features.data(),w.coors.as<int>(),
                             w.counts.as<int>(),meta,stream);stop(token);
+        if(!w.capacity_plan.checks.empty()) {
+            token=start("sparse_capacity_check");
+            for(std::size_t i=0;i<w.capacity_plan.checks.size();++i) {
+                const auto& check=w.capacity_plan.checks[i];
+                pointops::CapacityParameters params{};
+                std::copy(check.output_shape.begin(),check.output_shape.end(),params.shape);
+                std::copy(check.steps.begin(),check.steps.end(),params.steps);
+                std::copy(check.offsets.begin(),check.offsets.end(),params.offsets);
+                params.bound=check.bound;params.safe_inputs=check.safe_inputs;params.check_id=static_cast<int>(i)+1;
+                if(check.bitmap_words) {
+                    PERCEPTION_CUDA(cudaMemsetAsync(w.capacity_bitmap.data(),0,check.bitmap_words*sizeof(unsigned),stream));
+                    PERCEPTION_CUDA(cudaMemsetAsync(&meta->capacity_count,0,sizeof(meta->capacity_count),stream));
+                }
+                pointops::CheckCapacity(w.coors.as<int>(),std::min(n,w.parameters.max_voxels),params,
+                    w.capacity_axes[i].as<SparseAxisSpan>(),w.capacity_bitmap.as<unsigned>(),meta,stream);
+                PERCEPTION_CUDA(cudaPeekAtLastError());
+            }
+            stop(token);
+        }
         token=start("voxel_metadata_d2h");
         PERCEPTION_CUDA(cudaMemcpyAsync(w.host_metadata.data(),meta,sizeof(*meta),cudaMemcpyDeviceToHost,stream));stop(token);
         PERCEPTION_CUDA(cudaStreamSynchronize(stream));
@@ -81,6 +119,9 @@ DeviceVoxels CudaVoxelizer::Forward(const PointCloudView& cloud,cudaStream_t str
         Require(!(result.errors&1u),"Nonfinite point");
         Require(!(result.errors&2u),"has_intensity must be 0 or 1");
         Require(result.voxels>0,"No accepted voxel; empty-cloud fusion is unsupported");
+        if(result.capacity_failure)
+            throw Failure(ErrorCode::InferenceFailed,"Sparse output_bound exceeded: "+
+                w.capacity_plan.checks.at(static_cast<std::size_t>(result.capacity_failure-1)).name);
         return {w.points.as<float>(),w.means.as<float>(),w.features.data(),w.coors.as<std::int32_t>(),
                 w.counts.as<std::int32_t>(),result.points,result.voxels};
     } catch(...) {(void)cudaStreamSynchronize(stream);throw;}

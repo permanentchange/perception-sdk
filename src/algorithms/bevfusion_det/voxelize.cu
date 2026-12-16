@@ -2,6 +2,7 @@
 #include "ops/cuda/stable_compact.cuh"
 #include <cuda_fp16.h>
 #include <cub/device/device_radix_sort.cuh>
+#include <cub/block/block_reduce.cuh>
 
 namespace perception::bevfusion_det::pointops {
 cudaError_t Sort(void* temp,std::size_t& bytes,const std::uint32_t* kin,std::uint32_t* kout,
@@ -61,7 +62,48 @@ __global__ void make_voxels(const float* points,int n,Parameters s,const std::ui
         means[voxel*5+c]=mean;features[voxel*5+c]=__float2half_rn(mean);
     }
 }
+// Exact distinct output occupancy; the axis spans were built from the same
+// legal coordinate formula as the CPU reference. No feature or coordinate is
+// modified. All checks run before the existing metadata D2H fence.
+__global__ void capacity(const int* coors,CapacityParameters p,const SparseAxisSpan* spans,
+                         unsigned* bitmap,Metadata* meta) {
+    const int i=blockIdx.x*blockDim.x+threadIdx.x;
+    // This early exit is uniform for the entire block.
+    if(meta->errors || meta->voxels<=p.safe_inputs)return;
+    if(!spans) {
+        if(i==0)atomicCAS(&meta->capacity_failure,0,p.check_id);
+        return;
+    }
+    unsigned added=0;
+    if(i<meta->voxels) {
+        const int* c=coors+std::size_t(i)*4;
+        const auto zs=spans[p.offsets[0]+c[1]];
+        const auto ys=spans[p.offsets[1]+c[2]];
+        const auto xs=spans[p.offsets[2]+c[3]];
+        const int plane=p.shape[1]*p.shape[2];
+        for(int zi=0,z=zs.first;zi<zs.count;++zi,z-=p.steps[0])
+            for(int yi=0,y=ys.first;yi<ys.count;++yi,y-=p.steps[1])
+                for(int xi=0,x=xs.first;xi<xs.count;++xi,x-=p.steps[2]) {
+                    const int key=z*plane+y*p.shape[2]+x;
+                    const unsigned bit=1u<<(key%32);
+                    if(!(atomicOr(bitmap+key/32,bit)&bit))++added;
+                }
+    }
+    // One counter atomic per block, rather than one per distinct output.
+    using Reduce=cub::BlockReduce<unsigned,256>;
+    __shared__ typename Reduce::TempStorage storage;
+    const unsigned total=Reduce(storage).Sum(added);
+    if(threadIdx.x==0 && total) {
+        const unsigned before=atomicAdd(&meta->capacity_count,total);
+        if(before<=static_cast<unsigned>(p.bound) && before+total>static_cast<unsigned>(p.bound))
+            atomicCAS(&meta->capacity_failure,0,p.check_id);
+    }
+}
 } // namespace
+void CheckCapacity(const int* coors,int n,CapacityParameters p,const SparseAxisSpan* spans,
+                   unsigned* bitmap,Metadata* m,cudaStream_t s) {
+    capacity<<<spans?(n+255)/256:1,256,0,s>>>(coors,p,spans,bitmap,m);
+}
 void Classify(const float* p,int n,Parameters params,int* k,std::uint32_t* keys,int* ids,Metadata* m,cudaStream_t s) {
     classify<<<(n+255)/256,256,0,s>>>(p,n,params,k,keys,ids,m);
 }

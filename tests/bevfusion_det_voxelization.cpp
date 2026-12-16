@@ -60,7 +60,8 @@ std::vector<float> CapacityCloud(int n) {
     return p;
 }
 void Test() {
-    Stream stream;CudaVoxelizer gpu(TestSpec());
+    Stream stream;const auto contract=FixtureSparse();CudaVoxelizer gpu(TestSpec(),&contract,stream.value);
+    CHECK(!gpu.NeedsCpuSparseCapacity());
     std::vector<float> p;
     for(int i=0;i<40;++i)p.insert(p.end(),{0.f,0.f,0.f,float(i),1.f});
     p.insert(p.end(),{1.f,1.f,1.f,2.f,0.f, -8.f,0.f,0.f,1.f,1.f, 16.f,0.f,0.f,1.f,1.f});
@@ -92,7 +93,12 @@ void Test() {
     auto limit=CapacityCloud(25000);Compare(gpu,View(limit),stream.value);
     limit=CapacityCloud(25001);
     Reject([&]{const auto v=Voxelize(View(limit));CheckSparseCapacity(v);});
-    {const auto dv=gpu.Forward(View(limit),stream.value);Voxels vv;gpu.Download(dv,vv,stream.value);Reject([&]{CheckSparseCapacity(vv);});}
+    bool capacity_failed=false;
+    try{(void)gpu.Forward(View(limit),stream.value);}
+    catch(const Failure& e){CHECK(e.code==ErrorCode::InferenceFailed);
+        CHECK(std::string(e.what())=="Sparse output_bound exceeded: first_stride");capacity_failed=true;}
+    CHECK(capacity_failed);
+    Compare(gpu,View(CapacityCloud(25000)),stream.value); // Same bitmap after rejection.
     // More than 25000 voxels with overlapping neighborhoods takes the exact path.
     p.clear();
     for(int i=0;i<160001;++i) {
@@ -116,13 +122,69 @@ void Test() {
     Compare(gpu,View(good),stream.value,true); // Recovery after errors and bitmap reuse.
     CudaVoxelizer other(TestSpec());Compare(other,View(good),stream.value);
 }
+SparseStage Regular(const std::string& name,int input,int output,std::array<int,3> shape) {
+    SparseStage s;s.name=name;s.input=input;s.output=output;s.input_shape=shape;
+    s.kernel={3,2,3};s.stride={2,3,2};s.padding={2,1,2};s.dilation={2,1,2};
+    for(int a=0;a<3;++a)s.output_shape[a]=(shape[a]+2*s.padding[a]-s.dilation[a]*(s.kernel[a]-1)-1)/s.stride[a]+1;
+    s.bound=10000;return s;
+}
+void TestGenericCapacity() {
+    Stream stream;auto spec=SmallSpec();spec.max_voxels={96,96};
+    SparseContract graph;graph.input_shape=spec.sparse_shape;
+    auto sub=Regular("root_count",0,0,graph.input_shape);sub.subm=true;
+    sub.kernel={3,3,3};sub.stride={1,1,1};sub.padding={1,1,1};sub.dilation={1,1,1};
+    sub.output_shape=sub.input_shape;
+    graph.stages={sub,Regular("first_branch",0,1,graph.input_shape),Regular("second_branch",0,2,graph.input_shape)};
+    // Different branch geometry; both originate from VFE.
+    auto& second=graph.stages[2];second.kernel={2,1,2};second.dilation={1,1,1};
+    second.stride={1,2,1};second.padding={0,0,0};
+    for(int a=0;a<3;++a)second.output_shape[a]=(second.input_shape[a]-second.kernel[a])/second.stride[a]+1;
+    std::vector<float> dense;
+    for(int i=0;i<96;++i) {
+        const int x=(i*7)%20,y=(i*5+i/20)%12,z=(i/20)%4;
+        dense.insert(dense.end(),{1.f+(x+.25f)*.25f,-3.f+(y+.25f)*.25f,-1.f+(z+.25f)*.5f,1.f,1.f});
+    }
+    const std::vector<float> few(dense.begin(),dense.begin()+5);
+    const auto expected=Voxelize(View(dense),spec);
+    SparseCapacityWorkspace reference;CheckSparseCapacity(expected.coors,graph,reference);
+    for(auto& stage:graph.stages) {
+        const auto n=reference.coordinates.at(stage.output).size();
+        CHECK(n>1);stage.bound=static_cast<int>(n);
+    }
+    // The same instance sees a short frame, a dense frame, rejection and retry;
+    // the CPU reference supplies the expected first node and status.
+    for(int variant=0;variant<4;++variant) {
+        auto current=graph;
+        if(variant) --current.stages[variant-1].bound;
+        CudaVoxelizer gpu(spec,&current,stream.value);CHECK(!gpu.NeedsCpuSparseCapacity());
+        for(const auto* points:std::array<const std::vector<float>*,3>{&few,&dense,&few}) {
+            const auto cpu=Voxelize(View(*points),spec);
+            std::string failure;
+            try{CheckSparseCapacity(cpu.coors,current,reference);}
+            catch(const Failure& e){CHECK(e.code==ErrorCode::InferenceFailed);failure=e.what();}
+            try {
+                const auto device=gpu.Forward(View(*points),stream.value);
+                CHECK(failure.empty());
+                Voxels actual;gpu.Download(device,actual,stream.value);
+                CHECK(cpu.coors==actual.coors&&cpu.counts==actual.counts);
+            }catch(const Failure& e){CHECK(!failure.empty()&&e.code==ErrorCode::InferenceFailed);CHECK(failure==e.what());}
+        }
+    }
+    auto complex=graph;
+    auto later=Regular("later",1,3,graph.stages[1].output_shape);later.bound=1;
+    complex.stages.push_back(later);
+    CudaVoxelizer fallback(spec,&complex,stream.value);CHECK(fallback.NeedsCpuSparseCapacity());
+    const auto device=fallback.Forward(View(dense),stream.value);
+    CHECK(device.voxel_count==static_cast<int>(expected.counts.size()));
+}
+
 }
 int main() {
     int count=0;const auto status=cudaGetDeviceCount(&count);
     if(status==cudaErrorNoDevice || status==cudaErrorInsufficientDriver || (status==cudaSuccess&&!count)) {
         std::cout<<"SKIP: CUDA device unavailable\n";return 77;
     }
-    try {PERCEPTION_CUDA(status);perception::gpu::DeviceScope device(0);Test();
+    try {PERCEPTION_CUDA(status);perception::gpu::DeviceScope device(0);Test();TestGenericCapacity();
         std::cout<<"GPU voxel order, first-ten VFE, full ROI points, capacity, layouts and reuse passed\n";return 0;
     } catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

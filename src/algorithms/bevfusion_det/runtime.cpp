@@ -92,7 +92,7 @@ public:
             sparse=spconv::load_engine_from_onnx(model.files.at("lidar_sparse"),spconv::Precision::Float16,false,false,false,10000,stream);
             Require(sparse && sparse->num_input()==1 && sparse->num_output()==1,"Sparse load failed",ErrorCode::ModelLoadFailed);
             image_preprocessor=std::make_unique<CudaImagePreprocessor>(camera_plan,stream);
-            voxelizer=std::make_unique<CudaVoxelizer>(s);
+            voxelizer=std::make_unique<CudaVoxelizer>(s,&model.sparse_contract,stream);
             sparse_depth=std::make_unique<CudaSparseDepth>(camera_plan,stream);
             // Static camera mask and pooling topology are uploaded once per instance.
             camera->Upload("camera_mask",camera_plan.mask.data(),stream);
@@ -146,14 +146,17 @@ public:
             // GPU validation/VFE drains internally before returning metadata.
             // Bad input remains retryable; no network work has been submitted.
             const auto vox=voxelizer->Forward(frame.point_cloud,stream,&profile);
-            // Validate actual intermediate occupancy against every ONNX node's
-            // output_bound before any libspconv call can overrun its buffers.
-            cpu.Next("sparse_coordinates_d2h_wait");
-            sparse_coordinates.resize(std::size_t(vox.voxel_count)*4);
-            const int coordinate_copy=profile.Start("sparse_coordinates_d2h",stream);
-            PERCEPTION_CUDA(cudaMemcpyAsync(sparse_coordinates.data(),vox.coors,sparse_coordinates.size()*4,cudaMemcpyDeviceToHost,stream));
-            profile.Stop(coordinate_copy,stream);
-            PERCEPTION_CUDA(cudaStreamSynchronize(stream));
+            // GPU-proven graphs are already capacity-safe at the metadata
+            // fence. Complex graphs retain the exact host reference path.
+            const bool cpu_capacity=voxelizer->NeedsCpuSparseCapacity();
+            if(cpu_capacity) {
+                cpu.Next("sparse_coordinates_d2h_wait");
+                sparse_coordinates.resize(std::size_t(vox.voxel_count)*4);
+                const int coordinate_copy=profile.Start("sparse_coordinates_d2h",stream);
+                PERCEPTION_CUDA(cudaMemcpyAsync(sparse_coordinates.data(),vox.coors,sparse_coordinates.size()*4,cudaMemcpyDeviceToHost,stream));
+                profile.Stop(coordinate_copy,stream);
+                PERCEPTION_CUDA(cudaStreamSynchronize(stream));
+            }
             cpu.Next("branch_prepare");
             // Reserve point-count-dependent camera scratch before queuing work.
             // The completed voxel metadata/coordinate fence above permits
@@ -172,13 +175,15 @@ public:
             auto& depth=camera->ports.at("sparse_depth");
             sparse_depth->Forward(vox.points,vox.point_count,depth.storage.as<float>(),depth.bytes/4,camera_stream,&profile);
 
-            // Overlap host occupancy propagation with queued camera preprocessing.
+            // On the CPU fallback, overlap occupancy propagation with queued camera preprocessing.
             // Neither network may run until the exact per-node check succeeds.
             // A host rejection here drains both streams before a retry, without
             // poisoning a healthy instance or publishing a partial result.
             phase=FramePhase::PreNetworkChecks;
-            cpu.Next("sparse_capacity_check");
-            CheckSparseCapacity(sparse_coordinates,model.sparse_contract,sparse_capacity);
+            if(cpu_capacity) {
+                cpu.Next("sparse_capacity_check");
+                CheckSparseCapacity(sparse_coordinates,model.sparse_contract,sparse_capacity);
+            }
             cpu.Next("diagnostic_prepare");
             diagnostic.clear();++calls;
             if(!config.diagnostic_directory.empty()) {

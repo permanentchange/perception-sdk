@@ -56,7 +56,7 @@ libperception.so
 | BEVFusionDet | CUDA 图像预处理、点云体素化和 Sparse Depth → Camera/LiDAR 分支 → GPU BEV Pooling → TensorRT BEV Features → CPU Top-Q → TensorRT Query Decoder → Decode |
 | GRAE-3DMOT | Geometry → Features → Spatial/Temporal TensorRT → Association/Assignment → TrackManager 候选状态 → Ego 输出与事务提交 |
 
-BEVFusionDet 的 `model_spec`、`model`、`sparse_contract` 校验规格、图连接及稀疏拓扑；实际占用坐标在稀疏推理前逐层检查容量。静态几何、Resize 和 Pooling 计划按实例缓存；Camera/LiDAR 使用私有双 Stream 与 Event 汇合。模型参数不进入公共运行配置。
+BEVFusionDet 的 `model_spec`、`model`、`sparse_contract` 校验规格、图连接及稀疏拓扑；加载时按坐标 lineage 推导各节点输出占用上界；无法静态证明且直接使用 VFE 坐标的节点通过 GPU 位图精确检查，复用 VFE 元数据同步；需要中间坐标传播的复杂拓扑走完整 CPU 精确检查。静态几何、Resize 和 Pooling 计划按实例缓存；Camera/LiDAR 使用私有双 Stream 与 Event 汇合。模型参数不进入公共运行配置。
 
 GRAE 的 Geometry/Features/Association/TrackManager 与 GPU Runtime 分离。Pipeline 持有只读类别映射，组织一次几何转换、推理和候选状态；Tracker 通过公共接口发布结果。完成容量、姿态及公共输出检查后才提交时间、历史、ID。检测器不持有 Tracker。
 

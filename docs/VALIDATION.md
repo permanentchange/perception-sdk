@@ -2,6 +2,15 @@
 
 源码版本 0.4.0。此处记录实测证据，不等同于正式发布验收。PASS、FAIL、SKIP、NOT RUN 分别记录；历史提交通过不代表当前源码或模型通过。
 
+## BEVFusionDet V2 GPU 稀疏容量计划：2026-12-16
+
+维护者提供 `b1249d1` 的 Orin 同一 Recording FP16 实测：Sequence Mean 57.3348 ms / P95 60.2373 ms / P99 61.7031 ms / 17.44 FPS；Profile Mean 57.4345 ms，CPU 精确容量检查 6.3926 ms、坐标下载等待 0.1604 ms。阶段已部分重叠，不能直接将这些时间从整体延迟相减。
+
+本轮依据已验证的 ONNX 拓扑编译上界计划，直接 VFE lineage 的动态容量采用 GPU 精确检查并复用既有 VFE 元数据同步；复杂拓扑或超出 GPU 工作预算保留原 CPU 检查。对于维护者核对的 BF1111 V2 ONNX（21 个稀疏卷积，所有 bound=200000，输入 max_voxels=160000），计划只需检查首个普通卷积，安全体素数阈值 25000，位图 100800 字节；没有模型名或固定节点 ID 特判。
+
+- 主机差分测试：PASS。真实 SDK 头文件及 Eigen，GCC C++17 严格警告编译；500 组随机计划、300 组原有多层精确传播、边界及回退验证，ASan/UBSan PASS（执行环境不支持 LeakSanitizer，关闭 leak 检测）。
+- 新增 GPU 体素化测试验证精确边界、不同 stride/dilation、多 root 分支和 SubM 数量限制、失败后复用；CUDA 编译、GPU CTest、Orin 检测数值/性能及 x86_64 GPU 验收：NOT RUN。实际目标机验收以相同模型、输入及配置的 Benchmark 与数值比较为准。
+
 ## BEVFusionDet V2 CPU/GPU 前置并行调度：2026-12-16
 
 维护者提供上一轮 `d7a463b` 的 Orin 同 205 帧 Recording、20 次预热、FP16 mixed、score threshold 0.3 实测（ms）：

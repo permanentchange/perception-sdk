@@ -58,8 +58,95 @@ SparseStage Stage(int input,int output,std::array<int,3> shape,std::array<int,3>
     }
     return s;
 }
+// Simulate the GPU plan on the host with the same immutable span tables but
+// independent set deduplication. Compare the first failing node to brute force.
+std::string PlanFailure(const std::vector<std::int32_t>& input,const SparseCapacityPlan& plan) {
+    for(const auto& check:plan.checks) {
+        if(input.size()/4<=std::size_t(check.safe_inputs))continue;
+        if(!check.bitmap_words)return check.name;
+        std::set<std::array<int,3>> occupied;
+        for(std::size_t i=0;i<input.size();i+=4) {
+            std::array<SparseAxisSpan,3> spans{};
+            for(int a=0;a<3;++a)spans[a]=check.spans.at(check.offsets[a]+input[i+a+1]);
+            for(int z=0;z<spans[0].count;++z)for(int y=0;y<spans[1].count;++y)
+                for(int x=0;x<spans[2].count;++x) {
+                    std::array<int,3> c{spans[0].first-z*check.steps[0],
+                        spans[1].first-y*check.steps[1],spans[2].first-x*check.steps[2]};
+                    for(int a=0;a<3;++a)CHECK(c[a]>=0&&c[a]<check.output_shape[a]);
+                    occupied.insert(c);
+                }
+        }
+        if(occupied.size()>std::size_t(check.bound))return check.name;
+    }
+    return {};
+}
+void ComparePlan(const std::vector<std::int32_t>& input,const SparseContract& graph,int max_voxels) {
+    const auto plan=BuildSparseCapacityPlan(graph,max_voxels);
+    CHECK(!plan.cpu_fallback);
+    const auto ref=Reference(input,graph);
+    std::string failure;
+    for(const auto& s:graph.stages)
+        if(ref.at(s.output).size()>std::size_t(s.bound)){failure=s.name;break;}
+    CHECK(PlanFailure(input,plan)==failure);
+}
+void TestPlan() {
+    SparseContract bf;bf.input_shape={41,320,480};
+    auto sub=Stage(0,0,bf.input_shape,{3,3,3},{1,1,1},{1,1,1},{1,1,1});
+    sub.subm=true;sub.bound=200000;bf.stages.push_back(sub);
+    for(int i=0;i<4;++i) {
+        const auto shape=i?bf.stages.back().output_shape:bf.input_shape;
+        auto s=Stage(i,i+1,shape,i==3?std::array<int,3>{3,1,1}:std::array<int,3>{3,3,3},
+            i==3?std::array<int,3>{2,1,1}:std::array<int,3>{2,2,2},
+            i>=2?std::array<int,3>{0,i==3?0:1,i==3?0:1}:std::array<int,3>{1,1,1},{1,1,1});
+        s.bound=200000;bf.stages.push_back(s);
+        auto m=Stage(s.output,s.output,s.output_shape,{3,3,3},{1,1,1},{1,1,1},{1,1,1});
+        m.name+="subm";m.subm=true;m.bound=s.bound;
+        bf.stages.push_back(m);
+    }
+    auto plan=BuildSparseCapacityPlan(bf,160000);
+    CHECK(!plan.cpu_fallback&&plan.checks.size()==1);
+    CHECK(plan.checks[0].name=="stage1"&&plan.checks[0].safe_inputs==25000);
+    CHECK(plan.bitmap_words==25200);
+    CHECK(BuildSparseCapacityPlan(bf,25000).checks.empty());
+    // A later dynamic node cannot be proven from the root coordinate set.
+    auto complex=bf;complex.stages[3].bound=100;
+    plan=BuildSparseCapacityPlan(complex,160000);CHECK(plan.cpu_fallback&&plan.checks.empty());
+    // Multiple root branches, count-only SubM, odd padding and non-coprime
+    // stride/dilation. Test every exact boundary and randomized capacity.
+    std::mt19937 rng(193);
+    for(int trial=0;trial<500;++trial) {
+        SparseContract graph;graph.input_shape={7,9,11};
+        auto root=Stage(0,0,graph.input_shape,{3,3,3},{1,1,1},{1,1,1},{1,1,1});
+        root.subm=true;root.bound=1+int(rng()%64);graph.stages.push_back(root);
+        for(int branch=1;branch<=2;++branch) {
+            auto axis=[&](){return std::array<int,3>{1+int(rng()%4),1+int(rng()%4),1+int(rng()%4)};};
+            const auto k=axis(),d=axis(),stride=axis();
+            std::array<int,3> pad{};for(int a=0;a<3;++a)pad[a]=d[a]*(k[a]-1)/2+1;
+            auto s=Stage(0,branch,graph.input_shape,k,stride,pad,d);
+            s.bound=1+int(rng()%90);graph.stages.push_back(s);
+        }
+        std::set<std::array<int,3>> unique;
+        while(unique.size()<1+std::size_t(trial%50))
+            unique.insert({int(rng()%7),int(rng()%9),int(rng()%11)});
+        std::vector<std::int32_t> coords;
+        for(const auto& c:unique)coords.insert(coords.end(),{0,c[0],c[1],c[2]});
+        ComparePlan(coords,graph,64);
+        const auto actual=Reference(coords,graph);
+        for(auto& s:graph.stages)s.bound=std::max(1,int(actual[s.output].size()));
+        ComparePlan(coords,graph,64);
+        for(auto& s:graph.stages)if(actual[s.output].size()>1) {
+            --s.bound;ComparePlan(coords,graph,64);++s.bound;
+        }
+    }
+    SparseContract large;large.input_shape={1,1,70000};
+    large.stages.push_back(Stage(0,1,large.input_shape,{1,1,3},{1,1,1},{0,0,1},{1,1,1}));
+    large.stages[0].bound=2;
+    CHECK(BuildSparseCapacityPlan(large,10).cpu_fallback);
+}
+
 }
 int main() {try {
+    TestPlan();
     SparseCapacityWorkspace w;
     std::mt19937 rng(20261216);
     // Reuse the same workspace for changing geometry, branches, duplicate
@@ -101,6 +188,6 @@ int main() {try {
     Reject({0,0,0,70000},graph,w,ErrorCode::InvalidArgument,"Out-of-grid sparse coordinates");
     Reject({0,-1,0,0},graph,w,ErrorCode::InvalidArgument,"Out-of-grid sparse coordinates");
     Compare(input,graph,w);
-    std::cout<<"PASS exact sparse capacity, cached geometry, bounds and workspace reuse\n";
+    std::cout<<"PASS sparse capacity plan, exact reference, bounds and workspace reuse\n";
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}}

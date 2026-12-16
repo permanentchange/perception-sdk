@@ -2,6 +2,8 @@
 #include "ops.hpp"
 #include <algorithm>
 #include <numeric>
+#include <map>
+#include <utility>
 
 namespace perception::bevfusion_det {
 namespace {
@@ -43,6 +45,67 @@ SparseAxisSpan GetSpan(const SparseAxisLookup& lookup,int c) {
     throw Failure(ErrorCode::InferenceFailed,"Sparse output_bound exceeded: "+s.name);
 }
 } // namespace
+
+SparseCapacityPlan BuildSparseCapacityPlan(const SparseContract& graph,int max_voxels) {
+    SparseCapacityPlan plan;
+    const auto fallback=[] { SparseCapacityPlan p;p.cpu_fallback=true;return p; };
+    // The graph has already passed LoadSparseContract. Preserve each lineage's
+    // accepted upper bound, not just the bound of the preceding graph node.
+    std::map<int,std::int64_t> upper{{0,max_voxels}};
+    // Bound optional GPU scratch and plan construction on unusual legal graphs.
+    constexpr std::size_t max_bitmap_words=8*1024*1024/sizeof(std::uint32_t);
+    constexpr std::int64_t max_axis_work=65536,max_candidates=32*1024*1024;
+    std::size_t axis_entries=0;
+    for(const auto& s:graph.stages) {
+        const auto input=upper.at(s.input);
+        if(s.subm) {
+            if(input>s.bound) {
+                // A root SubM preserves the actual VFE count. Later uncertain
+                // lineages need coordinate propagation (CPU reference path).
+                if(s.input!=0)return fallback();
+                SparseCapacityCheck check;check.name=s.name;check.bound=s.bound;
+                check.safe_inputs=s.bound;plan.checks.push_back(std::move(check));
+            }
+            upper[s.output]=std::min(input,std::int64_t(s.bound));
+            continue;
+        }
+        std::int64_t cells=1,fanout=1;
+        for(int a=0;a<3;++a) {
+            cells*=s.output_shape[a];
+            // Legal kernel indices repeat with period stride/gcd(stride,dilation).
+            // Padding and output clipping can only reduce this maximum.
+            const int period=s.stride[a]/std::gcd(s.stride[a],s.dilation[a]);
+            const int axis_max=1+(s.kernel[a]-1)/period;
+            fanout*=std::min(axis_max,s.output_shape[a]);
+        }
+        // Both cells and fanout are bounded by the validated output grid (INT_MAX).
+        const auto produced=std::min(cells,input*fanout);
+        if(produced>s.bound) {
+            // Only direct descendants of the VFE have coordinates available.
+            // Never silently skip a later uncertain check or approximate it.
+            if(s.input!=0 || std::int64_t(max_voxels)*fanout>max_candidates)return fallback();
+            SparseCapacityCheck check;check.name=s.name;check.bound=s.bound;
+            check.safe_inputs=static_cast<int>(s.bound/fanout);
+            check.output_shape=s.output_shape;
+            check.bitmap_words=static_cast<std::size_t>((cells+31)/32);
+            if(check.bitmap_words>max_bitmap_words)return fallback();
+            for(int a=0;a<3;++a) {
+                if(std::int64_t(s.input_shape[a])*s.kernel[a]>max_axis_work)return fallback();
+                axis_entries+=static_cast<std::size_t>(s.input_shape[a]);
+                if(axis_entries>262144)return fallback();
+                SparseAxisLookup lookup;PrepareAxis(s,a,lookup);
+                check.offsets[a]=static_cast<int>(check.spans.size());
+                check.steps[a]=lookup.step;
+                check.spans.insert(check.spans.end(),lookup.spans.begin(),lookup.spans.end());
+            }
+            plan.bitmap_words=std::max(plan.bitmap_words,check.bitmap_words);
+            plan.checks.push_back(std::move(check));
+        }
+        // Following nodes are reached only after all preceding checks pass.
+        upper[s.output]=std::min(produced,std::int64_t(s.bound));
+    }
+    return plan;
+}
 
 void CheckSparseCapacity(const std::vector<std::int32_t>& coors,const SparseContract& graph,SparseCapacityWorkspace& w) {
     // Avoid allocating diagnostic strings on the successful per-coordinate path.

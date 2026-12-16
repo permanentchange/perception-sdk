@@ -248,4 +248,4 @@ if (status.ok()) status = detector->Infer(frame, result); // frame: FrameBundle
              BEV Features → CPU Top-Q → Query Decoder → Decode
 ~~~
 
-相机几何、Resize 系数及 Pooling 计划按实例缓存。Voxelization 保留点序与每体素前 max_points 个点；Bicubic 保留两次滤波间的 UInt8 舍入。Sparse Depth 重复像素覆盖写不保证固定仲裁。稀疏 ONNX 的空间参数、残差坐标血缘、Z 折叠及 output_bound 加载时校验；每帧在 libspconv 前传播真实占用坐标、逐节点检查容量，不能用输入体素上限替代中间层容量。不做跨帧流水线调度。
+相机几何、Resize 系数及 Pooling 计划按实例缓存。Voxelization 保留点序与每体素前 max_points 个点；Bicubic 保留两次滤波间的 UInt8 舍入。Sparse Depth 重复像素覆盖写不保证固定仲裁。稀疏 ONNX 的空间参数、残差坐标血缘、Z 折叠及 output_bound 加载时校验；加载后按 ONNX lineage 编译容量计划。普通稀疏卷积的输出上界为输出网格容量与输入上界乘最大合法候选数中的较小值；SubM 继承输入占用数量。只有上界仍可能超限的节点才需要运行时检查。直接依赖 VFE 的节点按实际体素数判定是否需要 GPU 位图精确去重计数，根 SubM 可直接检查数量；检查结果合并进 VFE 元数据同步。若仍有需要中间坐标传播的动态节点，或 GPU 检查工作区超过有限预算（位图 8 MiB、轴映射累计 262144 项、单轴预计算 65536 次、候选上界 32 Mi 项），回退完整 CPU 精确传播。两条路径均在向网络提交前保护所有 output_bound，超限不截断额外坐标。不做跨帧流水线调度。
