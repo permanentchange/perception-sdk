@@ -14,6 +14,7 @@
 | `bevfusion_det/prepare_bevfusion_det_cases.py` | 从冻结参考包准备公共 API 原始 JPEG/PNG/点云输入；NPZ 仅用于标定 |
 | `bevfusion_det/bevfusion_det_module_probe.cpp` | 单模块 C++ 诊断，构建为 `bevfusion_det_module_probe` |
 | `bevfusion_det/prepare_bevfusion_det_xtreme1.py` | 原始 PCD/JPEG/标定 → prepared 输入；槽名不同时显式指定 `--slot-map` |
+| `bevfusion_det/prepare_bevfusion_det_nus.py` | 本地 nuScenes 风格 Recording（纳秒元数据、PCD/JPEG/PNG）→ prepared；复用已确认的 runtime 标定 |
 | `bevfusion_det/run_bevfusion_det_xtreme1.py` | 批量运行 prepared 输入并输出 BEV 图 |
 | `bevfusion_det/benchmark_bevfusion_det.py` | 复用 prepared 输入，以真实 C++ Demo 测量 Infer；见 [Benchmark](../docs/BENCHMARK.md) |
 

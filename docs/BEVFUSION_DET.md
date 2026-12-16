@@ -194,6 +194,25 @@ BF_PREPARED="$BF_DEPLOY_ROOT/xtreme1-prepared"
 
 本实验五个槽为 `camera_image_0`…`camera_image_4`，与 Xtreme1 样例同名，不需要映射。其他模型槽名称不一致时，显式增加 `--slot-map mapping.yaml`（模型槽 → Xtreme1 槽，一一对应），不按位置猜测。准备器使用单位 `T_ego_from_lidar`，仅适用于将输出坐标定义为与模型 LiDAR 相同的烟测；真实部署必须填写实际外参、标定、参考系、时间约束和禁用槽。切换设备须重新准备配置。
 
+### 本地 nuScenes 风格 Recording
+
+`prepare_bevfusion_det_nus.py` 支持本地 Recording 导出目录（`sample.json`、`sample_data.json`、`sensor.json`、`calibrated_sensor.json`、`samples/LIDAR/` 与各相机目录），不支持官方 nuScenes 的微秒时间戳及原始 LiDAR BIN。通过 token 关联传感器记录和显式文件路径，按 `sample.frame_index` 排序，保留各传感器真实 `timestamp_ns`；不按文件名或时间戳近似匹配。
+
+~~~bash
+"$PY_DEPLOY" -B "$SDK_ROOT/tools/bevfusion_det/prepare_bevfusion_det_nus.py" \
+  --dataset-root /absolute/path/recording_exported \
+  --runtime /absolute/path/runtime.yaml \
+  --model-config "$BF_DEPLOY/model.yaml" \
+  --output-dir "$BF_DEPLOY_ROOT/recording-prepared" \
+  --device "$DEVICE" --score-threshold 0.3
+~~~
+
+`--runtime` 必须提供与该 Recording 和模型槽位匹配、已确认的真实标定（包括原始鱼眼 K/D、矫正后 K' 和尺寸、外参）；工具不估算标定或复制其他车辆的参数。点云必须已位于 Ego 系，runtime 中两个 frame_id 均为 `ego` 且 `T_ego_from_lidar` 为单位变换；工具复用 PCD 解析器（仅剔除非有限 XYZ），不重复变换、运动补偿、范围过滤或下采样。原始图像保留绝对路径，由 SDK 根据 runtime 进行去畸变。
+
+默认 BF1111 模型槽位映射为 `camera_image_0..4` 分别对应 `CAM_BACK`、`CAM_FRONT`、`CAM_FRONT_EXT`、`CAM_LEFT`、`CAM_RIGHT`。其他相机布局通过 `--slot-map` 提供模型槽 → 物理目录的 YAML 映射，并同步使用匹配的 runtime。若元数据文件引用和传感器名称不能唯一确定目录，可通过 `--sensor-map` 显式提供物理目录 → sensor token 的 YAML 映射。不固定 Recording token 或帧数。
+
+默认转换全部 Sample；可用 `--start`、`--count` 选择子序列，`--expected-frames` 核对源数据总帧数。输出包括 `runtime.yaml`、`jobs.yaml`、前最多20帧的 `jobs_smoke.yaml`、`camera_slot_map.yaml`、各帧配置和 XYZIH 点文件，可直接用于现有 Benchmark 和批量可视化工具。源图像不复制，移动数据目录后需更新路径或重新准备。EgoPose 不用于本检测准备器，不生成虚假的运动补偿。
+
 ## 6. 安装后使用公共 C++ 示例
 
 正式 SDK 使用独立目录，关闭测试和示例构建；依赖设置沿用第 2 节，可按 [构建与安装](BUILD_AND_RUN.md) 安装到自定义前缀。安装本身不代表模型数值验收完成。安装包提供 SDK 库、头文件、CMake 配置和版本查询，不包含 Python 工具或示例程序。
