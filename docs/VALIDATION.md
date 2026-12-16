@@ -4,12 +4,10 @@
 
 ## 相机输入去畸变：0.4.0
 
-- GitHub Actions CPU contracts run #73：GCC 与 Clang 均 PASS。CPU `camera_undistortion` 测试在 Mock/no-backend 配置中通过；Python contracts、公共消费者示例编译和 no-backend 生产构建通过。
-- 可选 `camera_undistortion_opencv` 对照目标未在该 runner 中生成/执行；需要安装 OpenCV 开发包后单独验证。
-- 维护者提供 `62a294e` 的 x86/SM89 全后端构建及 CTest 日志：PASS 31、FAIL 1、SKIP 2（`centerpoint_grae_chain`、`bevfusion_det_grae_chain`）。CPU fisheye/Remap 与 OpenCV 对照 PASS（该测试样本最大 RGB 误差 0），BEVFusionDet V2 模型测试 PASS。
-- `bevfusion_det_image_preprocess` FAIL：新增 pageable Host Remap 测试已通过 CPU/GPU Float32 Tensor 逐字节比较，随后在 Profiling 断言失败；源码确认测试先关闭 Profiling（清空快照），再读取结果。修复测试顺序并检查 GPU `image_remap` stage，不改变生产算子；修复后的目标设备回归及新增 HostPinned Remap 测试仍待执行。
-- RTX 4090 真实 V2 鱼眼输入检测/性能、Orin GPU 构建/性能、真实连续帧及 GRAE 跟踪链路：NOT RUN。
-
+- [CPU contracts #73](https://github.com/permanentchange/perception-sdk/actions/runs/49515535215)：GCC 与 Clang 均 PASS（含 CPU `camera_undistortion`、Mock/no-backend、Python contracts、消费者示例编译及 no-backend 生产构建）；该 runner 未执行可选 OpenCV 对照。
+- 维护者提供 x86_64/RTX 4090（SM89）全后端 Release 实机日志：CUDA 12.8.61、TensorRT 头文件 10.3.0.26，libspconv SHA256 `5e4e58136e7962f23c4e68a869ba0f3ada20502996eefd2a616293d34bc2ae9d`。初始 `62a294e` 回归中 OpenCV 对照 PASS（该测试样本最大 RGB 误差 0），GPU pageable Host 预处理 Tensor 比较通过，但测试读取 Profiling 前关闭了 Profiling，导致断言 FAIL。
+- [e8ef8ef](https://github.com/permanentchange/perception-sdk/commit/e8ef8efcbcb9a8f9a15ba80a99f03abcaa1bc38a) 修复测试读取顺序并检查 `image_remap` GPU stage，生产算法不变。维护者报告修复后 CTest：32 PASS、0 FAIL、2 SKIP（`centerpoint_grae_chain`、`bevfusion_det_grae_chain`），含 Host/HostPinned ROI Remap、CPU/GPU Tensor 比较与 Profiling；总耗时 14.63 s。随后重新 Configure/Build，版本工具确认 SDK 0.4.0、Git commit `e8ef8ef`、Git tree dirty。该结果为维护者功能回归证据，不是 clean-tree 发布验收。
+- 真实五路原始鱼眼输入的 V2 检测、去畸变性能与训练图像一致性、205 帧连续检测及 GRAE 联合推理、Orin GPU 构建/性能：NOT RUN。
 
 ## 构建与交付契约：2026-12-14
 
