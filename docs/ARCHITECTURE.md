@@ -15,6 +15,7 @@ libperception.so
               ↓ 各算法独立的私有实现
     src/common/             CUDA 资源与错误处理
     src/ops/cuda/           通用 Scan / 稳定 Compact 索引
+    src/ops/camera/         相机矫正几何
               ↓
     CUDA / TensorRT / libspconv（按后端选用）
 ~~~
@@ -23,7 +24,7 @@ libperception.so
 |---|---|
 | 公共 API | 工厂、强类型配置、输入 View、拥有式结果、Status、Profiling；不暴露 GPU 厂商头文件或内部模型类型 |
 | `src/algorithms/` | 模型契约、资源生命周期、预处理、推理、后处理及状态管理；算法间禁止引用私有实现 |
-| 私有基础设施 | `src/common/cuda.hpp` 管理设备作用域、缓冲区和错误；`src/ops/cuda/` 只复用无模型语义的 CUDA 机制，不导出 ABI |
+| 私有基础设施 | `src/common/cuda.hpp` 管理设备作用域、缓冲区和错误；`src/ops/` 复用无模型语义的 CUDA 操作与相机几何，不导出 ABI |
 | `tools/` | 按算法分目录的离线 Engine 构建、输入准备和参考验证；共享工具保留在根目录 |
 | `examples/` | 通过公共 API 接入、组合和测量；文件读取、序列组织及 JSON 输出不属于 SDK |
 | `tests/` | 公共契约、CPU 模块、GPU 算子、安装消费者与真实链路验证；不是生产运行依赖 |
@@ -44,7 +45,7 @@ libperception.so
 
 - CenterPointVoxel：schema 1 manifest，稀疏 ONNX + Head Engine。
 - BEVFusionDet：只接受 `kind: bevfusion_det`、`deployment_format_version: 2` 的部署 manifest；源 `export.yaml` 由离线工具构建部署资产，`model_spec` 声明相机、类别、网格、采样轴、容量、Query 和解码语义。只支持已实现的算法族，不是任意 BEVFusion 模型执行器。
-- GRAE-3DMOT：独立 manifest、Spatial/Temporal Engine、业务类别绑定及动态 Profile。
+- GRAE-3DMOT：模型 manifest 固定类别/维度及 Spatial/Temporal Engine Profile，部署配置绑定业务类别。
 
 资产准备入口和兼容性见 [CenterPoint](CENTERPOINT_VOXEL.md)、[BEVFusionDet](BEVFUSION_DET.md)、[GRAE](GRAE_3DMOT.md) 与 [离线工具](TENSORRT_TOOLS.md)。
 
@@ -53,10 +54,10 @@ libperception.so
 | 后端 | 数据流与实现边界 |
 |---|---|
 | CenterPointVoxel | CUDA 体素化/VFE → libspconv FP16 → TensorRT Head → GPU Decode/Top-K → CPU 分组 NMS/映射 → Ego |
-| BEVFusionDet | CUDA 图像预处理、点云体素化和 Sparse Depth → Camera/LiDAR 分支 → GPU BEV Pooling → TensorRT BEV Features → CPU Top-Q → TensorRT Query Decoder → Decode |
+| BEVFusionDet | CUDA VFE/稀疏容量检查；图像 Remap/预处理与 Sparse Depth → Camera/BEV Pooling 和 LiDAR SparseEncoder 双分支 → TensorRT BEV Features → CPU Top-Q → TensorRT Query Decoder → CPU Decode |
 | GRAE-3DMOT | Geometry → Features → Spatial/Temporal TensorRT → Association/Assignment → TrackManager 候选状态 → Ego 输出与事务提交 |
 
-BEVFusionDet 的 `model_spec`、`model`、`sparse_contract` 校验规格、图连接及稀疏拓扑；加载时按坐标 lineage 推导各节点输出占用上界；无法静态证明且直接使用 VFE 坐标的节点通过 GPU 位图精确检查，复用 VFE 元数据同步；需要中间坐标传播的复杂拓扑走完整 CPU 精确检查。静态几何、Resize 和 Pooling 计划按实例缓存；Camera/LiDAR 使用私有双 Stream 与 Event 汇合。模型参数不进入公共运行配置。
+BEVFusionDet 按模型拓扑静态推导稀疏占用上界；动态容量走 GPU 精确检查（直接 VFE lineage）或完整 CPU 精确传播（复杂拓扑/超预算）。图像预处理、Camera/LiDAR 分支与融合使用实例私有 Stream/Event；静态几何、ROI Remap、Resize/Pooling 计划按实例缓存。执行细节见 [BEVFusionDet](BEVFUSION_DET.md#6-执行路径与容量)。
 
 GRAE 的 Geometry/Features/Association/TrackManager 与 GPU Runtime 分离。Pipeline 持有只读类别映射，组织一次几何转换、推理和候选状态；Tracker 通过公共接口发布结果。完成容量、姿态及公共输出检查后才提交时间、历史、ID。检测器不持有 Tracker。
 

@@ -12,6 +12,19 @@ SDK 要求 CMake 3.22+、C++17、Ubuntu 22.04。检测器使用 CUDA、TensorRT�
 | 内置 libspconv | `x86_64_cuda12.8` | `aarch64_cuda12.8`（在 CUDA 12.6 环境已使用） |
 | 系统依赖 | libyaml-cpp-dev；检测器另需 libprotobuf-dev、protobuf-compiler；BEVFusionDet 另需 libeigen3-dev | 同左 |
 
+平台脚本默认路径（可由同名环境变量覆盖）：
+
+| 变量 | x86_64 | Orin |
+|---|---|---|
+| CUDA_ROOT | /usr/local/cuda-12.8 | /usr/local/cuda-12.6 |
+| TRT_ROOT | $HOME/TensorRT-10.3.0.26 | /usr |
+| TRT_INCLUDE | $TRT_ROOT/include | $TRT_ROOT/include/aarch64-linux-gnu |
+| TRT_LIB | $TRT_ROOT/targets/x86_64-linux-gnu/lib | $TRT_ROOT/lib/aarch64-linux-gnu |
+| GPU_ARCH | 89 | 87 |
+| JOBS | 8 | 4 |
+
+使用目标机实际路径，安装后 source "${INSTALL_PREFIX:-$HOME/.local/perception-sdk}/env.sh"（默认前缀为 ~/.local/perception-sdk），核对 `perception-sdk-version --version` 及动态库搜索路径。手工 CMake 可传 `TENSORRT_INCLUDE_DIR`、`TENSORRT_LIBRARY`，检测器另传 `TENSORRT_PLUGIN_LIBRARY`、`SPCONV_LIBRARY`、`CMAKE_CUDA_ARCHITECTURES`；trtexec 位于实际 TensorRT 安装目录，JetPack 常用 /usr/src/tensorrt/bin/trtexec。
+
 其他 CUDA/TensorRT 组合须自行匹配依赖并验证，不能仅凭编译通过推断 Engine 兼容。BEVFusionDet 和 GRAE 要求 TensorRT 10.3+（主版本 10）；不同 GPU / TensorRT 部署应重新构建 Engine。开发测试和 BEVFusionDet 文件读取示例另按需安装 libjpeg-dev、libpng-dev；启用检测跟踪联合示例的测试需 Python3。
 
 推荐使用相应平台脚本，在**目标机器**执行：
@@ -36,7 +49,7 @@ bash install_orin.sh
 | BUILD_TESTING | ON |
 | PERCEPTION_BUILD_EXAMPLES | ON |
 
-所有开关接受 ON/OFF，三个真实后端至少启用一个；支持任意非空组合。以下示例只启用 GRAE 并构建生产库：
+平台脚本的开关接受 ON/OFF，三个真实后端至少启用一个；支持任意非空组合。手工 CMake 默认仅启用 CenterPointVoxel，其他两个默认 OFF；Mock/no-backend 需单独配置。以下示例只启用 GRAE 并构建生产库：
 
 ~~~bash
 PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF PERCEPTION_ENABLE_BEVFUSION_DET=OFF \
@@ -46,7 +59,7 @@ PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF PERCEPTION_ENABLE_BEVFUSION_DET=OFF \
 
 Orin 使用相同选项。所有组合均支持 `--package`；`--check-only` 仅做路径和版本预检，不创建构建目录或安装文件。实际 CUDA Runtime 开发包、TensorRT、yaml-cpp 等依赖仍由 CMake 校验。
 
-常用环境变量：`CUDA_ROOT`、`TRT_ROOT`、`TRT_INCLUDE`、`TRT_LIB`、`BUILD_DIR`、`INSTALL_PREFIX`、`JOBS`；`SPCONV_LIBRARY`、`GPU_ARCH` 及 Protobuf 路径仅在启用检测器时使用。不同后端组合或 TensorRT 配置使用独立构建目录和安装前缀，避免旧 CMake 缓存或已安装产物混入。默认安装前缀为 `~/.local/perception-sdk`。
+常用环境变量：`CUDA_ROOT`、`TRT_ROOT`、`TRT_INCLUDE`、`TRT_LIB`、`BUILD_DIR`、`INSTALL_PREFIX`、`JOBS`；`SPCONV_LIBRARY`（默认 third_party/libspconv/lib/对应架构_cuda12.8/libspconv.so）、`GPU_ARCH`、`PROTOC`、`PB_HEADERS`、`PB_LIB` 仅在启用检测器时使用。不同后端组合或 TensorRT 配置使用独立构建目录和安装前缀，避免旧 CMake 缓存或已安装产物混入。默认安装前缀为 `~/.local/perception-sdk`。
 
 ## 生产与开发目标
 
@@ -89,7 +102,7 @@ ctest --test-dir "$BUILD_DIR" --output-on-failure
 python3 -B -m unittest discover -s tests -p 'test_*.py' -v
 ~~~
 
-GPU 测试必须实际通过；返回 77/Skipped 不视为硬件验收通过。Python 测试按需要安装 `python3-numpy`、`python3-pil` 和 `python3-yaml`。CUDA 真实测试覆盖所选后端的算子或模块；GRAE 的真实 GPU 测试须提供模型及参考数据配置，见 [GRAE](GRAE_3DMOT.md)。CPU 参考与公共 API 测试也应运行。
+GPU 测试返回 77/Skipped 不视为硬件验收通过。Python 测试按需要安装 `python3-numpy`、`python3-pil`、`python3-yaml` 和 SciPy；其他离线工具测试通过 CTest 注册。CUDA 真实测试覆盖所选后端的算子或模块；GRAE 的真实 GPU 测试须提供模型及参考数据配置，见 [GRAE](GRAE_3DMOT.md)。CPU 参考与公共 API 测试也应运行。
 
 不使用 GPU 的开发者可验证 Mock 和 no-backend，但这些不是可部署检测库：
 
@@ -108,8 +121,8 @@ ctest --test-dir build-empty --output-on-failure
 
 工具按用途和额外依赖分类见 [工具导航](../tools/README.md)。
 
-- CenterPoint：`tools/centerpoint_voxel/convert_centerpoint_model.py` 为已验证的 v8.0 导出生成独立部署包（需指定模型坐标假设和目标机 `trtexec`）。PCD/BIN 示例与模型约束见 [CenterPoint](CENTERPOINT_VOXEL.md)。
-- BEVFusionDet：在目标 GPU 上构建三个 TensorRT Engine、保留 SparseEncoder ONNX，使用含实际 frustum_axes 的完整源包、按模型槽位配置真实标定后运行；已有 exp20261111 导出产物的顺序操作见 [BEVFusionDet](BEVFUSION_DET.md)。
+- CenterPoint：`tools/centerpoint_voxel/convert_centerpoint_model.py` 为已验证的 v8.0 导出生成独立部署包（明确模型坐标及目标机 `trtexec`）。PCD/BIN 示例与模型约束见 [CenterPoint](CENTERPOINT_VOXEL.md)。
+- BEVFusionDet：在目标 GPU 上构建三个 TensorRT Engine、保留 SparseEncoder ONNX，使用含实际 frustum_axes 的 V2 源包，配置真实标定；部署、Xtreme1/Recording 准备、GPU 容量检查和可视化见 [BEVFusionDet](BEVFUSION_DET.md)。
 - GRAE：独立 Spatial/Temporal Engine 和模型 manifest，按 [GRAE](GRAE_3DMOT.md) 准备模型与参考数据。
 - 普通安装只提供 SDK 库、头文件、CMake 配置及版本查询；示例和 Python 工具保留在源码树，不随 DEB 安装。
 

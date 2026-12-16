@@ -1,11 +1,26 @@
-# Upstream: altkddhfcjs/GRAE-3DMOT @ 63def8bde5e199a4e77fdf4fab76a4b3511fe132
-# Existing TensorRT 10.3 FP16 mixed engines; all external IO is FP32.
+# GRAE-3DMOT model contract (upstream 63def8bde5e199a4e77fdf4fab76a4b3511fe132).
+# Supply Engine files built for the target GPU/TensorRT 10.3+ (major 10).
+# Example uses mixed FP16 internally and FP32 for all external tensors.
 schema_version: 1
 kind: grae_3dmot
-spatial_engine: assets/grae_spatial.engine
+spatial_engine: assets/grae_spatial.engine   # Paths relative to this YAML or absolute.
 temporal_engine: assets/grae_temporal.engine
+
+# One optimization profile per Engine; MIN/OPT/MAX must match actual Engine axes.
+# N: detections after filtering; M: retained history before association.
+# Both min=1, 1 <= opt <= max; implementation maxima N=128, M=256.
+# N=0 skips networks; M=0 with N>0 uses Spatial only, not a zero-axis Engine call.
 profiles:
   N: {min: 1, opt: 64, max: 128}
   M: {min: 1, opt: 48, max: 256}
-feature_dimension: 128
+feature_dimension: 128 # Fixed model feature width.
+# Fixed model/one-hot order. Business class names and IDs belong in deployment YAML.
 classes: [car, pedestrian, bicycle, bus, motorcycle, trailer, truck]
+
+# Spatial I/O (FP32, device, linear):
+# coordinate_info [N,18], spatial_info [N,N,19], spatial_dist [N,N]
+# -> instance_feature [N,128].
+# Temporal I/O (FP32, device, linear):
+# instance_feature [N,128], temporal_info [N,M,12], temporal_dist [M,N],
+# tracked_feature [M,128] -> motion_feature [N,128], affinity_logits [N,M].
+# Do not alter profile/class/dimension values to force incompatible Engine loading.

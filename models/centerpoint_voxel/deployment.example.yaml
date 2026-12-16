@@ -1,5 +1,8 @@
-model_config_path: model.example.yaml
-device_id: 0
-ego_frame_id: ego
-# Optional final-score override; does not override per-class/decode thresholds.
-# score_threshold: 0.4
+# CenterPointVoxel deployment; supply the matching sparse ONNX and Head Engine.
+# Default example targets v8.0. Use model.example.yaml only with its own export layout.
+model_config_path: model.v8.example.yaml # Absolute, or relative to this YAML.
+device_id: 0                            # Process-visible CUDA device; nonnegative.
+ego_frame_id: ego                       # Input and output spatial frame ID (Ego FLU).
+# Optional confidence [0,1] override applied AFTER decode/class filter/NMS.
+# Omit to use postprocess.final_threshold from model manifest.
+# score_threshold: 0.3

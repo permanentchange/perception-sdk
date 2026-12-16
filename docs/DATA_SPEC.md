@@ -38,11 +38,11 @@ ImageView：camera_id、实际采集 timestamp_ns、width/height、pixel_format�
 
 NV12 必须明确 BT601/BT709 和 Limited/Full；YuvColorInfo 默认 Unspecified，不作为有效颜色描述。是否支持由具体算法决定，Mock 仅支持 RGB8/BGR8。
 
-CameraCalibration 在创建使用该数据类型的融合检测器时提供：camera_id、校准图像尺寸、fx/fy/cx/cy、T_ego_from_camera。使用校正针孔图像；图像几何必须对应内参，Resize/Crop等模型预处理由算法更新投影参数。畸变图像支持及校正责任须在实际接入前确认，不能静默当针孔。标定改变重新创建实例。
+CameraCalibration 在创建使用该数据类型的融合检测器时提供：camera_id、校准图像尺寸、fx/fy/cx/cy、T_ego_from_camera。标定描述矫正针孔几何，内参与矫正图像尺寸必须一致。BEVFusionDet 可额外配置原始 OpenCV fisheye K/D 及尺寸，在 GPU 矫正后执行模型 Resize/Crop；该输入仍使用已确认的目标针孔 K′。其他畸变格式不静默当作针孔。标定改变须重新创建实例。
 
-FrameContext 包含 FrameHeader、可选 EgoPose、camera_alignments。EgoPose 为参考时刻的 T_reference_from_ego 与 reference_frame_id；缺失不用单位变换冒充静止。CameraAlignment 按camera_id映射，源时刻取图像曝光时刻，目标时刻取context参考时刻。没有时序对齐变换时，只允许在模型接受的同步误差内使用静态外参。上游负责同步/插值/定位，SDK不提供位姿服务。
+FrameContext 包含 FrameHeader、可选 EgoPose、camera_alignments。EgoPose 为参考时刻的 T_reference_from_ego 与 reference_frame_id；缺失不用单位变换冒充静止。CameraAlignment 按 camera_id 提供 T_ego_ref_from_camera（图像曝光时的光学坐标 → Context 参考时刻 Ego）。BEVFusionDet 当前拒绝非空 camera_alignments，必须在上游准备处于容差内的同步输入及静态标定。上游负责同步/插值/定位，SDK不提供位姿服务。
 
-FrameBundle 由 Context、一份点云和多路图像构成；各 header 使用自身真实 frame_id 与 timestamp，允许点云模型参考系不同于输出 Ego 参考系，具体限制由算法配置定义。图像保留真实曝光时刻。CenterPoint 的 ILidarDetector 只接受 PointCloudView，不要求构造FrameBundle。
+FrameBundle 由 Context、一份点云和多路图像构成；Context 和点云 Header 使用各自真实 frame_id 与 timestamp_ns；图像以 camera_id 标识并保留实际曝光 timestamp_ns。允许点云模型参考系不同于输出 Ego，具体限制由算法配置定义。CenterPoint 的 ILidarDetector 只接受 PointCloudView，不要求构造FrameBundle。
 
 ## 5. 类别
 
@@ -50,7 +50,7 @@ Object Classes 用完整有符号 int32_t ID（包括负数），Detection与绑
 
 OCC：0=Free，255=Unknown，1..254=占用语义类别。Unknown不是Free；栅格外无数据不代表Free；语义占用也不直接等于不可通行。模型不具有可见性/未知估计能力时不得伪造此能力。
 
-CenterPoint 内部分清 Task-local→模型global→公共ID。NMS分组、逐类阈值按模型ID定义，之后才映射到公共ID；映射null表示不对外输出。被过滤的模型类仍可能按配置参与前面的NMS，不能擅自移动处理顺序。Tracker 必须绑定兼容的类别表。
+CenterPoint 内部分清 Task-local→模型global→公共ID。NMS分组、逐类阈值按模型ID定义，之后才映射到公共ID；映射null表示不对外输出。被过滤的模型类仍可能按配置参与前面的NMS，不能擅自移动处理顺序。BEVFusionDet 输出 manifest 中模型类别索引；GRAE 按已绑定输入业务类别映射到模型索引，输出保留业务 ID。
 
 ## 6. Detection、Occupancy、Tracking
 
@@ -69,6 +69,6 @@ TrackedObject 为track_id、Box3D、class_id、score、可选velocity。ID作用
 
 BEVFusionResult 包含 DetectionResult 和 OccupancyResult。两项header与FrameBundle参考时刻/序列号/Ego标识一致。每次固定同时输出，任一失败整次不可用，不能发布部分成功。空Detection不代表OCC失败。
 
-CenterPoint 输出header等于点云header；GRAE输入Detection与Context的header须一致。Tracking 不依赖 OCC；SDK 不自动切换检测器。更换类别绑定或真正改变参考系时按API重建/Reset。
+CenterPoint 输出 Header 等于点云 Header；BEVFusionDet 输出 Header 等于 Context Header；GRAE 输入 Detection 与 Context Header 须一致，输出位于当前 Ego。Tracking 不依赖 OCC；SDK 不自动切换检测器。更换类别绑定或真正改变参考系时按API重建/Reset。
 
 具体约束见 [CenterPoint](CENTERPOINT_VOXEL.md)、[BEVFusionDet](BEVFUSION_DET.md)、[GRAE](GRAE_3DMOT.md)，实测范围见 [验证记录](VALIDATION.md)。

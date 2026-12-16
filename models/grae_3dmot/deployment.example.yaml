@@ -1,10 +1,10 @@
-# Real GRAETracker: requires PERCEPTION_ENABLE_GRAE_3DMOT=ON and compatible engines.
-model_config: model.example.yaml
-device_id: 0
-ego_frame_id: ego
-# Business class IDs are mapped by exact name by default.
-# Optional class_mapping: cover every object_classes name with a model class name or null.
-# See docs/GRAE_3DMOT.md; never change the model's fixed class order.
+# GRAE-3DMOT deployment (requires real GRAE backend and matching Engine assets).
+model_config: model.example.yaml # Absolute path or relative to this YAML.
+device_id: 0                     # Process-visible CUDA device; nonnegative.
+ego_frame_id: ego                # Must match DetectionResult and FrameContext headers.
+
+# Required input business class table. Copy actual detector object_classes() IDs/names.
+# IDs are unique signed int32; names are unique and not necessarily model classes.
 object_classes:
   - {id: 0, name: car}
   - {id: 1, name: pedestrian}
@@ -13,3 +13,20 @@ object_classes:
   - {id: 4, name: motorcycle}
   - {id: 5, name: trailer}
   - {id: 6, name: truck}
+
+# Optional mapping: every input name exactly once -> one of the seven model names,
+# or null to exclude that class from tracking. Omit for exact-name matching;
+# unmatched input names are then excluded. At least one class must be supported.
+# Multiple business classes may share a model class; outputs retain business IDs.
+# This explicit mapping is equivalent to the default for the example table above.
+# When changing object_classes, update ALL keys or omit the map.
+# class_mapping:
+#   car: car
+#   pedestrian: pedestrian
+#   bicycle: bicycle
+#   bus: bus
+#   motorcycle: motorcycle
+#   trailer: trailer
+#   truck: truck
+# Association thresholds, history length and feature dimensions are fixed by
+# the implemented algorithm, not configurable in YAML. See docs/GRAE_3DMOT.md.

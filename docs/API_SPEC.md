@@ -26,13 +26,11 @@ Status ITracker::Reset();
 
 CenterPointVoxelConfig公开model_config_path、device_id、ego_frame_id、optional score_threshold。路径指向算法manifest，部署YAML中的相对路径相对于部署YAML，直接构造相对路径相对于进程工作目录；manifest资产相对于manifest目录。score_threshold仅覆盖最终分数阈值，不覆盖解码和逐类阈值。不支持的旧manifest需显式转换，不能猜字段。
 
-BEVFusionDetConfig 持有 model_config_path、device_id、model_frame_id、ego_frame_id、T_ego_from_lidar、静态标定（pinhole 或原生 Float32 矩阵二选一）、禁用相机 ID、max_time_delta_ns、score_threshold（默认 0.3，仅最终过滤）及可选诊断目录。部署 YAML 的 model_config 指向 BEVFusionDet 部署 manifest；相机槽、类别、Query、图外参数均由模型声明，Engine 端口由运行时核对。仅接受符合 [BEVFusionDet 契约](BEVFUSION_DET.md) 的输入。
+BEVFusionDetConfig 持有 model_config_path、device_id、model_frame_id、ego_frame_id、T_ego_from_lidar、静态标定（pinhole 或原生 Float32 矩阵二选一）、可选 camera_undistortions（只配合 pinhole 标定）、禁用相机 ID、max_time_delta_ns、score_threshold（默认 0.3，仅最终过滤）及可选诊断目录。部署 YAML 的 model_config 指向 BEVFusionDet 部署 manifest；相机槽、类别、Query、图外参数均由模型声明，Engine 端口由运行时核对。仅接受符合 [BEVFusionDet 契约](BEVFUSION_DET.md) 的输入。
 
 BEVFusionConfig 另有固定 cameras 与 occupancy_memory_type；GRAETrackerConfig 持有输入 Object 类别表及可选 class_mapping，属于 GRAE 专属部署参数，见 [GRAE](GRAE_3DMOT.md)。模型固有输入输出、权重、预处理、网格及模型固有类别规则在模型 manifest；设备、安装标定、输出位置、已明确支持的阈值属于部署参数。按真实需求增加强类型字段，不设计动态配置字典。
 
-GRAETrackerConfig 新增 class_mapping 后内存布局发生变化，涉及该类型的消费者必须使用匹配头文件与库重新编译链接；不得混用旧二进制。ITracker 和公共结果类型不变。
-
-Perception SDK 0.4.0 为 BEVFusionDetConfig 追加可选 camera_undistortions，公开结构体布局发生变化，消费者必须使用匹配头文件和 libperception 重新编译链接；库 SOVERSION 升至 1。既有 V2 模型资产和 Infer 签名保持不变。
+SDK 0.4.0 的共享库 SOVERSION 为 1。使用 GRAETrackerConfig（含 class_mapping）或 BEVFusionDetConfig（含 camera_undistortions）等公开结构的消费者必须用匹配版本的头文件与共享库重新编译链接。不得混用不同版本 ABI。
 
 各执行接口提供object_classes()。BEVFusionDet 另提供 required_camera_ids()，BEVFusion 另提供 occupancy_classes()/required_camera_ids()，Tracker 提供 supported_class_ids()。const引用在实例生命期内稳定；销毁后需要使用则自行拷贝。相机按ID匹配，不按输入vector位置猜槽位。
 
@@ -42,7 +40,7 @@ Infer/Update仅在完整成功后提交输出；失败保留调用前结果，�
 
 CenterPoint单帧推理不要求位姿，不保留跨帧目标状态；空点云可返回空检测。输入错误可修正后重试，实例执行状态不可信时返回InvalidState并要求重建，无额外Reset接口。
 
-BEVFusionDet 每次仅提交 DetectionResult，不伪造 OCC 或 velocity。输入校验失败可重试；GPU 稀疏容量检查在 VFE 元数据同步时完成，超限返回 InferenceFailed、不提交网络，健康实例可重试。复杂拓扑走完整主机精确检查：相机预处理可提前提交，随后容量检查或其他网络提交前的主机准备失败时，必须先 drain 两条 Stream，健康实例仍可重试。预处理提交/执行失败、网络执行失败或 drain 失败使该实例进入 InvalidState，DeviceLost 交由宿主恢复。相机和 LiDAR 的两个私有 Stream 在融合前通过 Event 汇合，成功返回已同步完成；不引入跨帧工作。
+BEVFusionDet 每次仅提交 DetectionResult，不伪造 OCC 或 velocity。输入校验失败可重试；稀疏容量超限返回 InferenceFailed，不提交网络；健康实例可重试。主机精确容量检查或网络前准备拒绝时须排空已提交的预处理工作。预处理/网络提交执行或排空失败会使实例失效，后续返回 InvalidState；DeviceLost 由宿主处理。成功返回已完成两条私有 Stream 的工作，不引入跨帧执行。
 
 预留 IBEVFusion 契约要求 Detection 与 Occupancy 同时有效才成功；当前无真实实现，不承诺任何时序模型能力。
 
@@ -79,7 +77,7 @@ message供诊断，程序不解析文本。具体执行中发生致命设备错�
 
 ## 6. 构建隔离与当前可用性
 
-Mock与真实后端互斥，安装目录分离。Mock需显式PERCEPTION_BUILD_MOCK和消费者PERCEPTION_ACCEPT_MOCK；生产工厂没有自动Mockfallback。真实 CenterPoint 消费者使用 `find_package(Perception 0.3.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)`；BEVFusionDet 使用 `COMPONENTS BEVFusionDet`；GRAE 使用 `COMPONENTS GRAE3DMOT`。真实组件请求拒绝 Mock/no-backend 包。该组件是构建能力声明，不替代动态依赖及模型加载检查。
+Mock与真实后端互斥，安装目录分离。Mock需显式PERCEPTION_BUILD_MOCK和消费者PERCEPTION_ACCEPT_MOCK；生产工厂没有自动Mockfallback。真实消费者按 [构建指南](BUILD_AND_RUN.md) 请求对应组件（CenterPointVoxel、BEVFusionDet 或 GRAE3DMOT）。真实组件请求拒绝 Mock/no-backend 包。该组件是构建能力声明，不替代动态依赖及模型加载检查。
 
 三个真实后端可单独或组合构建；未启用的工厂返回 NotSupported。GRAE 默认关闭；非 Mock 构建中三个真实后端均关闭时为 no-backend，不提供 CPU 推理后端。平台、精度和安装验收见 [验证记录](VALIDATION.md)。
 
@@ -109,6 +107,6 @@ const char* version = perception::GetVersion();
 const char* build = perception::GetBuildInfo();
 ~~~
 
-两个接口均为 noexcept，返回实际加载共享库中的只读字符串，有效至该库卸载。GetVersion 返回 SDK 版本（如 0.3.0），GetBuildInfo 返回构建时元数据。字段与命令行查询见 [DEB 打包与版本](PACKAGING.md)。
+两个接口均为 noexcept，返回实际加载共享库中的只读字符串，有效至该库卸载。GetVersion 返回 SDK 版本（如 0.4.0），GetBuildInfo 返回构建时元数据。命令行可使用安装包中的 `perception-sdk-version --version`，输出源码提交、工作树状态、平台、后端和构建依赖等；查询已安装库时应核对实际加载路径。
 
 真实算法的模型契约见 [CenterPoint](CENTERPOINT_VOXEL.md)、[BEVFusionDet](BEVFUSION_DET.md) 与 [GRAE](GRAE_3DMOT.md)。发布范围见 [验证状态](VALIDATION.md)。

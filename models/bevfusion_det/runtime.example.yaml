@@ -1,37 +1,65 @@
-# Template only. Supply real calibration before creating an instance.
-# Requires a deployment_format_version: 2 model with complete model_spec/frustum_axes.
-# Fill with your real model package and calibration. For the bundled test
-# data, tools/bevfusion_det/prepare_bevfusion_det_xtreme1.py generates a runnable runtime.yaml.
-model_config: deployment_release/model.yaml
-device_id: 0
-score_threshold: 0.3 # final detections only; use 0.0 to disable ONLY the final filter
-model_frame_id: lidar
+# BEVFusionDet V2 deployment template. Copy to an application-owned runtime.yaml
+# and supply the actual model and calibration. Not runnable with empty calibration.
+# Build model.yaml and its assets using tools/bevfusion_det/build_bevfusion_det_engines.py.
+# Do not hand-create model_spec, frustum_axes, graph ports or sparse capacities.
+
+# Required. Absolute path or relative to this runtime YAML, not the working directory.
+model_config: deployment/model.yaml
+device_id: 0                  # Process-visible CUDA device (after CUDA_VISIBLE_DEVICES).
+score_threshold: 0.3          # Final output confidence [0,1]; 0 disables only this filter.
+
+# Input points are already in model_frame_id, in metres; output boxes are in Ego FLU.
+# This example assumes the local Recording's points already use the Ego axes/origin.
+# For actual LiDAR-frame points set model_frame_id: lidar and the measured transform.
+model_frame_id: ego
 ego_frame_id: ego
-T_ego_from_lidar: [0, 0, 0, 1, 0, 0, 0] # tx ty tz qw qx qy qz
-max_time_delta_ns: 0
-disabled_camera_ids: [] # or [camera_image_3]; never infer this from a directory name
-# Use ONE representation. Every enabled model-declared slot requires one entry.
+T_ego_from_lidar: [0, 0, 0, 1, 0, 0, 0] # [tx,ty,tz,qw,qx,qy,qz]; preserves upright Z.
+max_time_delta_ns: 0          # Nonnegative int64; each sensor vs Context time, in ns.
+disabled_camera_ids: []       # Optional model-declared slot IDs; at least one camera enabled.
+
+# Choose exactly one calibration representation for enabled slots.
+# A) cameras: rectified pinhole K', calibrated image size, Camera optical -> Ego.
+# Every enabled slot must have an entry; match IDs to model.yaml (list order is irrelevant).
+# For BF1111 local Recording: camera_image_0=CAM_BACK, 1=CAM_FRONT,
+# 2=CAM_FRONT_EXT, 3=CAM_LEFT, 4=CAM_RIGHT. Confirm the actual model/vehicle.
 cameras: []
-# cameras entries describe the model-facing rectified pinhole image:
-# {id, width, height, intrinsic: [fx,fy,cx,cy],
-#  T_ego_from_camera: [tx,ty,tz,qw,qx,qy,qz]}
-#
-# Optional raw-fisheye input adaptation. Keep the cameras entry above as the
-# rectified target K'/size used during training. The FrameBundle image for this
-# slot must then have source_width/source_height and raw RGB8 pixels.
-# One entry per camera that needs SDK-side rectification; omitted cameras are
-# already rectified and use the original input path.
+# - id: camera_image_0
+#   width: 1920             # Rectified target image, before model resize/crop.
+#   height: 1080
+#   intrinsic: [fx, fy, cx, cy]  # Pixels in target K'; positive focal lengths.
+#   T_ego_from_camera: [tx, ty, tz, qw, qx, qy, qz] # m; unit quaternion wxyz.
+# Repeat for all enabled camera slots. Replace symbolic values, not inferred K'.
+
+# Optional with cameras only: raw OpenCV fisheye input, one entry per raw slot.
+# The corresponding cameras entry MUST remain the training-facing rectified K'/size.
+# Omitted slots are already rectified. SDK uses identity rectification rotation,
+# OpenCV INTER_LINEAR / BORDER_CONSTANT semantics; it does not estimate K' or balance.
 camera_undistortions: []
 # - id: camera_image_0
 #   model: opencv_fisheye
-#   source_width: 640
+#   source_width: 640       # Actual raw image size; must match supplied RGB8.
 #   source_height: 360
-#   source_intrinsic: [fx, fy, cx, cy]
-#   coefficients: [k1, k2, k3, k4]
-#   border_rgb: [0, 0, 0] # optional; default black
-# Uses OpenCV INTER_LINEAR / BORDER_CONSTANT semantics. The rectification
-# rotation is identity. This option requires cameras, not model_calibrations.
+#   source_intrinsic: [fx, fy, cx, cy] # Raw fisheye K in pixels.
+#   coefficients: [k1, k2, k3, k4]    # OpenCV fisheye D (not Brown-Conrady).
+#   border_rgb: [0, 0, 0]   # Optional, uint8 RGB; black by default.
+
+# B) Native model calibration for already rectified images.
+# Use this INSTEAD of cameras/camera_undistortions; every enabled slot needs an entry.
+# Matrices are row-major Float32 arrays of 16 numbers, column-vector convention.
+# cam2img: camera optical -> image homogeneous; cam2lidar: camera -> model frame;
+# lidar2img: model frame -> image homogeneous. Use mutually consistent real matrices.
 model_calibrations: []
-# model_calibrations entries: {id,width,height,cam2img,cam2lidar,lidar2img}
-# Matrices are row-major Float32 arrays of 16 elements, column-vector convention.
-# diagnostic_directory: diagnostics # optional; must not contain infer_1 already
+# - id: camera_image_0
+#   width: 1920
+#   height: 1080
+#   cam2img: [16 actual values]
+#   cam2lidar: [16 actual values]
+#   lidar2img: [16 actual values]
+
+# Optional diagnostics. Relative paths resolve against this YAML. New infer_N
+# directory per call reaching network execution; do not reuse occupied directories.
+# Emits intermediate arrays and run metadata; disable for performance measurements.
+# diagnostic_directory: diagnostics
+
+# Dataset tools generate runtime.yaml/frame YAMLs/job lists, see docs/BEVFUSION_DET.md.
+# prepare_bevfusion_det_nus.py consumes this type of runtime for local Recording data.

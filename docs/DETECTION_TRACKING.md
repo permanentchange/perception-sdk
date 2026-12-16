@@ -43,11 +43,11 @@ sequences:
           rotation: [1, 0, 0, 0]
 ~~~
 
-BEV 序列添加 `jobs: prepared/jobs.yaml`，frames 不含 pcd；ID、数量、顺序、时间必须与 prepared 帧一致。pose 为 T_reference_from_ego，m、wxyz。静止测试可省略 ego_pose；未知字段、重复字段和非法时序拒绝。
+BEV 序列在 sequence 项中添加 `jobs: prepared/jobs.yaml`，frames 不含 pcd；ID、数量、顺序、时间必须与 prepared 帧一致。pose 为 T_reference_from_ego，m、wxyz。静止测试可省略 ego_pose；未知字段、重复字段和非法时序拒绝。
 
 ## 数据准备与运行
 
-`tools/grae_3dmot/prepare_grae_tracking_sequence.py` 用于特定本地 nuScenes 风格元数据：沿 scene/sample 链选取场景内真实时间戳与 PCD，BEV 复用传感器准备工具。不支持直接使用官方微秒时间戳或原始 LiDAR BIN；仅在确认本地 ns 元数据时使用 `--timestamps-are-ns`。工具生成静止假设序列、smoke.json 与来源记录；移动场景需要应用提供真实位姿和清单。BEV 准备依赖对应数据集的相机槽映射，非标准槽用 BEV 输入准备工具显式处理。
+`tools/grae_3dmot/prepare_grae_tracking_sequence.py` 用于特定本地 nuScenes 风格元数据：沿 scene/sample 链选取场景内真实时间戳与 PCD，BEV 复用传感器准备工具。不支持直接使用官方微秒时间戳或原始 LiDAR BIN；仅在确认本地 ns 元数据时使用 `--timestamps-are-ns`。工具生成静止假设序列、smoke.json 与来源记录；移动场景需要应用提供真实位姿和清单。该工具的 BEV 分支仅支持 Xtreme1 风格 samples/camera_image_N 和 camera_config 文件，不直接读取本地 Recording 的 CAM_* 布局。对于 Recording，先用 `tools/bevfusion_det/prepare_bevfusion_det_nus.py` 生成 prepared，再由应用按上述格式生成对应序列清单及真实 EgoPose；不会自动从 ego_pose.json 生成跟踪输入。
 
 以 CenterPoint 为例（BEV 改用 --backend bevfusion_det 和 --model-config 指向部署 model.yaml）：
 
@@ -78,4 +78,4 @@ BUILD_DIR=/path/to/build
 
 JSONL 首行 metadata 记录类别、配置、位姿来源与阈值；frame 记录时间、Header、EgoPose、detections 和 tracks，框为 [cx,cy,cz,length,width,height,yaw]，未知速度为 null。错误返回非零并在已创建的结果文件追加 error 记录，不写失败帧成功结果；历史成功帧可能保留。
 
-现有历史烟测包含静止自车假设，不代表移动场景或 MOT 指标。当前 BEVFusionDet 联合链路需独立复测，见 [验证状态](VALIDATION.md)。
+真实移动场景、MOT 指标及联合链路验收见 [验证状态](VALIDATION.md)；静止自车假设仅供功能烟测。

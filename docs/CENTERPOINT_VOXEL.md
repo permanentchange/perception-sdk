@@ -14,7 +14,7 @@
 
 部署 YAML：model_config_path、device_id、ego_frame_id、可选最终 score_threshold。模型 manifest 固定 schema_version: 1、kind: centerpoint_voxel，包含 model/runtime/postprocess。未知或重复键、错误数组长度、类别与容量冲突拒绝。
 
-[model.v8.example.yaml](../models/centerpoint_voxel/model.v8.example.yaml) 为实测 v8.0 配置；[model.example.yaml](../models/centerpoint_voxel/model.example.yaml) 是另一导出布局示例，不可混用。模板不包含权重，实际训练/导出契约及坐标必须核实。使用已验证 v8.0 源契约时推荐下文的一次性转换。
+[deployment.example.yaml](../models/centerpoint_voxel/deployment.example.yaml) 默认指向 [model.v8.example.yaml](../models/centerpoint_voxel/model.v8.example.yaml)（v8.0 语义端口）。[model.example.yaml](../models/centerpoint_voxel/model.example.yaml) 为另一编号端口/网格布局的配置示例，不能与 v8.0 资产混用。模板不含权重；实际使用推荐由下述 v8.0 转换器生成所需 YAML。
 
 ### model
 
@@ -23,7 +23,7 @@
 | sparse_onnx / head_engine | 相对 manifest 目录或绝对路径 |
 | head_input / head_input_shape | 精确输入 Tensor 名；动态输入提供正整数形状 |
 | features | 有序 {name, default?}；前三项 x/y/z，不允许补默认 XYZ |
-| range / post_range | 模型系范围；体素化上界开区间，post_range 闭区间 |
+| range / post_range | 模型系 [xmin,ymin,zmin,xmax,ymax,zmax]（m）；体素化上界开区间，post_range 闭区间 |
 | voxel_size / sparse_shape | XYZ 分辨率、ZYX 网格；稀疏索引 [batch=0,z,y,x] |
 | model_to_ego | [tx,ty,tz,yaw]，m/rad |
 | stride / log_dimensions | Head 步长、是否 exp 解码尺寸 |
@@ -56,11 +56,7 @@ nms 支持 iou_bev、iou_min_bev、circle；前两者阈值为比率，circle �
 
 NMS 始终优先高分；同分按来源序号。映射 null 的类不输出，但可按配置参与映射前 NMS。候选排序与抑制保留完整框、分数、类别、来源索引和可选速度。无效速度不伪造 0。v8.0 has_velocity=true、velocity_semantics=unavailable；未确认物理语义前不对外发布速度。
 
-## 数值与容量边界
-
-- 输入点数/体素总数超限拒绝；单体素超出保留点数时使用到达顺序选点。
-- 几何 NMS 为 CPU double 精度多边形裁剪，组内始终按分数降序，而非依赖 Task 顺序。
-- 输入语义、Top-K、NMS、速度和重复推理需结合实际模型验证。严格数值一致性仍需在目标模型和数据集上单独验证，不能以可运行或单次检测数量替代。
+严格一致性需使用实际模型参考、目标平台和数据集单独验证；可运行或单次检测数量不能代替数值验收。状态见 [VALIDATION](VALIDATION.md)。
 
 ## 诊断工具
 

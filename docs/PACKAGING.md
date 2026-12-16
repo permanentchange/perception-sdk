@@ -1,6 +1,6 @@
 # DEB 打包和发布
 
-DEB 在目标平台本机编译，生成 `perception-sdk_0.4.0-1_<arch>.deb`（SDK 版本由根 CMakeLists.txt 决定，`DEB_REVISION` 默认 1）。可包含 CenterPointVoxel、BEVFusionDet、GRAE-3DMOT 的任意非空组合；不支持 Mock 或 no-backend 的正式 DEB 打包。
+DEB 在目标平台本机编译，生成 `perception-sdk_0.4.0-1_<arch>.deb`（SDK 版本由根 CMakeLists.txt 决定，公开库 SOVERSION=1，`DEB_REVISION` 默认 1）。可包含 CenterPointVoxel、BEVFusionDet、GRAE-3DMOT 的任意非空组合；不支持 Mock 或 no-backend 的正式 DEB 打包。
 
 ## 构建 DEB
 
@@ -78,7 +78,7 @@ python3 -B tests/installed_bevfusion_det_consumer.py \
 `--work-dir` 必须不存在；报告、cmake 构建日志、ldd 映射和 `verification.json` 保留在该目录。不指定时创建临时目录并在完成后删除。
 也可使用 `--prefix "$HOME/.local/perception-sdk"` 检验普通安装。
 需 CMake、C++17 编译器、`dpkg-deb`（DEB 模式）、Python3/PyYAML、libyaml-cpp-dev、libjpeg-dev、libpng-dev，以及正常可加载的 CUDA/TensorRT/libspconv 运行环境。
-必须真正成功加载 Engine 并执行全部帧；缺失模型/设备/库或者任何非零返回都视为失败。CPU CI 只验证示例可从已安装头文件编译，以及 Mock/no-backend 包拒绝 BEVFusionDet 组件，**不假称执行了 GPU 推理**。
+必须真正成功加载 Engine 并执行全部帧；缺失模型/设备/库或者任何非零返回都视为失败。CPU CI 验证安装消费者编译与组件隔离，不执行 GPU 推理。
 
 这属于 **解包后的独立消费者验收**，不等同于 `sudo apt install` 的系统安装验收，也不证明精度/mAP 或长时间稳定性。
 
@@ -92,4 +92,4 @@ GRAE-only 包也应在隔离解包目录验证实际 ELF 和组件，再使用 [
 - 记录源码提交、模型/Engine 来源、GPU/驱动/CUDA/TensorRT 版本与 SHA256；生成发行文件校验和。
 - 参考 [验证状态](VALIDATION.md) 核对尚未完成的精度、尾延迟和长稳测试。当前仓库不自动发布或打 Tag。
 
-构建选项见 [构建指南](BUILD_AND_RUN.md)，第三方来源见 [第三方说明](../third_party/README.md)。
+构建选项见 [构建指南](BUILD_AND_RUN.md)，第三方来源见 [第三方说明](../third_party/README.md)。查询构建版本使用 `perception-sdk-version --version` 或公共 GetVersion/GetBuildInfo（见 [API](API_SPEC.md#8-版本查询)），部署身份以实际加载库为准。

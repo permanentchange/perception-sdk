@@ -1,6 +1,6 @@
 # Profiling 和 Benchmark
 
-Benchmark 复用正式算法实现和已有模型资产，不训练、不导出模型。默认预热 10 次、测量 100 次；关闭 Profiling 的完整 `infer_wall`（检测）或 `update_wall`（跟踪）作为主要性能指标。输入读取、实例创建及报告写入不计入单次执行时间。
+Benchmark 复用正式算法与已有部署资产。默认预热 10 次、测量 100 次；检测器的 single 模式重复首个选中帧、sequence 模式按所选顺序轮转，iterations 是总调用次数（不是循环次数）。跟踪使用连续时序，不轮转真实序列。关闭 Profiling 的完整 `infer_wall`（检测）或 `update_wall`（跟踪）作为主要性能指标。输入读取、实例创建及报告写入不计入单次执行时间。
 
 ## CenterPointVoxel
 
@@ -19,7 +19,7 @@ PCD 读取在 Infer 外；`--device-input` 将点云预上传，测量不含 H2D
 
 ## BEVFusionDet
 
-先按 [模型和输入准备](BEVFUSION_DET.md) 生成 `prepared/runtime.yaml` 与 `prepared/jobs.yaml`：
+先用 [Xtreme1 或本地 Recording 准备工具](BEVFUSION_DET.md#4-数据准备和推理) 生成 `runtime.yaml` 与 `jobs.yaml`。可用重复的 `--frame ID` 选择检测输入子集，按 jobs 顺序执行：
 
 ~~~bash
 python3 -B tools/bevfusion_det/benchmark_bevfusion_det.py \
@@ -32,7 +32,7 @@ python3 -B tools/bevfusion_det/benchmark_bevfusion_det.py \
 # 逐阶段 CPU/GPU 诊断：额外增加 --profile
 ~~~
 
-若使用自定义安装库环境，可添加 `--keep-library-env`，并确保加载的是本次构建的 SDK，而非旧安装。每轮生成独立报告目录，包括 `report.json`、`measurements.csv` 和检测结果；不会覆盖模型配置或原始数据。
+工具默认清除 LD_LIBRARY_PATH/LD_PRELOAD；需保留已配置的 CUDA/TensorRT/SDK 库路径时加 `--keep-library-env` 并核对实际加载版本。每轮生成独立报告目录（report.json、measurements.csv、measurements.jsonl、runtime.log）；测量 JSONL 含检测结果。可视化使用 BEVFusionDet 批处理入口，不参与 Benchmark。
 
 BEVFusionDet 的稀疏网络前置阶段单独统计：
 
@@ -46,7 +46,7 @@ BEVFusionDet 的稀疏网络前置阶段单独统计：
 | `cpu.branch_prepare` | 提前预留 Sparse Depth 工作区、准备双 Stream |
 | `cpu.diagnostic_prepare` | 容量通过后的帧计数及可选诊断目录准备 |
 
-旧版本（含 `916fdcf`）的 `cpu.voxelization_vfe_submit_wait` 包含原三个主机区间，比较时注意阶段边界变化。GPU 路径不另行下载坐标或增加逐帧同步，`gpu.sparse_capacity_check` 已包含在 VFE 主机 wall 区间，不能重复相加。CPU 回退保留先提交相机预处理、再执行主机容量检查的重叠调度。所有路径保持原有逐节点 `output_bound` 和失败语义，不缩小 ROI 或截断额外坐标；只有检查通过才提交 Camera Encoder 和 libspconv。阶段并非互斥的关键路径时间，评估收益以相同输入的 OFF `infer_wall` 为准。
+GPU 容量路径复用 VFE 元数据同步，不另行下载坐标；gpu.sparse_capacity_check 已包含在对应 VFE 主机 wall 区间。CPU 回退可与 Camera 预处理重叠。Profile stage 缺失表示未执行，不填零；评估端到端收益使用相同输入及配置的 OFF infer_wall。
 
 ## GRAE-3DMOT
 
@@ -90,7 +90,7 @@ python3 -B tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
 | gpu.spatial / gpu.temporal | 各网络 enqueueV3 前后 CUDA Event；不含显式 H2D/D2H |
 | cpu.association / cpu.track_update / cpu.output_geometry | 关联、候选状态更新/提交和公共结果转换 |
 
-每帧记录实际 N（首帧及类别过滤后的特征数量）、M（关联前历史数量，包括未输出的保留轨迹）、原始检测/输出轨迹数量。N=0 跳过两网络，M=0 仅可能执行 Spatial，未执行的阶段不填 0。报告另按实际 (N,M) 分组统计 Update。生成 `report.json`、`measurements.csv`、带跟踪结果的 `measurements.jsonl`、runtime.log（真实输入还保存选定 replay.jsonl）；记录 GPU、构建信息及配置、Engine、输入和工具的 SHA256。此为开发工具的同对象代码测量，不替代独立安装库消费者的性能或生产验收。
+每帧记录实际 N（首帧及类别过滤后的特征数量）、M（关联前历史数量，包括未输出的保留轨迹）、原始检测/输出轨迹数量。N=0 跳过两网络，M=0 仅可能执行 Spatial，未执行的阶段不填 0。报告按实际 (N,M) 分组统计 Update。生成 `report.json`、`measurements.csv`、带跟踪结果的 `measurements.jsonl`、runtime.log（真实输入还保存选定 replay.jsonl）；记录 GPU、构建信息及配置、Engine、输入和工具的 SHA256。此为开发工具的同对象代码测量，不替代独立安装库消费者的性能或生产验收。
 
 ## 报告含义
 
