@@ -84,6 +84,75 @@ void TestJoinAndReuse() {
     }
 }
 struct InjectedFailure {};
+void TestPreNetworkRejectionAndRetry() {
+    using bevfusion_det::FramePhase;
+    using bevfusion_det::DrainRejectedFrame;
+    using bevfusion_det::RecordDrainStatus;
+    BranchSchedule schedule;
+    DeviceBytes camera,lidar,out;
+    camera.Reserve(kCount*sizeof(int));lidar.Reserve(kCount*sizeof(int));out.Reserve(kCount*sizeof(int));
+    std::vector<int> actual(kCount);
+    DrainOnExit drain{schedule};
+    bool invalid=false,lost=false;
+    DrainRejectedFrame(schedule,FramePhase::Input,invalid,lost);
+    CHECK(!invalid&&!lost);
+
+    // Mirror Runtime's preprocessing -> host check -> networks boundary. Reject
+    // after successful preprocessing submission, before recording camera_ready
+    // or calling either network. Reuse the same streams/buffers on the next frame.
+    for(int frame=0;frame<6;++frame) {
+        const int seed=100*frame;
+        schedule.BeginFrame();
+        FillOn(lidar,seed,0,schedule.Main());
+        PERCEPTION_CUDA(cudaStreamSynchronize(schedule.Main())); // Voxel metadata fence.
+        auto phase=FramePhase::Preprocessing;
+        try {
+            FillOn(camera,seed+1,200000,schedule.Camera());
+            phase=FramePhase::PreNetworkChecks;
+            throw InjectedFailure{}; // Simulated host capacity rejection.
+        } catch(const InjectedFailure&) {DrainRejectedFrame(schedule,phase,invalid,lost);}
+        CHECK(!invalid&&!lost);
+        PERCEPTION_CUDA(cudaStreamQuery(schedule.Camera()));
+        PERCEPTION_CUDA(cudaStreamQuery(schedule.Main()));
+        ExpectUnrecorded(schedule);
+        PERCEPTION_CUDA(cudaMemcpy(actual.data(),camera.data(),actual.size()*sizeof(int),cudaMemcpyDeviceToHost));
+        for(int i=0;i<kCount;++i)CHECK(actual[i]==seed+1+i);
+
+        schedule.BeginFrame();
+        FillOn(camera,seed+2,0,schedule.Camera());
+        schedule.RecordCameraReady();
+        FillOn(lidar,seed+3,0,schedule.Main());
+        schedule.JoinCamera();
+        Fuse<<<(kCount+127)/128,128,0,schedule.Main()>>>(camera.as<int>(),lidar.as<int>(),out.as<int>(),kCount);
+        PERCEPTION_CUDA(cudaGetLastError());
+        PERCEPTION_CUDA(cudaMemcpyAsync(actual.data(),out.data(),actual.size()*sizeof(int),cudaMemcpyDeviceToHost,schedule.Main()));
+        PERCEPTION_CUDA(cudaStreamSynchronize(schedule.Main()));
+        for(int i=0;i<kCount;++i)CHECK(actual[i]==2*seed+5+2*i);
+        PERCEPTION_CUDA(cudaStreamQuery(schedule.Camera()));
+    }
+    // An exception during preprocessing submission, or after network work is
+    // allowed, is not the retryable host-rejection case.
+    for(auto phase:{FramePhase::Preprocessing,FramePhase::Networks}) {
+        invalid=false;lost=false;schedule.BeginFrame();
+        FillOn(camera,7,100000,schedule.Camera());
+        if(phase==FramePhase::Networks) {
+            schedule.RecordCameraReady();
+            FillOn(lidar,9,100000,schedule.Main());
+            schedule.JoinCamera();
+        }
+        DrainRejectedFrame(schedule,phase,invalid,lost);
+        CHECK(invalid&&!lost);
+        PERCEPTION_CUDA(cudaStreamQuery(schedule.Camera()));
+        PERCEPTION_CUDA(cudaStreamQuery(schedule.Main()));
+        ExpectUnrecorded(schedule);
+    }
+    // Exercise error classification without deliberately damaging the device.
+    invalid=false;lost=false;
+    RecordDrainStatus(cudaErrorUnknown,invalid,lost);CHECK(invalid&&!lost);
+    invalid=false;
+    RecordDrainStatus(cudaErrorIllegalAddress,invalid,lost);CHECK(invalid&&lost);
+    RecordDrainStatus(cudaSuccess,invalid,lost);CHECK(invalid&&lost);
+}
 void TestFailureDrain() {
     BranchSchedule schedule;
     DeviceBytes camera,lidar;camera.Reserve(kCount*sizeof(int));lidar.Reserve(kCount*sizeof(int));
@@ -136,8 +205,8 @@ int main() {
     }
     try {
         PERCEPTION_CUDA(status);perception::gpu::DeviceScope device(0);
-        TestJoinAndReuse();TestFailureDrain();TestDestructionAndInstances();
-        std::cout<<"Dual streams: fusion dependency, event reuse, profiling on/off, zero camera branch, failure drain and ownership passed\n";
+        TestJoinAndReuse();TestPreNetworkRejectionAndRetry();TestFailureDrain();TestDestructionAndInstances();
+        std::cout<<"Dual streams: fusion dependency, event reuse, profiling on/off, zero camera branch, pre-network rejection/retry, failure drain and ownership passed\n";
         return 0;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

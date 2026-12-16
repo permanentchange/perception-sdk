@@ -3,8 +3,13 @@
 #include <stdexcept>
 
 namespace perception::bevfusion_det {
-// Private, serial-use scheduling resources. The caller submits the whole camera
-// branch first, then LiDAR on Main(), then JoinCamera() before fusion. Correctness
+// Private submission phases: queued preprocessing must be drained on rejection,
+// but a CPU capacity/diagnostic failure before either network is still retryable.
+enum class FramePhase { Input, Preprocessing, PreNetworkChecks, Networks };
+
+// Private, serial-use scheduling resources. The caller may submit camera
+// preprocessing before CPU capacity checks, then queues the remaining camera
+// branch before LiDAR on Main(), and JoinCamera() before fusion. Correctness
 // events are independent of the optional profiling event pool.
 class BranchSchedule {
 public:
@@ -74,4 +79,18 @@ private:
     cudaEvent_t camera_ready_{nullptr};
     bool camera_recorded_{false};
 };
+
+inline void RecordDrainStatus(cudaError_t status,bool& invalid,bool& lost) noexcept {
+    if(status==cudaSuccess)return;
+    invalid=true;
+    if(gpu::CudaErrorCode(status)==ErrorCode::DeviceLost)lost=true;
+}
+// Only a successfully submitted preprocessing branch followed by a host-side
+// pre-network rejection is recoverable. Actual submission/execution failures
+// still invalidate the detector; any failed drain also invalidates it.
+inline void DrainRejectedFrame(BranchSchedule& schedule,FramePhase phase,bool& invalid,bool& lost) noexcept {
+    if(phase==FramePhase::Input)return;
+    if(phase!=FramePhase::PreNetworkChecks)invalid=true;
+    RecordDrainStatus(schedule.Drain(),invalid,lost);
+}
 } // namespace perception::bevfusion_det

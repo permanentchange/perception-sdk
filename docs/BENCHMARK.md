@@ -41,9 +41,11 @@ BEVFusionDet 的稀疏网络前置阶段单独统计：
 | `cpu.voxelization_vfe_submit_wait` | CUDA Voxelization/VFE 调用及其既有元数据同步 |
 | `cpu.sparse_coordinates_d2h_wait` | 体素坐标下载、主机缓冲区调整与同步 |
 | `gpu.sparse_coordinates_d2h` | 坐标下载 CUDA Event 区间 |
-| `cpu.sparse_capacity_check` | 精确逐节点容量检查；静态轴映射按实例复用 |
+| `cpu.sparse_capacity_check` | 精确逐节点容量检查；静态轴映射按实例复用；可与相机 GPU 预处理重叠 |
+| `cpu.branch_prepare` | 提前预留 Sparse Depth 工作区、准备双 Stream |
+| `cpu.diagnostic_prepare` | 容量通过后的帧计数及可选诊断目录准备 |
 
-旧版本（含 `916fdcf`）的 `cpu.voxelization_vfe_submit_wait` 包含上述三个主机区间，比较时应使用新版本三个 CPU 区间的合计，不应直接比较单一同名指标。容量检查保持原有逐节点 `output_bound` 和失败语义，不缩小 ROI 或截断坐标。首帧可能包含轴映射初始化开销；稳态 Benchmark 应预热。
+旧版本（含 `916fdcf`）的 `cpu.voxelization_vfe_submit_wait` 包含上述三个主机区间，比较时应使用新版本三个 CPU 区间的合计，不应直接比较单一同名指标。容量检查保持原有逐节点 `output_bound` 和失败语义，不缩小 ROI 或截断坐标。首帧可能包含轴映射初始化开销；稳态 Benchmark 应预热。相机预处理先入队、CPU 容量检查随后执行，只有检查通过才提交 Camera Encoder 与 libspconv；不新增 Stream，不增加成功路径同步。上述主机区间仍是各自的 wall-clock 计时，而不是可独立相加的 GPU 关键路径时间；评估重叠收益以相同输入的 OFF `infer_wall` 为准。
 
 ## GRAE-3DMOT
 

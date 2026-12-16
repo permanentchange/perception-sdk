@@ -42,7 +42,7 @@ Infer/Update仅在完整成功后提交输出；失败保留调用前结果，�
 
 CenterPoint单帧推理不要求位姿，不保留跨帧目标状态；空点云可返回空检测。输入错误可修正后重试，实例执行状态不可信时返回InvalidState并要求重建，无额外Reset接口。
 
-BEVFusionDet 每次仅提交 DetectionResult，不伪造 OCC 或 velocity。输入校验失败可重试；已提交 GPU 工作后执行失败使该实例进入 InvalidState，DeviceLost 交由宿主恢复。相机和 LiDAR 的两个私有 Stream 在融合前通过 Event 汇合，成功返回已同步完成；不引入跨帧工作。
+BEVFusionDet 每次仅提交 DetectionResult，不伪造 OCC 或 velocity。输入校验失败可重试；相机预处理可提前提交，随后主机精确稀疏容量检查或其他网络提交前的主机准备失败时，必须先 drain 两条 Stream，健康实例仍可重试。预处理提交/执行失败、网络执行失败或 drain 失败使该实例进入 InvalidState，DeviceLost 交由宿主恢复。相机和 LiDAR 的两个私有 Stream 在融合前通过 Event 汇合，成功返回已同步完成；不引入跨帧工作。
 
 预留 IBEVFusion 契约要求 Detection 与 Occupancy 同时有效才成功；当前无真实实现，不承诺任何时序模型能力。
 

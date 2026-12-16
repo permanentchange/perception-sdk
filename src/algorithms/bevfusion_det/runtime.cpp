@@ -42,12 +42,10 @@ class Detector final : public IBEVFusionDet {
     std::uint64_t calls{0};bool invalid{false},lost{false};
     fs::path diagnostic;
     void Drain() noexcept {
-        if(!branches)return;
-        const auto status=branches->Drain();
-        if(status!=cudaSuccess) {
-            invalid=true;
-            try {if(CudaFailure(status,"branch drain").code==ErrorCode::DeviceLost)lost=true;}catch(...){}
-        }
+        if(branches)RecordDrainStatus(branches->Drain(),invalid,lost);
+    }
+    void RejectFrame(FramePhase phase) noexcept {
+        if(branches)DrainRejectedFrame(*branches,phase,invalid,lost);
     }
     void Save(const std::string& name,const std::vector<float>& v,const std::vector<std::int64_t>& shape) {if(!diagnostic.empty())SaveNpy(diagnostic/(name+".npy"),v.data(),shape,"<f4");}
     void SaveEngine(Engine& e) {if(diagnostic.empty())return;for(auto& item:e.ports)if(!item.second.input){auto v=e.Download(item.first,stream);Save(item.first,v,item.second.shape);}}
@@ -117,7 +115,7 @@ public:
         profiling::InferenceScope inference_profile("BEVFusionDet");
         if(lost)return {ErrorCode::DeviceLost,"Instance has lost CUDA device"};
         if(invalid)return {ErrorCode::InvalidState,"Recreate instance after execution failure"};
-        bool submitted=false;
+        FramePhase phase=FramePhase::Input;
         try {
             const auto& s=model.spec;
             const auto start=std::chrono::steady_clock::now();
@@ -156,29 +154,41 @@ public:
             PERCEPTION_CUDA(cudaMemcpyAsync(sparse_coordinates.data(),vox.coors,sparse_coordinates.size()*4,cudaMemcpyDeviceToHost,stream));
             profile.Stop(coordinate_copy,stream);
             PERCEPTION_CUDA(cudaStreamSynchronize(stream));
-            cpu.Next("sparse_capacity_check");
-            CheckSparseCapacity(sparse_coordinates,model.sparse_contract,sparse_capacity);
             cpu.Next("branch_prepare");
-            // Reserve point-count-dependent camera scratch before either branch
-            // starts. No cudaMalloc/cudaFree in the prepared depth submission.
+            // Reserve point-count-dependent camera scratch before queuing work.
+            // The completed voxel metadata/coordinate fence above permits
+            // Camera() to read vox.points without another event or host wait.
             sparse_depth->Prepare(vox.point_count,stream);
-            diagnostic.clear();++calls;
-            if(!config.diagnostic_directory.empty()) {
-                diagnostic=fs::path(config.diagnostic_directory)/("infer_"+std::to_string(calls));
-                Require(!fs::exists(diagnostic),"Diagnostic directory already exists",ErrorCode::InvalidArgument);fs::create_directories(diagnostic);
-            }
             branches->BeginFrame();
             const auto camera_stream=branches->Camera();
-            // Forward() above completed the voxel metadata fence: both streams
-            // can now read vox.points/features safely. Queue the WHOLE camera
-            // branch before entering libspconv, whose host call may block.
-            submitted=true;
+            // Image/depth preprocessing is independent of sparse capacity.
+            // Mark submission before the first call: even a partial submission
+            // must be drained if it throws.
+            phase=FramePhase::Preprocessing;
             cpu.Next("image_preprocess_submit");
             auto& image_port=camera->ports.at("images");
             image_preprocessor->Forward(images,image_port.storage.as<float>(),image_port.bytes/4,camera_stream,&profile);
             cpu.Next("sparse_depth_submit");
             auto& depth=camera->ports.at("sparse_depth");
             sparse_depth->Forward(vox.points,vox.point_count,depth.storage.as<float>(),depth.bytes/4,camera_stream,&profile);
+
+            // Overlap host occupancy propagation with queued camera preprocessing.
+            // Neither network may run until the exact per-node check succeeds.
+            // A host rejection here drains both streams before a retry, without
+            // poisoning a healthy instance or publishing a partial result.
+            phase=FramePhase::PreNetworkChecks;
+            cpu.Next("sparse_capacity_check");
+            CheckSparseCapacity(sparse_coordinates,model.sparse_contract,sparse_capacity);
+            cpu.Next("diagnostic_prepare");
+            diagnostic.clear();++calls;
+            if(!config.diagnostic_directory.empty()) {
+                diagnostic=fs::path(config.diagnostic_directory)/("infer_"+std::to_string(calls));
+                Require(!fs::exists(diagnostic),"Diagnostic directory already exists",ErrorCode::InvalidArgument);fs::create_directories(diagnostic);
+            }
+
+            // Queue the rest of Camera() before the potentially blocking
+            // libspconv host call. Camera stream order protects its inputs.
+            phase=FramePhase::Networks;
             cpu.Next("camera_encoder_submit");
             int gpu=profile.Start("camera_encoder",camera_stream);
             camera->Run(camera_stream);
@@ -260,10 +270,10 @@ public:
                 Require(bool(info),"Diagnostic report failed",ErrorCode::InferenceFailed);
             }
             result=std::move(next);inference_profile.Success();return {};
-        }catch(const CudaFailure& e){if(e.code==ErrorCode::DeviceLost)lost=true;else if(submitted)invalid=true;Drain();return {e.code,e.what()};}
-        catch(const Failure& e){if(submitted){invalid=true;Drain();}return {e.code,e.what()};}
-        catch(const std::bad_alloc&){if(submitted){invalid=true;Drain();}return {ErrorCode::OutOfMemory,"BEVFusionDet allocation failed"};}
-        catch(const std::exception& e){if(submitted){invalid=true;Drain();}return {ErrorCode::InferenceFailed,e.what()};}
+        }catch(const CudaFailure& e){if(e.code==ErrorCode::DeviceLost)lost=true;else if(phase!=FramePhase::Input)invalid=true;Drain();return {e.code,e.what()};}
+        catch(const Failure& e){RejectFrame(phase);return {e.code,e.what()};}
+        catch(const std::bad_alloc&){RejectFrame(phase);return {ErrorCode::OutOfMemory,"BEVFusionDet allocation failed"};}
+        catch(const std::exception& e){RejectFrame(phase);return {ErrorCode::InferenceFailed,e.what()};}
     }
 };
 }

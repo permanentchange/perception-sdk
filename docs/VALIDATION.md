@@ -2,6 +2,22 @@
 
 源码版本 0.4.0。此处记录实测证据，不等同于正式发布验收。PASS、FAIL、SKIP、NOT RUN 分别记录；历史提交通过不代表当前源码或模型通过。
 
+## BEVFusionDet V2 CPU/GPU 前置并行调度：2026-12-16
+
+维护者提供上一轮 `d7a463b` 的 Orin 同 205 帧 Recording、20 次预热、FP16 mixed、score threshold 0.3 实测（ms）：
+
+| 指标 | `916fdcf` | `d7a463b` |
+|---|---:|---:|
+| Single Mean / P95 / P99 | 94.3276 / 103.3041 / 104.9752 | 61.5188 / 64.1975 / 66.0922 |
+| Sequence Mean / P95 / P99 | 93.5661 / 100.0993 / 102.7931 | 60.9206 / 63.4990 / 64.7353 |
+| Sequence FPS | 10.69 | 16.41 |
+| Profile Mean | 90.5585 | 61.8732 |
+| 主机 VFE + 坐标下载 + 容量检查 | 34.0940 | 8.5498 |
+
+`d7a463b` 的 CPU 容量检查 6.8222 ms（P95 9.2938），GPU Camera Encoder 35.8250、LiDAR Sparse Encoder 33.8366、Camera Join 10.6934。CPU contracts CI 已 PASS；Orin Benchmark 三组执行成功。优化前后 205 帧 545/545 目标中匹配 544，严格数值门槛超限 51 帧；旧版本自身 OFF/ON 也有 48 帧超限、4 帧未匹配。维护者查看 BEV 可视化认为检测结果正确，但不能视为严格数值等价或 GT 精度验收。Orin 完整 CTest 日志及 RTX 4090 优化后结果待补。
+
+本轮仅调整 Runtime 提交顺序：既有 VFE/坐标 fence、Scratch Prepare 后将 ImagePreprocess 和 SparseDepth 提前提交到 Camera Stream；CPU 精确容量检查与其重叠；检查通过后提交网络。预网络主机拒绝先 drain，两条 Stream 成功清理后可复用实例；执行异常及 drain 失败仍标记无效/设备丢失。新增 GPU 调度回归覆盖模拟容量拒绝、同资源重试、提交失败分类；独立开发环境使用同一调度头文件及最小 CUDA 替身验证 GCC/Clang 严格编译、ASan/UBSan、失败清理及设备恢复策略 PASS（仅主机替身测试，不代表 CUDA 执行）。本轮真实 CUDA 构建、GPU CTest、检测数值、双平台性能：NOT RUN。
+
 ## BEVFusionDet V2 精确稀疏容量检查优化：2026-12-16
 
 维护者提供优化前真实 Recording `80e4d4d8` 的 FP16 mixed、五路原始鱼眼、205 帧性能数据：20 次预热、Sequence 205 次，score threshold 0.3；输入点数 132900..133372，检测数 1..4。以下为 ms，FPS 为串行吞吐量。
