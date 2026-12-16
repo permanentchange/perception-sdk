@@ -150,9 +150,13 @@ public:
             const auto vox=voxelizer->Forward(frame.point_cloud,stream,&profile);
             // Validate actual intermediate occupancy against every ONNX node's
             // output_bound before any libspconv call can overrun its buffers.
+            cpu.Next("sparse_coordinates_d2h_wait");
             sparse_coordinates.resize(std::size_t(vox.voxel_count)*4);
+            const int coordinate_copy=profile.Start("sparse_coordinates_d2h",stream);
             PERCEPTION_CUDA(cudaMemcpyAsync(sparse_coordinates.data(),vox.coors,sparse_coordinates.size()*4,cudaMemcpyDeviceToHost,stream));
+            profile.Stop(coordinate_copy,stream);
             PERCEPTION_CUDA(cudaStreamSynchronize(stream));
+            cpu.Next("sparse_capacity_check");
             CheckSparseCapacity(sparse_coordinates,model.sparse_contract,sparse_capacity);
             cpu.Next("branch_prepare");
             // Reserve point-count-dependent camera scratch before either branch

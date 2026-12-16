@@ -34,6 +34,17 @@ python3 -B tools/benchmark_bevfusion_det.py \
 
 若使用自定义安装库环境，可添加 `--keep-library-env`，并确保加载的是本次构建的 SDK，而非旧安装。每轮生成独立报告目录，包括 `report.json`、`measurements.csv` 和检测结果；不会覆盖模型配置或原始数据。
 
+BEVFusionDet 的稀疏网络前置阶段单独统计：
+
+| Profile stage | 含义 |
+|---|---|
+| `cpu.voxelization_vfe_submit_wait` | CUDA Voxelization/VFE 调用及其既有元数据同步 |
+| `cpu.sparse_coordinates_d2h_wait` | 体素坐标下载、主机缓冲区调整与同步 |
+| `gpu.sparse_coordinates_d2h` | 坐标下载 CUDA Event 区间 |
+| `cpu.sparse_capacity_check` | 精确逐节点容量检查；静态轴映射按实例复用 |
+
+旧版本（含 `916fdcf`）的 `cpu.voxelization_vfe_submit_wait` 包含上述三个主机区间，比较时应使用新版本三个 CPU 区间的合计，不应直接比较单一同名指标。容量检查保持原有逐节点 `output_bound` 和失败语义，不缩小 ROI 或截断坐标。首帧可能包含轴映射初始化开销；稳态 Benchmark 应预热。
+
 ## GRAE-3DMOT
 
 启用真实 GRAE 后端，且 `BUILD_TESTING` 或 `PERCEPTION_BUILD_EXAMPLES` 至少一项为 ON 时，构建 `grae_3dmot_benchmark`。该私有开发工具直接链接正式 GRAE/Profiling 对象代码，通过公共 `ITracker::Update` 执行并观察内部实际 N/M；不链接检测器，不新增公开诊断接口，不随 SDK 安装。安装后消费者仍可用公共 Profiling API。模型准备见 [GRAE](GRAE_3DMOT.md)。

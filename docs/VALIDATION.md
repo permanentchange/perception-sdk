@@ -2,6 +2,19 @@
 
 源码版本 0.4.0。此处记录实测证据，不等同于正式发布验收。PASS、FAIL、SKIP、NOT RUN 分别记录；历史提交通过不代表当前源码或模型通过。
 
+## BEVFusionDet V2 精确稀疏容量检查优化：2026-12-16
+
+维护者提供优化前真实 Recording `80e4d4d8` 的 FP16 mixed、五路原始鱼眼、205 帧性能数据：20 次预热、Sequence 205 次，score threshold 0.3；输入点数 132900..133372，检测数 1..4。以下为 ms，FPS 为串行吞吐量。
+
+| 平台 | Sequence Mean / P95 / P99 (OFF) | FPS (OFF) | Profile Mean (ON) | 旧 CPU Voxelization/VFE 综合区间 |
+|---|---:|---:|---:|---:|
+| RTX 4090 | 32.2599 / 36.7964 / 38.7828 | 31.00 | 31.5667 | 24.4045 |
+| Orin SM87 | 93.5661 / 100.0993 / 102.7931 | 10.69 | 90.5585 | 34.0940 |
+
+Orin 已报告 V2 export SHA256 `f9e8a8b814d52e6f3e105408fa2f3a74cef8a7fd15567dc1f1b2fb228f663865`，SDK 源码同步到 `916fdcf`。双平台完整构建身份、模型源哈希一致性及功耗/频率仍待核对。历史 V1 两帧 FP16 结果不可当作同输入 A/B。检测数量一致不代表数值精度验收。
+
+本轮精确容量检查：保留所有节点容量约束、坐标集合及顺序；缓存一维合法候选映射、只遍历合法笛卡尔积、避免成功路径构造错误字符串。新增 300 组随机多层拓扑的独立穷举差分测试（含非法坐标、容量边界、超限后恢复、非互素 stride/dilation、分支及大轴回退）。独立 CPU 编译验证使用同一算法和测试源、最小 SDK 类型/异常接口替身：GCC、Clang、ASan/UBSan 均 PASS；这不是完整仓库 CTest。合成三层 stride-2 拓扑、6000/20000/40000 输入体素、预热后 20 次中位数，旧版 12.1699/35.5874/59.3818 ms，新版 1.5263/5.0113/8.1307 ms（仅开发机 CPU 容量检查，不是 Orin 或完整 Infer）。优化后完整 CI、双平台 CUDA 构建、真实检测数值与性能：NOT RUN。
+
 ## 相机输入去畸变：0.4.0
 
 - [CPU contracts #73](https://github.com/permanentchange/perception-sdk/actions/runs/49515535215)：GCC 与 Clang 均 PASS（含 CPU `camera_undistortion`、Mock/no-backend、Python contracts、消费者示例编译及 no-backend 生产构建）；该 runner 未执行可选 OpenCV 对照。
