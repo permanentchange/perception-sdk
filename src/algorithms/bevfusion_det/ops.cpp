@@ -141,21 +141,20 @@ std::vector<ResizeCoefficient> Coefficients(int in,int out) {
         result.push_back(std::move(c));
     }return result;
 }
-int RoundEven(double value) {const double f=std::floor(value),r=value-f;return int(f+(r>.5 || (r==.5 && int(f)%2)));}
 }
-PreprocessPlan MakePreprocessPlan(unsigned width,unsigned height,const ModelSpec& s) {
-    Require(width>0 && height>0 && width<=16384 && height<=16384,"Invalid image dimensions");
-    int cw,ch,left,top;double aspect=double(width)/height;
-    if(std::abs(aspect-16./9)<.001) {cw=RoundEven(width*double(s.crop_keep));ch=RoundEven(cw*double(s.image[0])/s.image[1]);left=(int(width)-cw)/2;top=(int(height)-ch)/2;}
-    else {Require(std::abs(aspect-5./4)<.001,"Unsupported image aspect ratio");cw=width;ch=RoundEven(cw*double(s.image[0])/s.image[1]);left=top=0;}
-    Require(cw>0 && ch>0 && left>=0 && top>=0 && left+cw<=int(width) && top+ch<=int(height),"Invalid crop");
-    Require(std::int64_t(ch)*s.image[1]*3<=INT32_MAX,"Image resize workspace overflows kernel index");
+PreprocessPlan MakePreprocessPlan(unsigned width,unsigned height,const BEVFusionDetCameraPreprocessing& cfg) {
+    Require(width>0&&height>0&&width<=16384&&height<=16384,"Invalid reference image dimensions",ErrorCode::InvalidConfig);
+    const auto crop=cfg.crop.value_or(BEVFusionDetCrop{0,0,width,height});
+    const auto ow=cfg.resize.width,oh=cfg.resize.height;
+    Require(crop.width&&crop.height&&std::uint64_t(crop.left)+crop.width<=width&&std::uint64_t(crop.top)+crop.height<=height&&ow&&oh&&ow<=16384&&oh<=16384&&std::uint64_t(ow)*oh*3<=INT32_MAX,"Invalid crop/resize",ErrorCode::InvalidConfig);
     PreprocessPlan plan;plan.width=width;plan.height=height;
-    plan.output_height=s.image[0];plan.output_width=s.image[1];plan.mean=s.mean;plan.stddev=s.stddev;
-    plan.crop_width=cw;plan.crop_height=ch;plan.left=left;plan.top=top;
-    plan.horizontal=Coefficients(cw,s.image[1]);plan.vertical=Coefficients(ch,s.image[0]);
+    plan.output_height=oh;plan.output_width=ow;plan.mean=cfg.normalize.mean;plan.stddev=cfg.normalize.stddev;
+    for(int i=0;i<3;++i)Require(std::isfinite(plan.mean[i])&&std::isfinite(plan.stddev[i])&&plan.stddev[i]>0,"Invalid normalization",ErrorCode::InvalidConfig);
+    plan.crop_width=crop.width;plan.crop_height=crop.height;plan.left=crop.left;plan.top=crop.top;
+    // Coefficients are used only by the retained CPU Bicubic reference.
+    plan.horizontal=Coefficients(crop.width,ow);plan.vertical=Coefficients(crop.height,oh);
     auto& aug=plan.augmentation;
-    aug(0,0)=float(s.image[1])/cw;aug(1,1)=float(s.image[0])/ch;aug(0,3)=-left*aug(0,0);aug(1,3)=-top*aug(1,1);
+    aug(0,0)=float(ow)/crop.width;aug(1,1)=float(oh)/crop.height;aug(0,3)=-plan.left*aug(0,0);aug(1,3)=-plan.top*aug(1,1);
     return plan;
 }
 void Preprocess(const ImageView& im,const PreprocessPlan& plan,ImageWorkspace& work,float* out,std::size_t size) {
@@ -180,10 +179,6 @@ void Preprocess(const ImageView& im,const PreprocessPlan& plan,ImageWorkspace& w
     }
     const auto& mean=plan.mean;const auto& stdv=plan.stddev;
     for(int c=0;c<3;++c) for(int i=0;i<oh*ow;++i) out[c*oh*ow+i]=(float(rgb[i*3+c])-mean[c])/stdv[c];
-}
-std::vector<float> Preprocess(const ImageView& im,Mat4& aug,const ModelSpec& s) {
-    const auto plan=MakePreprocessPlan(im.width,im.height,s);ImageWorkspace work;
-    std::vector<float> out(3*s.ImagePixels());Preprocess(im,plan,work,out.data(),out.size());aug=plan.augmentation;return out;
 }
 std::vector<float> Geometry(const std::vector<Camera>& cams,const ModelSpec& s) {
     Require(cams.size()==std::size_t(s.views),"Invalid camera geometry slots");

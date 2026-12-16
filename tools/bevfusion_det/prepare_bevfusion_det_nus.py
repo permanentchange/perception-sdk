@@ -70,30 +70,19 @@ def by_slot(entries, name, slots):
 
 
 def input_sizes(runtime, slots):
-    """Use the supplied calibration, never estimate rectified K' from raw K/D."""
+    """Validate actual source sizes; all geometric preprocessing belongs to SDK."""
     require(not runtime.get("disabled_camera_ids"), "Recording conversion requires all model cameras enabled")
+    require("model_calibrations" not in runtime and "camera_undistortions" not in runtime, "Migrate legacy runtime.yaml")
     cameras = by_slot(runtime.get("cameras", []), "cameras", slots)
-    matrices = by_slot(runtime.get("model_calibrations", []), "model_calibrations", slots)
-    undistortions = by_slot(runtime.get("camera_undistortions", []), "camera_undistortions", slots)
-    require(bool(cameras) != bool(matrices) and set(cameras or matrices) == set(slots),
-            "Provide one complete calibration representation in runtime.yaml")
-    require(not undistortions or cameras, "camera_undistortions requires cameras")
+    require(set(cameras) == set(slots), "Provide all camera slots")
     sizes = {}
-    for slot, entry in (cameras or matrices).items():
-        width = integer(entry["width"], f"{slot} width")
-        height = integer(entry["height"], f"{slot} height")
-        require(width > 0 and height > 0, f"{slot}: invalid rectified image size")
-        if cameras:
-            k = entry["intrinsic"]
-            require(len(k) == 4 and all(type(v) in (int, float) and math.isfinite(v) for v in k)
-                    and k[0] > 0 and k[1] > 0, f"{slot}: supply valid rectified intrinsics")
-        if slot in undistortions:
-            raw = undistortions[slot]
-            require(raw.get("model") == "opencv_fisheye", f"{slot}: unsupported distortion model")
-            width = integer(raw["source_width"], f"{slot} source_width")
-            height = integer(raw["source_height"], f"{slot} source_height")
-            require(width > 0 and height > 0, f"{slot}: invalid raw image size")
-        sizes[slot] = (width, height)
+    for slot, entry in cameras.items():
+        source=entry["source"]
+        require(source["model"] in ("opencv_fisheye","pinhole"), f"{slot}: unsupported source model")
+        width=integer(source["width"], f"{slot} source width")
+        height=integer(source["height"], f"{slot} source height")
+        require(width>0 and height>0 and isinstance(entry["preprocessing"],dict), f"{slot}: invalid source/preprocessing")
+        sizes[slot]=(width,height)
     return sizes
 
 
@@ -154,7 +143,7 @@ def prepare(args):
     model = (args.model_config.resolve() if args.model_config else
              (runtime_path.parent / runtime["model_config"]).resolve())
     slots = validate_contract(read_yaml(model), deployment=True)["model_spec"]["camera_slots"]
-    slot_map = read_yaml(args.slot_map) if args.slot_map else DEFAULT_SLOT_MAP
+    slot_map = read_yaml(args.slot_map) if args.slot_map else ({slot:slot for slot in slots} if set(slots)==set(DEFAULT_SLOT_MAP.values()) else DEFAULT_SLOT_MAP)
     require(isinstance(slot_map, dict) and set(slot_map) == set(slots)
             and all(isinstance(v, str) and v and Path(v).name == v and v not in (".", "..", LIDAR_CHANNEL)
                     for v in slot_map.values())

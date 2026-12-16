@@ -53,6 +53,11 @@ RemapPlan BuildOpenCVFisheyeRemapPlan(
     const ImageRegion& region,
     const std::array<std::uint8_t, 3>& border_rgb = {});
 
+// OpenCV fisheye estimateNewCameraMatrixForUndistortRectify, identity R.
+PinholeCalibration EstimateFisheyePinhole(const FisheyeCalibration&,std::uint32_t width,
+                                          std::uint32_t height,double balance,double fov_scale);
+std::array<double,2> FisheyeSourcePixel(const FisheyeCalibration&,const PinholeCalibration&,double x,double y);
+
 // CPU reference for OpenCV INTER_LINEAR/BORDER_CONSTANT semantics. The
 // interpolation fractions are quantized to OpenCV's 1/32 table and use the
 // same 15-bit coefficient accumulation as the UInt8 remap path.

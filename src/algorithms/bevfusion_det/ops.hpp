@@ -49,11 +49,11 @@ struct PreprocessPlan {
     std::vector<ResizeCoefficient> horizontal,vertical;
 };
 struct ImageWorkspace {std::vector<unsigned char> horizontal,rgb;};
-PreprocessPlan MakePreprocessPlan(unsigned width,unsigned height,const ModelSpec&);
+PreprocessPlan MakePreprocessPlan(unsigned width,unsigned height,const BEVFusionDetCameraPreprocessing&);
 // Writes one planar RGB slot (3*output_height*output_width floats); validates the current image.
 void Preprocess(const ImageView&,const PreprocessPlan&,ImageWorkspace&,float*,std::size_t);
 // CPU reference-only entry; production image processing runs on CUDA.
-std::vector<float> Preprocess(const ImageView&,Mat4& augmentation,const ModelSpec&);
+
 std::vector<float> Geometry(const std::vector<Camera>&,const ModelSpec&);
 struct PoolPlan {std::vector<int> order,starts,ranks;};
 PoolPlan MakePoolPlan(const std::vector<float>&,const std::vector<float>& mask,const ModelSpec&);

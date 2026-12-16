@@ -46,7 +46,7 @@ def build(source, output, precision, trtexec, workspace_mib, optimization_level,
         if not value.startswith("bev_features."):
             raise ValueError(f"Unsupported query connection: {target}")
         connections[target] = value[len("bev_features."):]
-    model = dict(kind="bevfusion_det", deployment_format_version=2, graphs=graphs, model_spec=export["model_spec"], source_provenance=provenance(source),
+    model = dict(kind="bevfusion_det", deployment_format_version=2, graphs=graphs, model_spec={k:v for k,v in export["model_spec"].items() if k not in ("crop_keep","norm_mean","norm_std")}, source_provenance=provenance(source),
                  query_inputs=connections, cameras={"slots": export["cameras"]["slots"]},
                  classes=[dict(id=c["id"], name=c["name"]) for c in export["classes"]])
     executable = shutil.which(str(trtexec))

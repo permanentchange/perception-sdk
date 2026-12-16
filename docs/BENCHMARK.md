@@ -114,3 +114,5 @@ perception::SetInferenceProfilingEnabled(false);
 ~~~
 
 只使用 `status.ok()`、`profile.success` 且 `profile.complete` 的记录。每次 Profiling 应和 OFF 交替对照，同时比较检测或跟踪输出，不能把设备状态波动误认为加速或计时成本。目标平台测试范围和尚缺的验收见 [验证状态](VALIDATION.md)。
+
+BEVFusionDet 图像阶段统计 `gpu.images_h2d` 与 `gpu.image_fused_preprocess`；不分解逻辑矫正和缩放。诊断 CPU 参考输出不能用于性能测量。

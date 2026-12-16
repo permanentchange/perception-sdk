@@ -19,8 +19,8 @@ public:
     // Performs all current-image checks without submitting GPU work.
     void Validate(const std::vector<const ImageView*>&) const;
     // Writes model-count Float32 CHW slots, including zeros for disabled cameras.
-    // Pageable input is staged in instance-owned pinned buffers. Raw fisheye
-    // inputs are uploaded before ROI remap; HostPinned inputs copy directly.
+    // Pageable input is staged in instance-owned pinned buffers. Raw source
+    // inputs are uploaded before fused sampling; HostPinned inputs copy directly.
     // Caller buffers must live until the stream completes. No image-buffer
     // allocation or synchronization occurs in the normal path.
     void Forward(const std::vector<const ImageView*>&,float* device_output,

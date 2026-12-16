@@ -26,11 +26,11 @@ Status ITracker::Reset();
 
 CenterPointVoxelConfig公开model_config_path、device_id、ego_frame_id、optional score_threshold。路径指向算法manifest，部署YAML中的相对路径相对于部署YAML，直接构造相对路径相对于进程工作目录；manifest资产相对于manifest目录。score_threshold仅覆盖最终分数阈值，不覆盖解码和逐类阈值。不支持的旧manifest需显式转换，不能猜字段。
 
-BEVFusionDetConfig 持有 model_config_path、device_id、model_frame_id、ego_frame_id、T_ego_from_lidar、静态标定（pinhole 或原生 Float32 矩阵二选一）、可选 camera_undistortions（只配合 pinhole 标定）、禁用相机 ID、max_time_delta_ns、score_threshold（默认 0.3，仅最终过滤）及可选诊断目录。部署 YAML 的 model_config 指向 BEVFusionDet 部署 manifest；相机槽、类别、Query、图外参数均由模型声明，Engine 端口由运行时核对。仅接受符合 [BEVFusionDet 契约](BEVFUSION_DET.md) 的输入。
+BEVFusionDetConfig 持有 model_config_path、device_id、model_frame_id、ego_frame_id、T_ego_from_lidar、每路相机独立的 source、标定和 preprocessing（可选逻辑矫正、Crop、Resize、Normalize）、禁用相机 ID、max_time_delta_ns、score_threshold（默认 0.3，仅最终过滤）及可选诊断目录。部署 YAML 的 model_config 指向 BEVFusionDet 部署 manifest；相机槽、类别、Query、图外参数均由模型声明，Engine 端口由运行时核对。仅接受符合 [BEVFusionDet 契约](BEVFUSION_DET.md) 的输入。
 
 BEVFusionConfig 另有固定 cameras 与 occupancy_memory_type；GRAETrackerConfig 持有输入 Object 类别表及可选 class_mapping，属于 GRAE 专属部署参数，见 [GRAE](GRAE_3DMOT.md)。模型固有输入输出、权重、预处理、网格及模型固有类别规则在模型 manifest；设备、安装标定、输出位置、已明确支持的阈值属于部署参数。按真实需求增加强类型字段，不设计动态配置字典。
 
-SDK 0.4.0 的共享库 SOVERSION 为 1。使用 GRAETrackerConfig（含 class_mapping）或 BEVFusionDetConfig（含 camera_undistortions）等公开结构的消费者必须用匹配版本的头文件与共享库重新编译链接。不得混用不同版本 ABI。
+SDK 0.4.0 的共享库 SOVERSION 为 1。使用 GRAETrackerConfig（含 class_mapping）或 BEVFusionDetConfig（统一相机预处理配置）等公开结构的消费者必须用匹配版本的头文件与共享库重新编译链接。不得混用不同版本 ABI。
 
 各执行接口提供object_classes()。BEVFusionDet 另提供 required_camera_ids()，BEVFusion 另提供 occupancy_classes()/required_camera_ids()，Tracker 提供 supported_class_ids()。const引用在实例生命期内稳定；销毁后需要使用则自行拷贝。相机按ID匹配，不按输入vector位置猜槽位。
 

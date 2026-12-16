@@ -38,7 +38,7 @@ ImageView：camera_id、实际采集 timestamp_ns、width/height、pixel_format�
 
 NV12 必须明确 BT601/BT709 和 Limited/Full；YuvColorInfo 默认 Unspecified，不作为有效颜色描述。是否支持由具体算法决定，Mock 仅支持 RGB8/BGR8。
 
-CameraCalibration 在创建使用该数据类型的融合检测器时提供：camera_id、校准图像尺寸、fx/fy/cx/cy、T_ego_from_camera。标定描述矫正针孔几何，内参与矫正图像尺寸必须一致。BEVFusionDet 可额外配置原始 OpenCV fisheye K/D 及尺寸，在 GPU 矫正后执行模型 Resize/Crop；该输入仍使用已确认的目标针孔 K′。其他畸变格式不静默当作针孔。标定改变须重新创建实例。
+CameraCalibration 在创建使用该数据类型的融合检测器时提供：camera_id、校准图像尺寸、fx/fy/cx/cy、T_ego_from_camera。标定描述矫正针孔几何，内参与矫正图像尺寸必须一致。BEVFusionDet 使用专属每相机配置，原始 OpenCV fisheye K/D 与实际尺寸在 source 中指定，逻辑矫正（显式 K′ 或 balance/fov_scale）、Crop、Resize、Normalize 在 preprocessing 中指定，SDK 直接融合采样。其他畸变格式不静默当作针孔。标定改变须重新创建实例。
 
 FrameContext 包含 FrameHeader、可选 EgoPose、camera_alignments。EgoPose 为参考时刻的 T_reference_from_ego 与 reference_frame_id；缺失不用单位变换冒充静止。CameraAlignment 按 camera_id 提供 T_ego_ref_from_camera（图像曝光时的光学坐标 → Context 参考时刻 Ego）。BEVFusionDet 当前拒绝非空 camera_alignments，必须在上游准备处于容差内的同步输入及静态标定。上游负责同步/插值/定位，SDK不提供位姿服务。
 

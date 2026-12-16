@@ -12,13 +12,13 @@ template<class T> void Dimensions(const T& a){std::int64_t n=1;for(auto v:a){Che
 bool Close(double a,double b){return std::abs(a-b)<=1e-6*std::max(1.,std::abs(b));}
 }
 void ValidateSpec(ModelSpec& s){
-    Finite(s.point_range);Finite(s.post_range);Finite(s.voxel);Finite(s.mean);Finite(s.stddev);Finite(s.dbound);Finite(s.pc_range);
+    Finite(s.point_range);Finite(s.post_range);Finite(s.voxel);Finite(s.dbound);Finite(s.pc_range);
     Dimensions(s.grid);Dimensions(s.sparse_shape);Dimensions(s.image);Dimensions(s.feature);Dimensions(s.bev);Dimensions(s.sparse_dense);
     Dimensions(std::array<int,1>{s.max_voxels[0]});Dimensions(std::array<int,1>{s.max_voxels[1]});
     for(int v:{s.views,s.camera_channels,s.classes,s.queries,s.hidden,s.lidar_channels,s.max_points,s.stride,s.nms_kernel})Check(v>0,"Invalid scalar model dimension");
     for(int a=0;a<3;++a){
         Check(s.voxel[a]>0&&Close((double(s.point_range[a+3])-s.point_range[a])/s.voxel[a],s.grid[a]),"Point range/voxel/grid mismatch");
-        Check(s.stddev[a]>0,"Invalid normalization std");Check(s.post_range[a]<=s.post_range[a+3],"Invalid decode range");
+        Check(s.post_range[a]<=s.post_range[a+3],"Invalid decode range");
         const auto& b=s.pool_bounds[a];Finite(b);Check(b[1]>b[0]&&b[2]>0,"Invalid pool bounds");
         double cells=(double(b[1])-b[0])/b[2];Check(cells>=1&&cells<=INT_MAX&&Close(cells,std::round(cells)),"Invalid pool grid");s.pool_grid[a]=std::lround(cells);
         // DepthLSS constructs bx in Python double, stores bx/dx as Float32,
@@ -32,7 +32,7 @@ void ValidateSpec(ModelSpec& s){
     Check(std::int64_t(s.bev[0])*s.stride==s.grid[1]&&std::int64_t(s.bev[1])*s.stride==s.grid[0],"BEV grid mismatch");
     Check(s.sparse_dense[0]==1&&std::int64_t(s.sparse_dense[1])*s.sparse_dense[2]==s.lidar_channels&&s.sparse_dense[3]==s.bev[0]&&s.sparse_dense[4]==s.bev[1],"Sparse Z fold mismatch");
     Check(s.pc_range[0]==s.point_range[0]&&s.pc_range[1]==s.point_range[1],"Decode origin mismatch");
-    Check(std::isfinite(s.crop_keep)&&s.crop_keep>0&&s.crop_keep<=1&&std::isfinite(s.score_threshold),"Invalid crop/model threshold");
+    Check(std::isfinite(s.score_threshold),"Invalid model threshold");
     Check(s.nms_kernel>=3&&s.nms_kernel%2&&s.nms_kernel<=std::min(s.bev[0],s.bev[1]),"Invalid local-max kernel");
     Check(s.queries<=std::int64_t(s.classes)*s.BevPixels(),"Too many queries");
     Check(s.dbound[0]<s.dbound[1]&&s.dbound[2]>0,"Invalid dbound");

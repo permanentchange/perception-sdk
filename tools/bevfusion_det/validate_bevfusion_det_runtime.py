@@ -81,6 +81,7 @@ def main():
     parser.add_argument('--package', required=True, type=pathlib.Path)
     parser.add_argument('--build-dir', required=True, type=pathlib.Path)
     parser.add_argument('--output-dir', required=True, type=pathlib.Path)
+    parser.add_argument('--preprocess-config', type=pathlib.Path)
     parser.add_argument('--device', default=0, type=int)
     args = parser.parse_args()
     package, build, output = args.package.resolve(), args.build_dir.resolve(), args.output_dir.resolve()
@@ -90,13 +91,13 @@ def main():
     tools = pathlib.Path(__file__).resolve().parent
     run([sys.executable, '-B', tools/'prepare_bevfusion_det_cases.py', '--package', package,
          '--output-dir', output/'cases', '--device', args.device,
-         '--score-threshold', 0.0], output/'prepare.log')
+         '--score-threshold', 0.0]+(['--preprocess-config',args.preprocess_config] if args.preprocess_config else []), output/'prepare.log')
     cases = json.loads((package/'source/validation/cases.json').read_text())
     report = dict(format_version=1, package=str(package), device=args.device, cases={},
         criteria=dict(dense='FP32 allclose atol=rtol=1e-4',
           sparse='FP16 relative L2 <= 0.01 AND max_abs <= 0.005 * reference peak',
           pool='FP32 allclose atol=rtol=1e-4 on FIXED original geometry/features/depth',
-          preprocessing='Exact images/points/indices/counts/VFE',
+          preprocessing='Fused images vs CPU fused reference; exact points/indices/counts/VFE; frozen images reported separately',
           strict_end_to_end='Same selected Query candidate set; all matched boxes <= 0.02 m / 0.02 rad, scores <= 0.001; no score filtering'),
         original_repeatability=json.loads((package/'source/validation/reports/original_repeatability.json').read_text()))
     all_modules, all_e2e = True, True
@@ -128,12 +129,13 @@ def main():
                 actual, expected = np.load(diag/(key+'.npy')), ref[key]
                 if key == 'images':
                     valid = np.asarray(case['camera_valid_mask'])
-                    entry = metric(actual[valid], expected[valid])
+                    entry = metric(actual[valid], np.load(diag/'images_reference.npy')[valid])
+                    entry['legacy_image_comparison'] = metric(actual[valid], expected[valid])
                     entry['disabled_slots_zero'] = bool((actual[~valid] == 0).all())
-                    entry['scope'] = 'Enabled slots exact; disabled slots use finite zero allowed by contract, original used normalized black'
+                    entry['scope'] = 'Enabled slots compared against fused CPU reference; disabled slots zero'
                 else:
                     entry = metric(actual, expected)
-                entry['passed'] = entry['exact'];preprocess_ok &= entry['passed']
+                entry['passed'] = entry['exact'] and (key!='images' or entry['disabled_slots_zero']);preprocess_ok &= entry['passed']
                 result['preprocessing'][key] = entry
             modules_ok = True
             for f in sorted(mod.glob('*.npy')):

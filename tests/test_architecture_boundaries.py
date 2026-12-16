@@ -67,7 +67,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
         self.assertFalse(any(GPU.search(item) for item in imports))
         self.assertFalse(any("cuda" in file.name.lower() for file in files))
         preprocess = (ROOT / "cmake/BEVFusionDet.cmake").read_text()
-        self.assertIn("src/ops/cuda/image_remap.cu", preprocess)
+        self.assertIn("src/algorithms/bevfusion_det/image_preprocess.cu", preprocess)
         root = (ROOT / "CMakeLists.txt").read_text()
         self.assertIn("PERCEPTION_ENABLE_BEVFUSION_DET", root)
 

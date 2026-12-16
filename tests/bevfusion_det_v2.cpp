@@ -28,7 +28,7 @@ int main(){try{
     BEVFusionDetConfig cfg;cfg.score_threshold=0;s.score_threshold=.3f;auto decoded=Decode(pred,cfg,{},s);CHECK(decoded.objects.size()==2&&decoded.objects[0].score==.4f&&decoded.objects[1].class_id==1);
     cfg.score_threshold=.4f;CHECK(Decode(pred,cfg,{},s).objects.size()==2);cfg.score_threshold=.5f;CHECK(Decode(pred,cfg,{},s).objects.size()==1);
     s.score_threshold=0;cfg.score_threshold=0;pred["height"][0]=-.5f;pred["height"][1]=-.5001f;cfg.T_ego_from_lidar.translation={100,0,0};decoded=Decode(pred,cfg,{},s);CHECK(decoded.objects.size()==6&&decoded.objects[0].box.center.x==101.5f&&decoded.objects[0].box.center.z==-.5f);
-    auto bad=s;bad.views=INT_MAX;Reject([&]{ValidateSpec(bad);});bad=s;bad.stddev[0]=0;Reject([&]{ValidateSpec(bad);});bad=s;bad.frustum_x.clear();Reject([&]{ValidateSpec(bad);});
+    auto bad=s;bad.views=INT_MAX;Reject([&]{ValidateSpec(bad);});bad=s;bad.frustum_x.clear();Reject([&]{ValidateSpec(bad);});
     // Capacity is per sparse node and topology, including submanifold nodes.
     SparseContract graph;graph.input_shape={5,12,20};SparseStage stage;stage.name="expand";stage.input=0;stage.output=1;stage.input_shape=graph.input_shape;stage.output_shape={3,6,10};stage.kernel={3,3,3};stage.stride={2,2,2};stage.padding={1,1,1};stage.dilation={1,1,1};stage.bound=8;graph.stages={stage};
     SparseCapacityWorkspace work;std::vector<std::int32_t> coors{0,1,1,1};CheckSparseCapacity(coors,graph,work);CHECK(work.coordinates[1].size()==8);

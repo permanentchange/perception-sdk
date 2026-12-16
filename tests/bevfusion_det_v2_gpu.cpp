@@ -16,14 +16,14 @@ int main(){
         PERCEPTION_CUDA(status);gpu::DeviceScope device(0);PERCEPTION_CUDA(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking));
         // Each resource scope completes before stream destruction, including errors.
         auto run=[&]{
-            auto s=SmallSpec();StaticCameraPlan plan;plan.spec=s;plan.cameras.resize(2);plan.preprocess.resize(2);plan.mask={1,0};plan.cameras[0].valid=true;
-            plan.preprocess[0]=MakePreprocessPlan(160,90,s);plan.cameras[0].aug=plan.preprocess[0].augmentation;
+            auto s=SmallSpec();StaticCameraPlan plan;plan.spec=s;plan.cameras.resize(2);plan.preprocess.resize(2);plan.sampling.resize(2);plan.mask={1,0};plan.cameras[0].valid=true;
+            plan.preprocess[0]=MakePreprocessPlan(160,90,s);plan.cameras[0].aug=plan.preprocess[0].augmentation;plan.sampling[0]=BuildFusedSamplingPlan(plan.preprocess[0],true);
             CudaImagePreprocessor prep(plan,stream);gpu::DeviceBytes output;output.Reserve(2*3*s.ImagePixels()*4+16);
             std::vector<unsigned char> rgb(160*90*3);for(std::size_t i=0;i<rgb.size();++i)rgb[i]=(i*17)%256;
             ImageView im;im.width=160;im.height=90;im.planes={{{rgb.data(),rgb.size(),MemoryType::Host,-1},160*3}};
             std::vector<const ImageView*> images{&im,nullptr};prep.Forward(images,output.as<float>(),2*3*s.ImagePixels(),stream);
             std::vector<float> actual(2*3*s.ImagePixels());PERCEPTION_CUDA(cudaMemcpyAsync(actual.data(),output.data(),actual.size()*4,cudaMemcpyDeviceToHost,stream));PERCEPTION_CUDA(cudaStreamSynchronize(stream));
-            Mat4 aug;const auto expected=Preprocess(im,aug,s);CHECK(std::equal(expected.begin(),expected.end(),actual.begin()));for(std::size_t i=expected.size();i<actual.size();++i)CHECK(actual[i]==0);
+            std::vector<float> expected(3*s.ImagePixels());FusedImageReference(im,plan.preprocess[0],plan.sampling[0],expected.data(),expected.size());CHECK(std::equal(expected.begin(),expected.end(),actual.begin()));for(std::size_t i=expected.size();i<actual.size();++i)CHECK(actual[i]==0);
             const float points[]={1.1f,-2.9f,-.9f,11,1,1.2f,-2.8f,-.8f,12,0,1.4f,-2.9f,-.9f,21,1};
             PointCloudView cloud;cloud.buffer={points,sizeof(points),MemoryType::Host,-1};cloud.point_count=3;cloud.point_stride=20;
             const char* names[]={"x","y","z","intensity","has_intensity"};for(int i=0;i<5;++i)cloud.fields.push_back({names[i],ScalarType::Float32,std::size_t(i)*4});

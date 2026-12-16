@@ -225,6 +225,28 @@ public:
             if(!diagnostic.empty()) {
                 camera->Download("images",workspace.diagnostic_images,stream);
                 Save("images",workspace.diagnostic_images,{s.views,3,s.image[0],s.image[1]});
+                std::vector<float> reference(std::size_t(s.views)*3*s.ImagePixels(),0.f);
+                for(int n=0;n<s.views;++n)if(cams[n].valid)
+                    FusedImageReference(*images[n],camera_plan.preprocess[n],camera_plan.sampling[n],
+                        reference.data()+std::size_t(n)*3*s.ImagePixels(),3*s.ImagePixels());
+                Save("images_reference",reference,{s.views,3,s.image[0],s.image[1]});
+                YAML::Node sampling_meta;
+                for(int n=0;n<s.views;++n)if(cams[n].valid){
+                    const auto& p=camera_plan.preprocess[n];const auto& map=camera_plan.sampling[n];
+                    YAML::Node v;v["id"]=model.slots[n];v["source_size"]=std::vector<unsigned>{map.source_width,map.source_height};
+                    v["rectified_size"]=std::vector<unsigned>{p.width,p.height};
+                    v["crop"]=std::vector<int>{p.left,p.top,p.crop_width,p.crop_height};
+                    v["output_size"]=std::vector<int>{p.output_width,p.output_height};
+                    const auto& camera=cams[n];const auto& k=camera.K;const auto& a=camera.aug;
+                    v["rectified_intrinsic"]=std::vector<float>{k(0,0),k(1,1),k(0,2),k(1,2)};
+                    v["target_intrinsic"]=std::vector<float>{a(0,0)*k(0,0),a(1,1)*k(1,1),a(0,0)*k(0,2)+a(0,3),a(1,1)*k(1,2)+a(1,3)};
+                    const auto pixels=double(s.ImagePixels());double border=0;
+                    for(const auto& tap:map.taps)if(tap.index<0)border+=tap.weight;
+                    v["sampling_bytes"]=map.offsets.size()*sizeof(int)+map.taps.size()*sizeof(SamplingTap);
+                    v["mean_unique_taps"]=map.taps.size()/pixels;v["mean_border_weight"]=border/pixels;
+                    sampling_meta.push_back(v);
+                }
+                {std::ofstream f(diagnostic/"image_sampling.yaml");f<<sampling_meta;Require(bool(f),"Could not write image sampling diagnostic",ErrorCode::InternalError);}
                 auto& snapshot=workspace.diagnostic_voxels;voxelizer->Download(vox,snapshot,stream);
                 Save("points",snapshot.points,{vox.point_count,5});
                 Save("voxel_features",snapshot.means,{vox.voxel_count,5});

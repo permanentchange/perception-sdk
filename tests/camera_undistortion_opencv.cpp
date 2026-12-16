@@ -45,6 +45,18 @@ int main() {
             target.intrinsic[0], 0.0, target.intrinsic[2],
             0.0, target.intrinsic[1], target.intrinsic[3],
             0.0, 0.0, 1.0);
+        // Check automatic K' estimation over balance and output sizes.
+        for(double balance:{0.,.5,1.}) {
+            cv::Mat estimated;
+            cv::fisheye::estimateNewCameraMatrixForUndistortRectify(k,d,
+                cv::Size(source.source_width,source.source_height),cv::Matx33d::eye(),estimated,
+                balance,cv::Size(1280,720),1.1);
+            auto actual=perception::camera::EstimateFisheyePinhole(source,1280,720,balance,1.1);
+            for(int i=0;i<4;++i){
+                const int row=i%2,col=i<2?row:2;
+                CHECK(std::abs(actual.intrinsic[i]-estimated.at<double>(row,col))<1e-5);
+            }
+        }
         cv::Mat map_x, map_y;
         cv::fisheye::initUndistortRectifyMap(
             k, d, cv::Matx33d::eye(), knew,

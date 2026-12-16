@@ -9,7 +9,7 @@ namespace perception::bevfusion_det {
 // Model-owned immutable parameters. No implicit legacy model defaults.
 struct ModelSpec {
     std::array<float,6> point_range{},post_range{};
-    std::array<float,3> voxel{},mean{},stddev{},dbound{};
+    std::array<float,3> voxel{},dbound{};
     std::array<std::array<double,3>,3> pool_bounds{};
     std::array<float,3> pool_origin{},pool_step{};
     std::array<int,3> grid{},sparse_shape{},pool_grid{};
@@ -17,7 +17,7 @@ struct ModelSpec {
     std::array<int,5> sparse_dense{};
     std::array<float,2> pc_range{};
     int views{},camera_channels{},classes{},queries{},hidden{},lidar_channels{},max_points{},stride{},nms_kernel{};
-    double crop_keep{};float score_threshold{};
+    float score_threshold{};
     std::vector<float> frustum_x,frustum_y,frustum_depth;
     std::vector<std::string> class_names,slots;
     int Depth() const {return static_cast<int>(frustum_depth.size());}

@@ -17,6 +17,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from bevfusion_det.bevfusion_det_contract import read_yaml, validate_contract
+from bevfusion_det.migrate_bevfusion_det_runtime import native_camera, choose_preprocessing
 
 SLOTS = tuple(f"camera_image_{i}" for i in range(5))
 
@@ -166,6 +167,7 @@ def main(argv=None):
                         help="Xtreme1 source data (default: repository tests/data/bevfusion)")
     parser.add_argument("--model-config", type=Path, default=Path("test_outputs/bevfusion_det/model.yaml"),
                         help="Model config (default: ./test_outputs/bevfusion_det/model.yaml)")
+    parser.add_argument("--preprocess-config", type=Path, help="Runtime camera preprocessing template for new models")
     parser.add_argument("--output-dir", type=Path, default=Path("test_outputs/bevfusion_det/prepared"),
                         help="New directory (default: ./test_outputs/bevfusion_det/prepared)")
     parser.add_argument("--score-threshold", type=float, default=0.3, help="Final detection threshold (default: 0.3)")
@@ -180,6 +182,7 @@ def main(argv=None):
     if not model.is_file():
         parser.error(f"Model manifest missing: {model}")
     manifest=validate_contract(read_yaml(model), deployment=True)
+    template=read_yaml(args.preprocess_config) if args.preprocess_config else None
     model_slots=manifest['model_spec']['camera_slots']
     slot_map=read_yaml(args.slot_map) if args.slot_map else {name:name for name in model_slots}
     if (not isinstance(slot_map,dict) or set(slot_map)!=set(model_slots) or
@@ -207,7 +210,7 @@ def main(argv=None):
                "T_ego_from_lidar": [0, 0, 0, 1, 0, 0, 0],
                "max_time_delta_ns": 0, "disabled_camera_ids": [],
                "score_threshold": args.score_threshold,
-               "model_calibrations": shared_calib}
+               "cameras": [native_camera(c,choose_preprocessing(template,c["id"],c["width"],c["height"],manifest["model_spec"])) for c in shared_calib]}
     (output / "runtime.yaml").write_text(yaml.safe_dump(runtime, sort_keys=False))
     jobs = []
     for stamp, cloud, images in prepared:

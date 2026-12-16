@@ -54,10 +54,10 @@ libperception.so
 | 后端 | 数据流与实现边界 |
 |---|---|
 | CenterPointVoxel | CUDA 体素化/VFE → libspconv FP16 → TensorRT Head → GPU Decode/Top-K → CPU 分组 NMS/映射 → Ego |
-| BEVFusionDet | CUDA VFE/稀疏容量检查；图像 Remap/预处理与 Sparse Depth → Camera/BEV Pooling 和 LiDAR SparseEncoder 双分支 → TensorRT BEV Features → CPU Top-Q → TensorRT Query Decoder → CPU Decode |
+| BEVFusionDet | CUDA VFE/稀疏容量检查；融合图像预处理与 Sparse Depth → Camera/BEV Pooling 和 LiDAR SparseEncoder 双分支 → TensorRT BEV Features → CPU Top-Q → TensorRT Query Decoder → CPU Decode |
 | GRAE-3DMOT | Geometry → Features → Spatial/Temporal TensorRT → Association/Assignment → TrackManager 候选状态 → Ego 输出与事务提交 |
 
-BEVFusionDet 按模型拓扑静态推导稀疏占用上界；动态容量走 GPU 精确检查（直接 VFE lineage）或完整 CPU 精确传播（复杂拓扑/超预算）。图像预处理、Camera/LiDAR 分支与融合使用实例私有 Stream/Event；静态几何、ROI Remap、Resize/Pooling 计划按实例缓存。执行细节见 [BEVFusionDet](BEVFUSION_DET.md#6-执行路径与容量)。
+BEVFusionDet 按模型拓扑静态推导稀疏占用上界；动态容量走 GPU 精确检查（直接 VFE lineage）或完整 CPU 精确传播（复杂拓扑/超预算）。图像预处理、Camera/LiDAR 分支与融合使用实例私有 Stream/Event；静态几何、最终融合采样与 Pooling 计划按实例缓存。执行细节见 [BEVFusionDet](BEVFUSION_DET.md#6-执行路径与容量)。
 
 GRAE 的 Geometry/Features/Association/TrackManager 与 GPU Runtime 分离。Pipeline 持有只读类别映射，组织一次几何转换、推理和候选状态；Tracker 通过公共接口发布结果。完成容量、姿态及公共输出检查后才提交时间、历史、ID。检测器不持有 Tracker。
 

@@ -3,6 +3,7 @@
 #include <iostream>
 #include <cmath>
 #include <limits>
+#include <algorithm>
 #define CHECK(x) do{if(!(x)){std::cerr<<__LINE__<<": "<<#x<<'\n';return 1;}}while(false)
 int main(int argc,char** argv){
     using namespace perception;
@@ -24,8 +25,9 @@ int main(int argc,char** argv){
     CHECK(CreateBEVFusionDet(bad,detector).code==ErrorCode::InvalidConfig&&detector.get()==previous);
     bad=c;bad.T_ego_from_lidar.rotation={.7071067811865476,.7071067811865476,0,0};CHECK(CreateBEVFusionDet(bad,detector).code==ErrorCode::InvalidConfig);
     if(!c.disabled_camera_ids.empty()) {
-        bad=c;BEVFusionDetCameraCalibration disabled;disabled.camera_id=c.disabled_camera_ids.front();
-        disabled.cam2lidar.fill(std::numeric_limits<float>::quiet_NaN());bad.model_calibrations.push_back(disabled);
+        bad=c;auto id=c.disabled_camera_ids.front();
+        bad.cameras.erase(std::remove_if(bad.cameras.begin(),bad.cameras.end(),[&](const auto& v){return v.camera_id==id;}),bad.cameras.end());
+        BEVFusionDetCameraConfig disabled;disabled.camera_id=id;disabled.source.intrinsic.fill(std::numeric_limits<double>::quiet_NaN());bad.cameras.push_back(disabled);
         CHECK(CreateBEVFusionDet(bad,detector).ok()); // Disabled calibration contents must never be used.
     }
     DetectionResult result;result.header.frame_id="sentinel";result.objects.resize(1);FrameBundle f;

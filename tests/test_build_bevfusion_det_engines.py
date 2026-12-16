@@ -49,7 +49,7 @@ class EngineBuildTest(unittest.TestCase):
                 self.assertEqual((output / "assets/lidar_sparse.onnx").read_bytes(), b"onnx")
                 self.assertFalse((output / "SHA256SUMS").exists())
                 self.assertEqual(model['deployment_format_version'],2)
-                self.assertEqual(model['model_spec'],export['model_spec'])
+                self.assertEqual(model['model_spec'],{k:v for k,v in export['model_spec'].items() if k not in ('crop_keep','norm_mean','norm_std')})
                 self.assertEqual(model['source_provenance']['format_version'],2)
                 self.assertEqual({p.name:p.read_bytes() for p in source.iterdir()}, original)
                 for graph in model["graphs"].values():

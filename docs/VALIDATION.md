@@ -8,7 +8,8 @@ SDK 0.4.0。只把实际执行的项目记为 PASS/FAIL；SKIP 与 NOT RUN 均�
 |---|---|---|
 | CPU 编译、公共/模块契约、Python 工具、Mock/no-backend、安装组件 | [CPU contracts #81](https://github.com/permanentchange/perception-sdk/actions/runs/49749596343) PASS，源码 `29187bf` | CI 不执行真实 GPU 推理 |
 | CenterPointVoxel / GRAE / BEVFusionDet 全后端 Release | [0767ffbd](https://github.com/permanentchange/perception-sdk/commit/0767ffbd46b349da64ba3ecf598bf1c0f635fdcc)，RTX 4090 和 Orin 均 30 CTest PASS、2 SKIP | 跳过两个联合链路；不是最新源码完整回归 |
-| BEVFusionDet 鱼眼预处理 | `e8ef8ef` x86_64：OpenCV 对照、Host/HostPinned GPU ROI Remap 和预处理 Tensor 比较通过；维护者报告修复后 32 PASS、2 SKIP | 工作树 dirty；仅覆盖相应测试输入 |
+| BEVFusionDet 融合图像预处理 | NOT RUN：新版直接采样需重新验收 CPU/GPU、OpenCV 估计内参与真实检测 | 不继承旧路径精度或性能结论 |
+| BEVFusionDet 原图像预处理（历史基线） | `e8ef8ef` x86_64：OpenCV 对照、Host/HostPinned GPU ROI Remap 和预处理 Tensor 比较通过；维护者报告修复后 32 PASS、2 SKIP | 工作树 dirty；仅覆盖相应测试输入 |
 | 稀疏容量计划 | 主机穷举差分、边界/回退、ASan/UBSan PASS | 主机测试不代替真实 CUDA 动态容量拒绝/恢复测试 |
 | 普通安装与组件隔离 | CPU 安装/ELF/CPack 夹具 PASS；x86_64 BEVFusionDet V2 历史普通安装独立消费者通过（[0c5e080b](https://github.com/permanentchange/perception-sdk/commit/0c5e080b51aa6ffcd4bdf5489d3b241d2c618cd3)） | 当前真实 DEB/apt 安装及全部后端组合未验收 |
 | 检测 + GRAE | CenterPoint 静止自车三帧链路历史烟测通过 | 当前 V2 联合链路、真实移动自车/MOT：NOT RUN |

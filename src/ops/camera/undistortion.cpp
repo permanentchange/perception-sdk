@@ -1,6 +1,7 @@
 #include "ops/camera/undistortion.hpp"
 
 #include <cmath>
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 
@@ -98,6 +99,49 @@ void RemapPixel(
 }
 
 }  // namespace
+
+std::array<double,2> FisheyeSourcePixel(const FisheyeCalibration& source,const PinholeCalibration& target,double x,double y) {
+    const auto& sk=source.intrinsic;const auto& tk=target.intrinsic;const auto& k=source.coefficients;
+    const double xn=(x-tk[2])/tk[0],yn=(y-tk[3])/tk[1],r=std::hypot(xn,yn);
+    const double t=std::atan(r),t2=t*t,t4=t2*t2,t6=t4*t2,t8=t4*t4;
+    const double scale=r>1e-12?t*(1+k[0]*t2+k[1]*t4+k[2]*t6+k[3]*t8)/r:1.0;
+    return {sk[0]*xn*scale+sk[2],sk[1]*yn*scale+sk[3]};
+}
+PinholeCalibration EstimateFisheyePinhole(const FisheyeCalibration& source,std::uint32_t width,
+                                          std::uint32_t height,double balance,double fov_scale) {
+    Check(source.source_width&&source.source_height&&width&&height,"Invalid fisheye dimensions");
+    Check(std::isfinite(balance)&&balance>=0&&balance<=1&&std::isfinite(fov_scale)&&fov_scale>0,"Invalid balance/fov_scale");
+    const auto& k=source.coefficients;const auto& K=source.intrinsic;
+    Check(K[0]>0&&K[1]>0,"Invalid fisheye focal lengths");
+    const double w=source.source_width,h=source.source_height,aspect=K[0]/K[1];
+    std::array<std::array<double,2>,4> points{{{w/2,0},{w,h/2},{w/2,h},{0,h/2}}};
+    double cx=0,cy=0;
+    for(auto& p:points) {
+        const double x=(p[0]-K[2])/K[0],y=(p[1]-K[3])/K[1];
+        const double td=std::min(std::hypot(x,y),std::acos(-1.)/2);
+        double t=td,scale=1;
+        if(td>1e-8) {
+            bool converged=false;
+            for(int i=0;i<10;++i) {
+                const double t2=t*t,t4=t2*t2,t6=t4*t2,t8=t6*t2;
+                const double delta=(t*(1+k[0]*t2+k[1]*t4+k[2]*t6+k[3]*t8)-td)/
+                    (1+3*k[0]*t2+5*k[1]*t4+7*k[2]*t6+9*k[3]*t8);
+                t-=delta;if(std::abs(delta)<1e-8){converged=true;break;}
+            }
+            Check(converged&&t>=0&&t<std::acos(-1.)/2,"Fisheye boundary cannot be rectified");
+            scale=std::tan(t)/td;
+        }
+        p={x*scale,y*scale};cx+=p[0]/4;cy+=p[1]/4;
+    }
+    cy*=aspect;
+    double xmin=points[0][0],xmax=xmin,ymin=points[0][1]*aspect,ymax=ymin;
+    for(auto p:points){xmin=std::min(xmin,p[0]);xmax=std::max(xmax,p[0]);ymin=std::min(ymin,p[1]*aspect);ymax=std::max(ymax,p[1]*aspect);}
+    const double fs[]={w*.5/(cx-xmin),w*.5/(xmax-cx),h*.5*aspect/(cy-ymin),h*.5*aspect/(ymax-cy)};
+    const double focus=(balance*(*std::min_element(fs,fs+4))+(1-balance)*(*std::max_element(fs,fs+4)))/fov_scale;
+    Check(std::isfinite(focus)&&focus>0,"Invalid estimated focal length");
+    return {width,height,{focus*width/w,focus/aspect*height/h,
+        (-cx*focus+w*.5)*width/w,(-cy*focus+h*.5*aspect)/aspect*height/h}};
+}
 
 RemapPlan BuildOpenCVFisheyeRemapPlan(
     const FisheyeCalibration& source,

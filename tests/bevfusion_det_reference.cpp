@@ -186,19 +186,19 @@ void TestStaticCameras() {
     std::vector<std::string> slots;BEVFusionDetConfig cfg;
     cfg.T_ego_from_lidar.translation={.2,-.1,0};
     for(int n=0;n<5;++n) {
-        slots.push_back("camera_image_"+std::to_string(n));CameraCalibration c;
-        c.camera_id=slots.back();c.image_width=640;c.image_height=360;c.fx=400;c.fy=410;c.cx=320;c.cy=180;
+        slots.push_back("camera_image_"+std::to_string(n));BEVFusionDetCameraConfig c;
+        c.camera_id=slots.back();c.source.width=640;c.source.height=360;c.source.intrinsic={400,410,320,180};c.preprocessing=FixturePreprocessing(640,360,TestSpec());
         c.T_ego_from_camera.translation={double(n)/10,0,0};cfg.cameras.push_back(c);
     }
-    cfg.disabled_camera_ids={slots[4]};cfg.cameras[4].fx=std::numeric_limits<double>::quiet_NaN();cfg.cameras[4].image_width=0;
+    cfg.disabled_camera_ids={slots[4]};cfg.cameras[4].source.intrinsic[0]=std::numeric_limits<double>::quiet_NaN();cfg.cameras[4].source.width=0;
     const auto plan=BuildStaticCameraPlan(cfg,slots);CHECK(plan.mask==std::vector<float>({1,1,1,1,0}));
     std::array<Camera,5> expected;
     const Mat4 lidar_from_ego=Transform(cfg.T_ego_from_lidar).inverse();
     for(int n=0;n<4;++n) {
         const auto& cal=cfg.cameras[n];auto& c=expected[n];c.valid=true;
         c.cam2lidar=lidar_from_ego*Transform(cal.T_ego_from_camera);
-        c.K(0,0)=cal.fx;c.K(1,1)=cal.fy;c.K(0,2)=cal.cx;c.K(1,2)=cal.cy;c.lidar2img=c.K*c.cam2lidar.inverse();
-        c.aug=MakePreprocessPlan(cal.image_width,cal.image_height).augmentation;
+        c.K(0,0)=cal.source.intrinsic[0];c.K(1,1)=cal.source.intrinsic[1];c.K(0,2)=cal.source.intrinsic[2];c.K(1,2)=cal.source.intrinsic[3];c.lidar2img=c.K*c.cam2lidar.inverse();
+        c.aug=MakePreprocessPlan(cal.source.width,cal.source.height).augmentation;
     }
     CHECK(Same(plan.geometry,Geometry(expected)));
     const auto reference=MakePoolPlan(Geometry(expected),plan.mask);
@@ -207,10 +207,10 @@ void TestStaticCameras() {
     BEVFusionDetConfig native=cfg;native.cameras.clear();
     using RowMat=Eigen::Matrix<float,4,4,Eigen::RowMajor>;
     for(int n=0;n<5;++n) {
-        BEVFusionDetCameraCalibration c;c.camera_id=slots[n];c.image_width=640;c.image_height=360;
+        BEVFusionDetCameraCalibration c;
         Eigen::Map<RowMat>(c.cam2img.data())=expected[n].K;
         Eigen::Map<RowMat>(c.cam2lidar.data())=expected[n].cam2lidar;
-        Eigen::Map<RowMat>(c.lidar2img.data())=expected[n].lidar2img;native.model_calibrations.push_back(c);
+        Eigen::Map<RowMat>(c.lidar2img.data())=expected[n].lidar2img;auto cam=cfg.cameras[n];cam.native_calibration=c;native.cameras.push_back(cam);
     }
     const auto native_plan=BuildStaticCameraPlan(native,slots);CHECK(Same(plan.geometry,native_plan.geometry));
     CHECK(Same(plan.pool.order,native_plan.pool.order));

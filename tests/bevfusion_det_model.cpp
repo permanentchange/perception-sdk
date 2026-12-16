@@ -12,10 +12,10 @@ namespace fs=std::filesystem;
 template<class T>void Values(YAML::Node n,const std::string& key,const T& values){for(auto v:values)n[key].push_back(v);}
 YAML::Node Spec(const ModelSpec& s){
     YAML::Node n(YAML::NodeType::Map);
-    Values(n,"point_cloud_range",s.point_range);Values(n,"post_center_range",s.post_range);Values(n,"voxel_size",s.voxel);Values(n,"norm_mean",s.mean);Values(n,"norm_std",s.stddev);Values(n,"dbound",s.dbound);Values(n,"pc_range",s.pc_range);
+    Values(n,"point_cloud_range",s.point_range);Values(n,"post_center_range",s.post_range);Values(n,"voxel_size",s.voxel);Values(n,"dbound",s.dbound);Values(n,"pc_range",s.pc_range);
     Values(n,"grid_size",s.grid);Values(n,"sparse_shape",s.sparse_shape);Values(n,"image_size",s.image);Values(n,"feature_size",s.feature);Values(n,"bev_shape",s.bev);Values(n,"max_voxels",s.max_voxels);Values(n,"sparse_dense_shape",s.sparse_dense);
     for(const auto& b:s.pool_bounds){YAML::Node row;for(auto v:b)row.push_back(v);n["pool_bounds"].push_back(row);}
-    n["point_features"]=5;n["num_views"]=s.views;n["camera_channels"]=s.camera_channels;n["num_classes"]=s.classes;n["num_queries"]=s.queries;n["hidden_channels"]=s.hidden;n["lidar_channels"]=s.lidar_channels;n["max_points"]=s.max_points;n["out_size_factor"]=s.stride;n["nms_kernel_size"]=s.nms_kernel;n["crop_keep"]=s.crop_keep;n["score_threshold"]=s.score_threshold;
+    n["point_features"]=5;n["num_views"]=s.views;n["camera_channels"]=s.camera_channels;n["num_classes"]=s.classes;n["num_queries"]=s.queries;n["hidden_channels"]=s.hidden;n["lidar_channels"]=s.lidar_channels;n["max_points"]=s.max_points;n["out_size_factor"]=s.stride;n["nms_kernel_size"]=s.nms_kernel;n["score_threshold"]=s.score_threshold;
     Values(n,"classes",s.class_names);Values(n,"camera_slots",s.slots);auto axes=n["frustum_axes"];Values(axes,"x",s.frustum_x);Values(axes,"y",s.frustum_y);Values(axes,"depth",s.frustum_depth);return n;
 }
 void Integer(onnx::NodeProto* n,const char* key,int v){auto* a=n->add_attribute();a->set_name(key);a->set_type(onnx::AttributeProto::INT);a->set_i(v);}
@@ -45,7 +45,7 @@ int main(){const auto root=fs::temp_directory_path()/("bev-v2-contract-"+std::to
     m["deployment_format_version"]=1;Reject(load,ErrorCode::InvalidConfig);m["deployment_format_version"]=2;
     auto axes=YAML::Clone(m["model_spec"]["frustum_axes"]);m["model_spec"].remove("frustum_axes");Reject(load,ErrorCode::InvalidConfig);m["model_spec"]["frustum_axes"]=axes;
     m["graphs"]["camera"]["inputs"]["images"]["shape"][2]=12;Reject(load,ErrorCode::InvalidConfig);m["graphs"]["camera"]["inputs"]["images"]["shape"][2]=8;
-    m["model_spec"]["norm_mean"][0]=17;load();m["model_spec"]["norm_std"][0]=0;Reject(load,ErrorCode::InvalidConfig);m["model_spec"]["norm_std"][0]=2;
+    m["model_spec"]["norm_mean"][0]=17;load(); // unused legacy metadata
     write();for(auto& a:*sparse.mutable_graph()->mutable_node(0)->mutable_attribute())if(a.name()=="output_bound")a.set_i(0);write_sparse();Reject(load,ErrorCode::ModelLoadFailed);
     sparse=Sparse();for(auto& a:*sparse.mutable_graph()->mutable_node(1)->mutable_attribute())if(a.name()=="transposed")a.set_i(1);write_sparse();Reject(load,ErrorCode::ModelLoadFailed);
     sparse=Sparse();sparse.mutable_graph()->mutable_node(3)->mutable_attribute(0)->set_ints(1,5);write_sparse();Reject(load,ErrorCode::ModelLoadFailed);

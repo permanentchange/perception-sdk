@@ -52,7 +52,7 @@ BF_MODEL="$BF_OUT/fp16"
 
 ## 3. Runtime 配置和输入
 
-复制 [runtime.example.yaml](../models/bevfusion_det/runtime.example.yaml) 并填写真实标定及模型路径。模型固有参数由部署 manifest 提供，不在 runtime 中重复配置。
+复制 [runtime.example.yaml](../models/bevfusion_det/runtime.example.yaml) 并填写真实标定及模型路径。模型张量与几何契约由部署 manifest 提供；每路相机的预处理策略由 runtime 明确配置。
 
 | 字段 | 约束 |
 |---|---|
@@ -61,8 +61,7 @@ BF_MODEL="$BF_OUT/fp16"
 | model_frame_id / ego_frame_id | 原始点云坐标系 / 公共结果与 Context 的 Ego FLU 坐标系 |
 | T_ego_from_lidar | [tx,ty,tz,qw,qx,qy,qz]，m、单位四元数；保持 upright Z |
 | max_time_delta_ns | 非负 int64；各传感器实际时刻与 Context 的最大差 |
-| cameras / model_calibrations | 两种标定方式择一；所有启用槽必须有标定 |
-| camera_undistortions | 可选原始鱼眼适配，仅配合 cameras |
+| cameras | 每路相机独立配置实际 source、标定、preprocessing；所有启用槽必须有配置 |
 | disabled_camera_ids | 模型已声明槽位；至少保留一个相机，禁用槽按模型 mask 处理 |
 | score_threshold | 最终分数门槛 [0,1]，默认 0.3；0 仅关闭最终过滤 |
 | diagnostic_directory | 可选中间张量输出目录；不要用于性能测量 |
@@ -71,11 +70,21 @@ BF_MODEL="$BF_OUT/fp16"
 
 ### 相机标定与在线鱼眼矫正
 
-- `cameras` 描述训练时模型面对的矫正针孔图像：实际矫正宽高、`intrinsic: [fx,fy,cx,cy]`（像素）、`T_ego_from_camera`（光学坐标 Camera → Ego）。
-- 已矫正图像按上述尺寸输入。使用原始鱼眼的槽位另提供 `camera_undistortions`：`model: opencv_fisheye`、`source_width/source_height`、`source_intrinsic: [fx,fy,cx,cy]`、`coefficients: [k1,k2,k3,k4]`、可选 `border_rgb`（默认黑）。SDK 用单位矫正旋转、OpenCV INTER_LINEAR / BORDER_CONSTANT 的语义生成 GPU ROI Remap，不估计矫正后的 K′、balance 或外参。
-- `model_calibrations` 是已矫正输入的另一表示，使用 `cam2img,cam2lidar,lidar2img` 三个 row-major Float32 4×4 矩阵，保留原始矩阵数值；不能与 cameras/鱼眼适配混用。
+- `source`：实际 RGB8 输入宽高、`model: pinhole` 或 `opencv_fisheye`、原始内参，鱼眼另提供 D；`T_ego_from_camera` 是光学坐标到 Ego 的变换。
+- `preprocessing.undistort`：鱼眼必需，指定逻辑矫正宽高、显式 K′ 或 `balance`（[0,1]）与可选正值 `fov_scale`；两种内参来源互斥。矫正旋转为单位矩阵。已矫正针孔输入省略此项。
+- `crop`：逻辑矫正坐标系中的 left/top/width/height，可省略（全幅）；`resize`：明确目标宽高、bilinear、可选 antialias（默认 true）；`normalize`：RGB8 单位 mean/std。
+- 冻结针孔参考资产可在同一相机条目下使用 `native_calibration` 三个原生 row-major Float32 矩阵（cam2img、cam2lidar、lidar2img），不再重复填写 source.intrinsic 和外参。
+- 初始化计算 K′、Crop/Resize augmentation、稀疏深度/Frustum/Pooling 几何及最终输出采样表。GPU 直接以加权双线性重采样、一次 RGB8 舍入、Float32 Normalize 输出 CHW；不生成逻辑中间图像。几何保留模型原 augmentation 约定，采样使用半像素中心。抗混叠按原图局部覆盖自适应选点，超过实现资源预算拒绝而非静默减采样。
+- 配置改变须重新创建实例。目标尺寸必须与模型/Engine 输入一致；`model.yaml` 不决定预处理策略。
 
-标定与模型槽顺序、原始/矫正尺寸和训练策略必须匹配。固定几何、Remap、Resize/Pooling 计划创建实例时缓存；标定改变时重新创建。
+已部署的 V2 资产可直接使用，旧 runtime 通过以下离线命令迁移（保留已确认的 K′、Crop 和 Normalize）：
+
+~~~bash
+python3 tools/bevfusion_det/migrate_bevfusion_det_runtime.py \
+  --runtime old/runtime.yaml --output runtime.fused.yaml
+~~~
+
+直接重采样与原多阶段 Bicubic 数值不同，迁移后需重新验收检测精度。
 
 ## 4. 数据准备和推理
 
@@ -90,7 +99,7 @@ BF_PREPARED="$BF_OUT/xtreme1-prepared"
   --output-dir "$BF_PREPARED" --device "$DEVICE" --score-threshold 0.3
 ~~~
 
-适用同时间戳命名的 PCD/JPEG/相机标定 JSON。相机槽不同时提供 `--slot-map`（模型槽 → Xtreme1 camera_image_N）。生成的单位 T_ego_from_lidar 仅用于模型坐标与 Ego 等价的烟测；真实部署需核对坐标与标定。
+适用同时间戳命名的 PCD/JPEG/相机标定 JSON。新部署 manifest 使用 `--preprocess-config runtime.yaml` 提供各槽的 preprocessing；旧 manifest 仅在离线数据准备时可展开原训练规则。相机槽不同时提供 `--slot-map`（模型槽 → Xtreme1 camera_image_N）。生成的单位 T_ego_from_lidar 仅用于模型坐标与 Ego 等价的烟测；真实部署需核对坐标与标定。
 
 ### 本地 nuScenes 风格 Recording
 
@@ -140,14 +149,14 @@ test ! -e "$BF_MODEL/source" && cp -a -- "$BF_EXPORT" "$BF_MODEL/source"
 - `strict_end_to_end_acceptance_passed`：原始输入整链要求相同 Query 候选集合、类别及数量，位置/尺寸误差 ≤0.02 m、Yaw ≤0.02 rad、分数 ≤0.001（最终阈值设为 0）。
 - `stage3_complete`：以上两项均通过（工具现有报告字段）。非零退出不算验收；FP32/FP16 各自验证。
 
-若只运行冻结 case，可用 `prepare_bevfusion_det_cases.py --package ... --output-dir ... --device ...`，将生成的 config/frame 交给 Demo；参考 NPZ 不作为公共推理输入。无 GT 的检测/可视化烟测不等于严格数值或 mAP。当前证据见 [VALIDATION](VALIDATION.md)。
+新部署 manifest 的冻结验证需提供 `--preprocess-config runtime.yaml`（针孔参考相机的明确配置）。诊断输出额外包含 `images_reference.npy` 和 `image_sampling.yaml`；旧图像参考差异独立报告。若只运行冻结 case，可用 `prepare_bevfusion_det_cases.py --package ... --output-dir ... --device ...`，将生成的 config/frame 交给 Demo；参考 NPZ 不作为公共推理输入。无 GT 的检测/可视化烟测不等于严格数值或 mAP。当前证据见 [VALIDATION](VALIDATION.md)。
 
 ## 6. 执行路径与容量
 
 ~~~text
 点云 → Voxelization/VFE + 稀疏容量检查 → LiDAR SparseEncoder ─┐
            └→ Sparse Depth ────┐                             │
-图像 → 可选 ROI Remap → Resize/Normalize → Camera → BEV Pooling ┤
+图像 → Fused Image Preprocess → Camera → BEV Pooling ┤
                             私有双 Stream / Event 汇合 ──────┘
                                           ↓
          BEV Features → D2H Local Scores / CPU Top-Q → Query Decoder → Decode
@@ -157,7 +166,7 @@ test ! -e "$BF_MODEL/source" && cp -a -- "$BF_EXPORT" "$BF_MODEL/source"
 
 只有容量通过才提交 Camera Encoder 和 SparseEncoder；超限拒绝，不截断坐标、不变更模型 ROI。Camera 先排队，使其与 LiDAR SparseEncoder 的提交/执行重叠；融合前使用 Event 等待 Camera 完成。单帧最终同步，不做跨帧流水线。
 
-保留点序及每体素前模型规定数量的点，Bicubic 保留中间 UInt8 舍入，Sparse Depth 重复像素覆盖顺序不保证确定性。CPU/GPU 阶段有重叠、不能相加；详见 [Benchmark](BENCHMARK.md)。
+保留点序及每体素前模型规定数量的点，融合图像采样保留最终 RGB8 舍入，Sparse Depth 重复像素覆盖顺序不保证确定性。CPU/GPU 阶段有重叠、不能相加；详见 [Benchmark](BENCHMARK.md)。
 
 ## 7. C++ 接入
 

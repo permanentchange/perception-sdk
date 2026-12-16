@@ -22,7 +22,7 @@ class V2ContractTest(unittest.TestCase):
     def test_rejections(self):
         mutations=[lambda m:m.update(format_version=1),lambda m:m.update(architecture='bf1111_det'),
           lambda m:m.pop('model_spec'),lambda m:m['model_spec'].pop('frustum_axes'),
-          lambda m:m['model_spec'].update(num_queries=181),lambda m:m['model_spec'].update(norm_std=[1,0,1]),
+          lambda m:m['model_spec'].update(num_queries=181),
           lambda m:m['model_spec'].update(num_views=2**31),lambda m:m['model_spec'].update(sparse_dense_shape=[1,1,1,6,10]),
           lambda m:m['model_spec'].update(pc_range=[0,0]),lambda m:m['model_spec']['frustum_axes']['x'].append(12),
           lambda m:m['classes'].reverse(),lambda m:m['cameras']['slots'].reverse(),

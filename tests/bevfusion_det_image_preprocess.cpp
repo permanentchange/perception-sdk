@@ -26,39 +26,12 @@ struct Drain {cudaStream_t stream;~Drain(){(void)cudaStreamSynchronize(stream);}
 template<class F> void ExpectFailure(F f) {
     bool failed=false;try{f();}catch(const Failure&){failed=true;}CHECK(failed);
 }
-// Also compare the intermediate UInt8 pass, not only normalized output.
-void CheckHorizontal(const ImageView& image,const PreprocessPlan& plan,
-                     const ImageWorkspace& reference,cudaStream_t stream) {
-    std::vector<unsigned char> crop(std::size_t(plan.crop_width)*plan.crop_height*3);
-    const auto& plane=image.planes[0];const auto row=std::size_t(plan.crop_width)*3;
-    const auto* src=static_cast<const unsigned char*>(plane.buffer.data)+
-                    std::size_t(plan.top)*plane.row_stride_bytes+std::size_t(plan.left)*3;
-    for(int y=0;y<plan.crop_height;++y)
-        std::memcpy(crop.data()+std::size_t(y)*row,src+std::size_t(y)*plane.row_stride_bytes,row);
-    std::vector<ImageResizeSpan> spans;std::vector<int> weights;
-    for(const auto& c:plan.horizontal) {
-        spans.push_back({c.start,static_cast<int>(weights.size()),static_cast<int>(c.weights.size())});
-        weights.insert(weights.end(),c.weights.begin(),c.weights.end());
-    }
-    DeviceBytes in,out,ds,dw;std::vector<unsigned char> actual(reference.horizontal.size());
-    Drain drain{stream};
-    in.Reserve(crop.size());out.Reserve(actual.size());
-    ds.Reserve(spans.size()*sizeof(ImageResizeSpan));dw.Reserve(weights.size()*sizeof(int));
-    PERCEPTION_CUDA(cudaMemcpyAsync(in.data(),crop.data(),crop.size(),cudaMemcpyHostToDevice,stream));
-    PERCEPTION_CUDA(cudaMemcpyAsync(ds.data(),spans.data(),spans.size()*sizeof(ImageResizeSpan),cudaMemcpyHostToDevice,stream));
-    PERCEPTION_CUDA(cudaMemcpyAsync(dw.data(),weights.data(),weights.size()*sizeof(int),cudaMemcpyHostToDevice,stream));
-    ResizeImageHorizontal(in.as<unsigned char>(),plan.crop_width,plan.crop_height,plan.output_width,
-                          ds.as<ImageResizeSpan>(),dw.as<int>(),out.as<unsigned char>(),stream);
-    PERCEPTION_CUDA(cudaGetLastError());
-    PERCEPTION_CUDA(cudaMemcpyAsync(actual.data(),out.data(),actual.size(),cudaMemcpyDeviceToHost,stream));
-    PERCEPTION_CUDA(cudaStreamSynchronize(stream));CHECK(actual==reference.horizontal);
-}
 void Test(unsigned width,unsigned height,unsigned disabled_mask) {
     Stream stream;
     auto plan=FixtureCameraPlan();
     for(std::size_t n=0;n<5;++n) {
         plan.cameras[n].valid=(disabled_mask&(1u<<n))==0;
-        if(plan.cameras[n].valid)plan.preprocess[n]=MakePreprocessPlan(width,height);
+        if(plan.cameras[n].valid){plan.preprocess[n]=MakePreprocessPlan(width,height);plan.sampling[n]=BuildFusedSamplingPlan(plan.preprocess[n],true);}
     }
     std::array<std::vector<unsigned char>,5> source;
     std::array<PinnedBytes,5> pinned;
@@ -68,7 +41,6 @@ void Test(unsigned width,unsigned height,unsigned disabled_mask) {
     std::unique_ptr<CudaImagePreprocessor> gpu;
     profiling::GpuProfiler profiler;
     std::vector<float> expected(kTotal+kGuard),actual(kTotal+kGuard),sentinel(kTotal+kGuard,123.f);
-    ImageWorkspace reference;
     Drain drain{stream.value}; // Drains before every async source/destination is destroyed.
     gpu=std::make_unique<CudaImagePreprocessor>(plan,stream.value);
     output.Reserve((kTotal+kGuard)*sizeof(float));
@@ -96,8 +68,7 @@ void Test(unsigned width,unsigned height,unsigned disabled_mask) {
             }
             im.planes={{{data,(height-1)*stride+std::size_t(width)*3,use_pinned?MemoryType::HostPinned:MemoryType::Host,-1},stride}};
             images[n]=&im;
-            Preprocess(im,plan.preprocess[n],reference,expected.data()+n*kSlot,kSlot);
-            if(frame==1)CheckHorizontal(im,plan.preprocess[n],reference,stream.value);
+            FusedImageReference(im,plan.preprocess[n],plan.sampling[n],expected.data()+n*kSlot,kSlot);
         }
         // Poison every slot and trailing guard, including disabled slots.
         PERCEPTION_CUDA(cudaMemcpyAsync(output.data(),sentinel.data(),sentinel.size()*sizeof(float),cudaMemcpyHostToDevice,stream.value));
@@ -146,8 +117,6 @@ void Test(unsigned width,unsigned height,unsigned disabled_mask) {
 void TestRemap(bool pinned_input) {
     Stream stream;
     auto plan=FixtureCameraPlan();
-    plan.remap.resize(5);
-    plan.remap_enabled.assign(5,false);
     plan.cameras[0].valid=true;
     plan.preprocess[0]=MakePreprocessPlan(960,540);
 
@@ -159,13 +128,7 @@ void TestRemap(bool pinned_input) {
     target_calibration.width=960;target_calibration.height=540;
     target_calibration.intrinsic={260,260,480,270};
     const auto& p=plan.preprocess[0];
-    plan.remap[0]=camera::BuildOpenCVFisheyeRemapPlan(
-        source_calibration,target_calibration,
-        {static_cast<std::uint32_t>(p.left),static_cast<std::uint32_t>(p.top),
-         static_cast<std::uint32_t>(p.crop_width),static_cast<std::uint32_t>(p.crop_height)},
-        {0,0,0});
-    plan.remap_enabled[0]=true;
-
+    plan.sampling[0]=BuildFusedSamplingPlan(p,true,&source_calibration,&target_calibration);
     const unsigned width=source_calibration.source_width;
     const unsigned height=source_calibration.source_height;
     const std::size_t stride=std::size_t(width)*3+19;
@@ -182,17 +145,8 @@ void TestRemap(bool pinned_input) {
         pinned_input?MemoryType::HostPinned:MemoryType::Host,-1},stride}};
     std::vector<const ImageView*> images(5,nullptr);images[0]=&image;
 
-    const std::size_t roi_stride=std::size_t(p.crop_width)*3;
-    std::vector<unsigned char> roi(roi_stride*p.crop_height);
-    camera::RemapRGB8Reference(raw.data(),stride,plan.remap[0],roi.data(),roi_stride);
-    ImageView rectified_roi;rectified_roi.width=p.crop_width;rectified_roi.height=p.crop_height;
-    rectified_roi.pixel_format=PixelFormat::RGB8;
-    rectified_roi.planes={{{roi.data(),roi.size(),MemoryType::Host,-1},roi_stride}};
-    auto cropped_plan=p;cropped_plan.width=p.crop_width;cropped_plan.height=p.crop_height;
-    cropped_plan.left=0;cropped_plan.top=0;
     std::vector<float> expected(kTotal,0.f),actual(kTotal,0.f);
-    ImageWorkspace reference;
-    Preprocess(rectified_roi,cropped_plan,reference,expected.data(),kSlot);
+    FusedImageReference(image,p,plan.sampling[0],expected.data(),kSlot);
 
     DeviceBytes output;
     output.Reserve(kTotal*sizeof(float));
@@ -214,7 +168,7 @@ void TestRemap(bool pinned_input) {
     CHECK(std::memcmp(actual.data(),expected.data(),kTotal*sizeof(float))==0);
     CHECK(profile.success&&profile.complete&&!profile.stages.empty());
     const auto remap=std::find_if(profile.stages.begin(),profile.stages.end(),
-        [](const auto& stage){return stage.name=="image_remap" && stage.timer=="gpu";});
+        [](const auto& stage){return stage.name=="image_fused_preprocess" && stage.timer=="gpu";});
     CHECK(remap!=profile.stages.end());
     CHECK(remap->elapsed_ms>=0.0);
 }
@@ -233,7 +187,7 @@ int main() {
         Test(640,360,31);            // No enabled camera, no stale image data.
         TestRemap(false);            // Raw fisheye, pageable RGB8, source/target dimensions differ.
         TestRemap(true);             // Raw fisheye, HostPinned RGB8.
-        std::cout<<"CUDA image preprocessing matches CPU: Bicubic UInt8 intermediate, Float32 CHW, Host/HostPinned, stride, ROI fisheye remap, slots, reuse and validation\n";
+        std::cout<<"CUDA image preprocessing matches CPU: fused sampling, Float32 CHW, Host/HostPinned, stride, fisheye, slots, reuse and validation\n";
         return 0;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

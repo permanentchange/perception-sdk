@@ -57,9 +57,9 @@ class AdapterTest(unittest.TestCase):
             self.assertIn("skipped 1/2 non-finite XYZ points", completed.stdout)
             config = yaml.safe_load((output/"runtime.yaml").read_text())
             self.assertEqual(config["score_threshold"], 0.3)
-            self.assertEqual(len(config["model_calibrations"]), 5)
+            self.assertEqual(len(config["cameras"]), 5)
             self.assertEqual(yaml.safe_load((output/"jobs.yaml").read_text())[0]["id"], stamps[0])
-            cal = config["model_calibrations"][0]
+            cal = config["cameras"][0]["native_calibration"]
             np.testing.assert_allclose(np.array(cal["cam2lidar"]).reshape(4, 4), np.linalg.inv(lidar2cam), atol=1e-6)
             k = np.eye(4)
             k[0, 0] = k[1, 1] = 15.0

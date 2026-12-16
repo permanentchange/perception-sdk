@@ -63,11 +63,11 @@ def validate_spec(s):
                 'hidden_channels', 'lidar_channels', 'max_points', 'out_size_factor', 'nms_kernel_size'):
         checked_product([s.get(key)])
     for key, size in dict(point_cloud_range=6, voxel_size=3, dbound=3,
-                          norm_mean=3, norm_std=3, post_center_range=6, pc_range=2).items():
+                          post_center_range=6, pc_range=2).items():
         _require(isinstance(s.get(key), list) and len(s[key]) == size and
                  all(type(v) in (int, float) and math.isfinite(v) and abs(v)<=3.4028234663852886e38 for v in s[key]),
                  "Missing/invalid model_spec."+key)
-    for key in ('norm_std','voxel_size'):
+    for key in ('voxel_size',):
         _require(all(float32(v)>0 for v in s[key]), 'Invalid Float32 '+key)
     _require(s.get('point_features') == 5, "Expected five point fields")
     for a in range(3):
@@ -84,7 +84,6 @@ def validate_spec(s):
              all(isinstance(v,str) and v for v in s['classes']), "Invalid spec classes")
     slots=s.get('camera_slots', [])
     _require(len(slots) == s['num_views'] and len(set(slots)) == len(slots) and all(isinstance(v,str) and v for v in slots), "Invalid camera slots")
-    _require(all(v>0 for v in s['norm_std']) and type(s.get('crop_keep')) in (int,float) and 0<s['crop_keep']<=1, "Invalid normalization/crop")
     k=s['nms_kernel_size']
     _require(k>=3 and k%2==1 and k<=min(s['bev_shape']), "Invalid local-max kernel")
     _require(s['num_queries']<=checked_product([s['num_classes'], *s['bev_shape']]), "Too many queries")

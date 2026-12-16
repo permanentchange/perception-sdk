@@ -17,45 +17,47 @@ T_ego_from_lidar: [0, 0, 0, 1, 0, 0, 0] # [tx,ty,tz,qw,qx,qy,qz]; preserves upri
 max_time_delta_ns: 0          # Nonnegative int64; each sensor vs Context time, in ns.
 disabled_camera_ids: []       # Optional model-declared slot IDs; at least one camera enabled.
 
-# Choose exactly one calibration representation for enabled slots.
-# A) cameras: rectified pinhole K', calibrated image size, Camera optical -> Ego.
-# Every enabled slot must have an entry; match IDs to model.yaml (list order is irrelevant).
-# For BF1111 local Recording: camera_image_0=CAM_BACK, 1=CAM_FRONT,
-# 2=CAM_FRONT_EXT, 3=CAM_LEFT, 4=CAM_RIGHT. Confirm the actual model/vehicle.
+# All enabled slots need one entry; IDs match model.yaml (list order irrelevant).
+# Supply real source and training-facing calibration/normalization.
 cameras: []
-# - id: camera_image_0
-#   width: 1920             # Rectified target image, before model resize/crop.
-#   height: 1080
-#   intrinsic: [fx, fy, cx, cy]  # Pixels in target K'; positive focal lengths.
-#   T_ego_from_camera: [tx, ty, tz, qw, qx, qy, qz] # m; unit quaternion wxyz.
-# Repeat for all enabled camera slots. Replace symbolic values, not inferred K'.
-
-# Optional with cameras only: raw OpenCV fisheye input, one entry per raw slot.
-# The corresponding cameras entry MUST remain the training-facing rectified K'/size.
-# Omitted slots are already rectified. SDK uses identity rectification rotation,
-# OpenCV INTER_LINEAR / BORDER_CONSTANT semantics; it does not estimate K' or balance.
-camera_undistortions: []
-# - id: camera_image_0
-#   model: opencv_fisheye
-#   source_width: 640       # Actual raw image size; must match supplied RGB8.
-#   source_height: 360
-#   source_intrinsic: [fx, fy, cx, cy] # Raw fisheye K in pixels.
-#   coefficients: [k1, k2, k3, k4]    # OpenCV fisheye D (not Brown-Conrady).
-#   border_rgb: [0, 0, 0]   # Optional, uint8 RGB; black by default.
-
-# B) Native model calibration for already rectified images.
-# Use this INSTEAD of cameras/camera_undistortions; every enabled slot needs an entry.
-# Matrices are row-major Float32 arrays of 16 numbers, column-vector convention.
-# cam2img: camera optical -> image homogeneous; cam2lidar: camera -> model frame;
-# lidar2img: model frame -> image homogeneous. Use mutually consistent real matrices.
-model_calibrations: []
-# - id: camera_image_0
-#   width: 1920
-#   height: 1080
-#   cam2img: [16 actual values]
-#   cam2lidar: [16 actual values]
-#   lidar2img: [16 actual values]
-
+# - id: CAM_FRONT_EXT
+#   T_ego_from_camera: [tx, ty, tz, qw, qx, qy, qz]
+#   source:
+#     model: opencv_fisheye  # Or pinhole: already rectified, omit distortion and undistort.
+#     width: 960            # Actual RGB8 input dimensions.
+#     height: 768
+#     intrinsic: [fx, fy, cx, cy]
+#     distortion: [k1, k2, k3, k4]
+#   preprocessing:
+#     undistort:            # Required for opencv_fisheye; logical canvas only.
+#       width: 1920
+#       height: 1536
+#       intrinsic: [fx_new, fy_new, cx_new, cy_new] # Training K'; prefer for existing models.
+#       # Alternative: remove intrinsic and specify balance, optional fov_scale.
+#       # balance: 0.0     # [0,1], trades narrower view for fewer invalid pixels.
+#       # fov_scale: 1.0   # Positive, >1 widens view.
+#       border_rgb: [0, 0, 0]
+#     crop:                # Optional, logical rectified coordinates; omitted = full canvas.
+#       left: 0
+#       top: 0
+#       width: 1920
+#       height: 1120
+#     resize:
+#       width: 384          # Must equal Engine input dimensions.
+#       height: 224
+#       interpolation: bilinear
+#       antialias: true     # Adaptive footprint sampling, one fused GPU kernel.
+#     normalize:
+#       mean: [mean_r, mean_g, mean_b] # RGB8 units [0,255].
+#       std: [std_r, std_g, std_b]     # Positive; match training.
+#
+# Native reference calibration (pinhole only): omit T_ego_from_camera and
+# source.intrinsic, provide native_calibration.cam2img/cam2lidar/lidar2img,
+# each a row-major homogeneous Float32 4x4 matrix; still configure preprocessing.
+#
+# Migration: tools/bevfusion_det/migrate_bevfusion_det_runtime.py --runtime OLD --output NEW
+# Existing V2 engines need not be rebuilt. Preprocessing is direct resampling,
+# not pixel-identical to the former multi-stage Bicubic path.
 # Optional diagnostics. Relative paths resolve against this YAML. New infer_N
 # directory per call reaching network execution; do not reuse occupied directories.
 # Emits intermediate arrays and run metadata; disable for performance measurements.
