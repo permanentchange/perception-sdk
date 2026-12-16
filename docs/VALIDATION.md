@@ -6,7 +6,11 @@
 
 - GitHub Actions CPU contracts run #73：GCC 与 Clang 均 PASS。CPU `camera_undistortion` 测试在 Mock/no-backend 配置中通过；Python contracts、公共消费者示例编译和 no-backend 生产构建通过。
 - 可选 `camera_undistortion_opencv` 对照目标未在该 runner 中生成/执行；需要安装 OpenCV 开发包后单独验证。
-- CUDA Remap 集成测试、真实 BEVFusionDet V2 推理、RTX 4090 与 Orin GPU 构建/性能、真实连续帧及 GRAE 跟踪链路尚未执行，均为 NOT RUN。
+- 维护者提供 `62a294e` 的 x86/SM89 全后端构建及 CTest 日志：PASS 31、FAIL 1、SKIP 2（`centerpoint_grae_chain`、`bevfusion_det_grae_chain`）。CPU fisheye/Remap 与 OpenCV 对照 PASS（该测试样本最大 RGB 误差 0），BEVFusionDet V2 模型测试 PASS。
+- `bevfusion_det_image_preprocess` FAIL：新增 pageable Host Remap 测试已通过 CPU/GPU Float32 Tensor 逐字节比较，随后在 Profiling 断言失败；源码确认测试先关闭 Profiling（清空快照），再读取结果。修复测试顺序并检查 GPU `image_remap` stage，不改变生产算子；修复后的目标设备回归及新增 HostPinned Remap 测试仍待执行。
+- RTX 4090 真实 V2 鱼眼输入检测/性能、Orin GPU 构建/性能、真实连续帧及 GRAE 跟踪链路：NOT RUN。
+
+
 ## 构建与交付契约：2026-12-14
 
 - CPU 安装流程夹具：PASS。两个平台入口的七种非空组合共 14 个预检/配置/安装用例；同时验证默认开关、GRAE-only 打包 staging、非法选项、缺失稀疏依赖和 TensorRT 版本约束。

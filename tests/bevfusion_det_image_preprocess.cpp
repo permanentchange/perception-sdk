@@ -208,9 +208,15 @@ void TestRemap(bool pinned_input) {
         PERCEPTION_CUDA(cudaMemcpyAsync(actual.data(),output.data(),kTotal*sizeof(float),cudaMemcpyDeviceToHost,stream.value));
         PERCEPTION_CUDA(cudaStreamSynchronize(stream.value));profiler.Collect();scope.Success();
     }
+    // Disabling profiling clears the last profile; take its snapshot first.
+    const auto profile=GetLastInferenceProfile();
     SetInferenceProfilingEnabled(false);
     CHECK(std::memcmp(actual.data(),expected.data(),kTotal*sizeof(float))==0);
-    const auto profile=GetLastInferenceProfile();CHECK(profile.success&&profile.complete&&!profile.stages.empty());
+    CHECK(profile.success&&profile.complete&&!profile.stages.empty());
+    const auto remap=std::find_if(profile.stages.begin(),profile.stages.end(),
+        [](const auto& stage){return stage.name=="image_remap" && stage.timer=="gpu";});
+    CHECK(remap!=profile.stages.end());
+    CHECK(remap->elapsed_ms>=0.0);
 }
 } // namespace
 int main() {
