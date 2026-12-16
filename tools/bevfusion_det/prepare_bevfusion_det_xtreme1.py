@@ -7,11 +7,16 @@ import argparse
 import json
 import math
 from pathlib import Path
+import sys
 
 import numpy as np
 import yaml
 from PIL import Image
-from bevfusion_det_contract import read_yaml, validate_contract
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from bevfusion_det.bevfusion_det_contract import read_yaml, validate_contract
 
 SLOTS = tuple(f"camera_image_{i}" for i in range(5))
 
@@ -157,7 +162,7 @@ def calibrations(path, data_root, stamp, slot_map=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, default=Path(__file__).resolve().parents[1] / "tests/data/bevfusion",
+    parser.add_argument("--data-dir", type=Path, default=Path(__file__).resolve().parents[2] / "tests/data/bevfusion",
                         help="Xtreme1 source data (default: repository tests/data/bevfusion)")
     parser.add_argument("--model-config", type=Path, default=Path("test_outputs/bevfusion_det/model.yaml"),
                         help="Model config (default: ./test_outputs/bevfusion_det/model.yaml)")

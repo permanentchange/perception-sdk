@@ -2,6 +2,8 @@
 import contextlib
 import io
 import json
+import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -11,12 +13,27 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_common import stats, write_report, prepare_run
-import benchmark_bevfusion_det
-import benchmark_centerpoint_voxel
+from bevfusion_det import benchmark_bevfusion_det
+from centerpoint_voxel import benchmark_centerpoint_voxel
 import yaml
 
 
 class BenchmarkTest(unittest.TestCase):
+    def test_direct_cli_from_other_directory(self):
+        root = Path(__file__).resolve().parents[1]
+        for path in (
+            "tools/bevfusion_det/benchmark_bevfusion_det.py",
+            "tools/centerpoint_voxel/benchmark_centerpoint_voxel.py",
+            "tools/grae_3dmot/benchmark_grae_3dmot.py",
+        ):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
+                env = dict(os.environ)
+                env.pop("PYTHONPATH", None)
+                result = subprocess.run([sys.executable, "-B", str(root / path), "--help"],
+                                        cwd=tmp, env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("--profile", result.stdout)
+
     def test_statistics(self):
         result = stats([4., 1., 3., 2.])
         self.assertEqual(result["count"], 4)
@@ -69,7 +86,7 @@ class BenchmarkTest(unittest.TestCase):
             original = {"model_config": "model.yaml", "score_threshold": .05, "diagnostic_directory": "dump"}
             (prepared / "runtime.yaml").write_text(yaml.safe_dump(original))
             (prepared / "jobs.yaml").write_text(yaml.safe_dump([{"id": str(i), "frame": f"{i}.yaml"} for i in range(2)]))
-            with patch("benchmark_bevfusion_det.execute", return_value=None) as execute:
+            with patch.object(benchmark_bevfusion_det, "execute", return_value=None) as execute:
                 benchmark_bevfusion_det.main(["--prepared-dir", str(prepared), "--demo", sys.executable,
                     "--output-dir", str(root / "runs"), "--mode", "sequence", "--profile"])
             args, output, cmd = execute.call_args.args
@@ -91,7 +108,7 @@ class BenchmarkTest(unittest.TestCase):
             for name in ("b.pcd", "a.bin", "ignore.txt"):
                 (inputs / name).touch()
             for mode, expected in (("single", 1), ("sequence", 2)):
-                with patch("benchmark_centerpoint_voxel.execute", return_value=None) as execute:
+                with patch.object(benchmark_centerpoint_voxel, "execute", return_value=None) as execute:
                     benchmark_centerpoint_voxel.main([str(deployment), str(inputs), "--demo", sys.executable,
                         "--output-dir", str(root / "runs"), "--mode", mode, "--device-input"])
                 command = execute.call_args.args[2]

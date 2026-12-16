@@ -24,7 +24,7 @@ libperception.so
 | 公共 API | 工厂、强类型配置、输入 View、拥有式结果、Status、Profiling；不暴露 GPU 厂商头文件或内部模型类型 |
 | `src/algorithms/` | 模型契约、资源生命周期、预处理、推理、后处理及状态管理；算法间禁止引用私有实现 |
 | 私有基础设施 | `src/common/cuda.hpp` 管理设备作用域、缓冲区和错误；`src/ops/cuda/` 只复用无模型语义的 CUDA 机制，不导出 ABI |
-| `tools/` | 离线 Engine 构建、资产转换、输入准备和参考验证 |
+| `tools/` | 按算法分目录的离线 Engine 构建、输入准备和参考验证；共享工具保留在根目录 |
 | `examples/` | 通过公共 API 接入、组合和测量；文件读取、序列组织及 JSON 输出不属于 SDK |
 | `tests/` | 公共契约、CPU 模块、GPU 算子、安装消费者与真实链路验证；不是生产运行依赖 |
 

@@ -13,7 +13,7 @@ import yaml
 from PIL import Image
 from bevfusion_det_fixture import manifest
 
-TOOL = Path(__file__).resolve().parents[1] / "tools" / "prepare_bevfusion_det_xtreme1.py"
+TOOL = Path(__file__).resolve().parents[1] / "tools" / "bevfusion_det" / "prepare_bevfusion_det_xtreme1.py"
 
 
 class AdapterTest(unittest.TestCase):
@@ -28,7 +28,7 @@ class AdapterTest(unittest.TestCase):
             m['model_spec']['camera_slots']=[f'camera_image_{i}' for i in range(5)]
             m['model_spec']['num_views']=5
             m['cameras']['slots']=m['model_spec']['camera_slots']
-            from bevfusion_det_contract import expected_ports
+            from bevfusion_det.bevfusion_det_contract import expected_ports
             for name,(inputs,outputs) in expected_ports(m['model_spec']).items():
                 for role,ports in [('inputs',inputs),('outputs',outputs)]:
                     for key,shape in ports.items():m['graphs'][name][role][key]['shape']=shape

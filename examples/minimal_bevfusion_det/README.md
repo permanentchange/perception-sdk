@@ -35,7 +35,7 @@ ldd build/minimal-bevfusion-consumer/minimal_bevfusion_det | grep libperception
 
 ## 运行一帧
 
-准备脚本 `tools/prepare_bevfusion_det_xtreme1.py` 生成 `runtime.yaml` 和带原始文件路径的 `*.frame.yaml`。
+准备脚本 `tools/bevfusion_det/prepare_bevfusion_det_xtreme1.py` 生成 `runtime.yaml` 和带原始文件路径的 `*.frame.yaml`。
 `runtime.yaml` 中的 `model_config` 须指向目标设备可用的 V2 部署 manifest（FP32/FP16）。
 
 ~~~bash

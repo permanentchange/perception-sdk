@@ -2,7 +2,7 @@
 // observes N/M from the same GRAE object code. Not an installed SDK component.
 #include <perception/grae_3dmot.hpp>
 #include "algorithms/grae_3dmot/pipeline.hpp"
-#include "../examples/benchmark.hpp"
+#include "../../examples/benchmark.hpp"
 #include <yaml-cpp/yaml.h>
 #include <locale>
 #include <iostream>

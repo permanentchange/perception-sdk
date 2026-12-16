@@ -84,7 +84,7 @@ NMS 始终优先高分；同分按来源序号。映射 null 的类不输出，�
     x,y,z,intensity,has_intensity --warmup 20 --diagnose-inputs 20 \
     > repeats.jsonl 2> repeats.log
 
-bash tools/run_hardware_checks.sh "$BUILD_DIR" deployment.yaml points.bin \
+bash tools/centerpoint_voxel/run_hardware_checks.sh "$BUILD_DIR" deployment.yaml points.bin \
     x,y,z,intensity,has_intensity hardware-report
 ~~~
 
@@ -99,7 +99,7 @@ PCD 读取位于示例层，支持标量 XYZ Float32 及可选 intensity/has_int
 按 [构建指南](BUILD_AND_RUN.md) 安装 SDK。v8.0 源包包含 centerpoint.scn.onnx、rpn_centerhead.onnx 和原 model.yaml；在目标机生成独立部署包：
 
 ~~~bash
-python3 -B tools/convert_centerpoint_model.py \
+python3 -B tools/centerpoint_voxel/convert_centerpoint_model.py \
   /path/to/v8_export /path/to/new_model_package \
   --assume-ego --trtexec /usr/src/tensorrt/bin/trtexec
 ~~~
@@ -124,4 +124,4 @@ perception::DetectionResult output;
 if (status.ok()) status = detector->Infer(cloud, output); // cloud: 已准备的 PointCloudView
 ~~~
 
-独立工程使用 `find_package(Perception 0.4.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)`，链接 `Perception::perception`，完整示例在 `examples/minimal_centerpoint/`。输入借用、结果拥有，失败不覆盖旧结果，检测类别通过 `object_classes()` 查询。长序列与参考对照可用 `tools/benchmark_centerpoint_voxel.py`、`tools/compare_detections.py`。
+独立工程使用 `find_package(Perception 0.4.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)`，链接 `Perception::perception`，完整示例在 `examples/minimal_centerpoint/`。输入借用、结果拥有，失败不覆盖旧结果，检测类别通过 `object_classes()` 查询。长序列与参考对照可用 `tools/centerpoint_voxel/benchmark_centerpoint_voxel.py`、`tools/compare_detections.py`。

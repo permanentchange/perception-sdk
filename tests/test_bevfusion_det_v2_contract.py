@@ -9,7 +9,7 @@ import yaml
 from PIL import Image
 import numpy as np
 from bevfusion_det_fixture import manifest,model_spec
-from bevfusion_det_contract import validate_contract,validate_spec,source_check,read_yaml
+from bevfusion_det.bevfusion_det_contract import validate_contract,validate_spec,source_check,read_yaml
 
 
 class V2ContractTest(unittest.TestCase):
@@ -55,7 +55,7 @@ class V2ContractTest(unittest.TestCase):
             metadata=dict(camera_names=['left','right'],original_sources=[dict(role='points',file='points.bin'),dict(role='camera_0',file='original.png')])
             (case/'case.json').write_text(json.dumps(metadata))
             matrices=np.broadcast_to(np.eye(4),(1,2,4,4));np.savez(case/'tensors.npz',cam2img=matrices,cam2lidar=matrices,lidar2img=matrices)
-            tool=Path(__file__).resolve().parents[1]/'tools/prepare_bevfusion_det_cases.py'
+            tool=Path(__file__).resolve().parents[1]/'tools/bevfusion_det/prepare_bevfusion_det_cases.py'
             cmd=[sys.executable,str(tool),'--package',str(package),'--output-dir',str(root/'out')]
             subprocess.run(cmd,check=True,capture_output=True)
             config=yaml.safe_load((root/'out/test.config.yaml').read_text());self.assertEqual(config['disabled_camera_ids'],['right'])

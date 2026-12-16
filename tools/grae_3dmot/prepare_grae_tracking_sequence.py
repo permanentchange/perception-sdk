@@ -8,6 +8,10 @@ BEVFusion sensor conversion reuses prepare_bevfusion_det_xtreme1.
 import argparse
 import json
 from pathlib import Path
+import sys
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 def table(directory, name):
@@ -105,7 +109,7 @@ def main(argv=None):
                 if not path.is_file():
                     raise ValueError(f"Missing synchronized source: {path}")
                 (subset / name / path.name).symlink_to(path)
-        from prepare_bevfusion_det_xtreme1 import main as prepare_sensors
+        from bevfusion_det.prepare_bevfusion_det_xtreme1 import main as prepare_sensors
         prepare_sensors(["--data-dir", str(subset), "--model-config", str(args.model_config.resolve()),
                          "--output-dir", str(output / "prepared"), "--score-threshold", "0.3"])
         sequence["jobs"] = str(output / "prepared/jobs.yaml")

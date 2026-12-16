@@ -121,7 +121,7 @@ if(PERCEPTION_ENABLE_CONFIG_TESTS)
         target_link_libraries(tracking_example_support_test PRIVATE ${yaml_target})
         add_test(NAME tracking_example_support COMMAND tracking_example_support_test)
         # Compile the real benchmark driver on CPU CI (no device query macro).
-        add_library(grae_benchmark_compile OBJECT ${PROJECT_SOURCE_DIR}/tools/grae_3dmot_benchmark.cpp)
+        add_library(grae_benchmark_compile OBJECT ${PROJECT_SOURCE_DIR}/tools/grae_3dmot/grae_3dmot_benchmark.cpp)
         perception_cpp(grae_benchmark_compile)
         target_link_libraries(grae_benchmark_compile PRIVATE ${yaml_target})
         add_executable(grae_config_test grae_config.cpp

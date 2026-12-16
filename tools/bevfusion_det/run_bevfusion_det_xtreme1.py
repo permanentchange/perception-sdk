@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 import yaml
 
 SIZE = 1200
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 
 
 def draw_bev(points_path, detections, classes, pose, range_m, title, output):

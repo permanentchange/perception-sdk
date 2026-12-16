@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eu
 if [ "$#" -ne 5 ]; then
-    echo 'Usage: bash tools/run_hardware_checks.sh BUILD_DIR DEPLOYMENT_YAML POINTS_BIN FIELDS_CSV REPORT_DIR' >&2
+    echo 'Usage: bash tools/centerpoint_voxel/run_hardware_checks.sh BUILD_DIR DEPLOYMENT_YAML POINTS_BIN FIELDS_CSV REPORT_DIR' >&2
     exit 2
 fi
 build=$1; deployment=$2; points=$3; fields=$4; report=$5

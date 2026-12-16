@@ -108,7 +108,7 @@ target_sources(perception PRIVATE "${PROJECT_BINARY_DIR}/perception_version.cpp"
 # Private benchmark uses the exact GRAE objects, not a second inference implementation.
 # It observes actual N/M without adding a public diagnostics API.
 if(PERCEPTION_ENABLE_GRAE_3DMOT AND (BUILD_TESTING OR PERCEPTION_BUILD_EXAMPLES))
-    add_executable(grae_3dmot_benchmark tools/grae_3dmot_benchmark.cpp
+    add_executable(grae_3dmot_benchmark tools/grae_3dmot/grae_3dmot_benchmark.cpp
         $<TARGET_OBJECTS:grae_3dmot_backend> $<TARGET_OBJECTS:grae_3dmot_cpu>
         $<TARGET_OBJECTS:perception_profiling> "${PROJECT_BINARY_DIR}/perception_version.cpp")
     perception_cpp(grae_3dmot_benchmark)

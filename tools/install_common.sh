@@ -336,16 +336,16 @@ printf 'Manual link check: ldd -r %q\n' "$INSTALL_PREFIX/lib/libperception.so"
 
 if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" == ON ]]; then
     printf 'CenterPoint benchmark: python3 %q DEPLOYMENT.yaml POINTS.pcd --demo %q --profile\n' \
-        "$SDK_ROOT/tools/benchmark_centerpoint_voxel.py" "$BUILD_DIR/centerpoint_voxel_demo"
+        "$SDK_ROOT/tools/centerpoint_voxel/benchmark_centerpoint_voxel.py" "$BUILD_DIR/centerpoint_voxel_demo"
 fi
 if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON ]]; then
     printf 'BEVFusionDet benchmark: python3 %q --prepared-dir PREPARED_DIR --demo %q --profile\n' \
-        "$SDK_ROOT/tools/benchmark_bevfusion_det.py" "$BUILD_DIR/bevfusion_det_demo"
+        "$SDK_ROOT/tools/bevfusion_det/benchmark_bevfusion_det.py" "$BUILD_DIR/bevfusion_det_demo"
 fi
 if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_GRAE_3DMOT" == ON ]]; then
     printf 'GRAE demo: %q DEPLOYMENT.yaml\n' "$BUILD_DIR/grae_3dmot_demo"
 fi
 if [[ "$PERCEPTION_ENABLE_GRAE_3DMOT" == ON && ( "$BUILD_TESTING" == ON || "$PERCEPTION_BUILD_EXAMPLES" == ON ) ]]; then
     printf 'GRAE benchmark: python3 %q DEPLOYMENT.yaml --benchmark %q --objects 64 --profile\n' \
-        "$SDK_ROOT/tools/benchmark_grae_3dmot.py" "$BUILD_DIR/grae_3dmot_benchmark"
+        "$SDK_ROOT/tools/grae_3dmot/benchmark_grae_3dmot.py" "$BUILD_DIR/grae_3dmot_benchmark"
 fi

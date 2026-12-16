@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 import yaml
 
-TOOL = Path(__file__).resolve().parents[1] / "tools" / "run_bevfusion_det_xtreme1.py"
+TOOL = Path(__file__).resolve().parents[1] / "tools" / "bevfusion_det" / "run_bevfusion_det_xtreme1.py"
 
 
 class RunnerTest(unittest.TestCase):

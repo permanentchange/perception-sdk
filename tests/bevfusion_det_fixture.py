@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from bevfusion_det_contract import expected_ports, validate_spec, port_layout
+from bevfusion_det.bevfusion_det_contract import expected_ports, validate_spec, port_layout
 
 
 def model_spec():

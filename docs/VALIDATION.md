@@ -131,7 +131,7 @@ Orin 空检测基线：seed 128、N=0、实际 M=0..128、0 warmup / 15 measured
 |---|---|
 | 训练侧独立数值报告 | PASS（`passed_with_original_model_variability`）：CPU ONNX Runtime 检查正常 case `20260419_pici1_0` 和禁用相机 case `20260612_pici2_0`，所列检查均通过；报告来自训练侧，本次文档更新未重新执行数值验证 |
 | 原模型重复性 | 报告记录同输入 Sparse Depth/相机分支输出变化；禁用 case 的原始重复推理出现 Query 候选替换。这是原模型重复推理差异记录，不是 TensorRT/libspconv 结果 |
-| SDK 源包契约检查 | PASS：以当前 `tools/bevfusion_det_contract.py` 的 `source_check` 读取该源包，模型规格、四图及连接符合 SDK 输入要求；未执行 Engine 或稀疏后端 |
+| SDK 源包契约检查 | PASS：以当前 `tools/bevfusion_det/bevfusion_det_contract.py` 的 `source_check` 读取该源包，模型规格、四图及连接符合 SDK 输入要求；未执行 Engine 或稀疏后端 |
 | 本次 TensorRT Engine 构建与推理 | NOT RUN |
 | 本次 libspconv 模块数值、C++ 原始输入严格整链 | NOT RUN；训练侧稀疏 ONNX 结构检查不能替代 libspconv 数值执行 |
 | 本次样例推理、Orin、安装、长时性能与 mAP | NOT RUN |

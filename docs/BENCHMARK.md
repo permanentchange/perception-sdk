@@ -5,13 +5,13 @@ Benchmark 复用正式算法实现和已有模型资产，不训练、不导出�
 ## CenterPointVoxel
 
 ~~~bash
-python3 -B tools/benchmark_centerpoint_voxel.py \
+python3 -B tools/centerpoint_voxel/benchmark_centerpoint_voxel.py \
   /path/deployment.yaml /path/pointcloud.pcd \
   --demo /path/build/centerpoint_voxel_demo \
   --mode single --warmup 10 --iterations 100
 
 # 已有 Ego 点云按文件夹排序逐帧轮转；可加入 --profile
-python3 -B tools/benchmark_centerpoint_voxel.py \
+python3 -B tools/centerpoint_voxel/benchmark_centerpoint_voxel.py \
   /path/deployment.yaml /path/pcd_dir --mode sequence --profile
 ~~~
 
@@ -22,7 +22,7 @@ PCD 读取在 Infer 外；`--device-input` 将点云预上传，测量不含 H2D
 先按 [模型和输入准备](BEVFUSION_DET.md) 生成 `prepared/runtime.yaml` 与 `prepared/jobs.yaml`：
 
 ~~~bash
-python3 -B tools/benchmark_bevfusion_det.py \
+python3 -B tools/bevfusion_det/benchmark_bevfusion_det.py \
   --prepared-dir test_outputs/bevfusion_det/prepared \
   --model-config test_outputs/bevfusion_det/fp16/model.yaml \
   --demo /path/build/bevfusion_det_demo \
@@ -57,15 +57,15 @@ DEPLOY=/path/to/deployment.yaml
 BENCH=/path/to/build/grae_3dmot_benchmark
 
 # 构造固定目标数量的连续序列（真实 TensorRT，非 Mock）
-python3 -B tools/benchmark_grae_3dmot.py "$DEPLOY" \
+python3 -B tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
   --benchmark "$BENCH" --objects 64 --warmup 10 --iterations 100
 
 # 相同输入的阶段分析，独立输出目录
-python3 -B tools/benchmark_grae_3dmot.py "$DEPLOY" \
+python3 -B tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
   --benchmark "$BENCH" --objects 64 --warmup 10 --iterations 100 --profile
 
 # 单帧建立历史后，测量 N=0 时仍有历史的空检测路径
-python3 -B tools/benchmark_grae_3dmot.py "$DEPLOY" \
+python3 -B tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
   --benchmark "$BENCH" --objects 0 --seed-objects 32 --warmup 0 --iterations 15 --profile
 ~~~
 
@@ -74,7 +74,7 @@ python3 -B tools/benchmark_grae_3dmot.py "$DEPLOY" \
 真实序列可直接使用 [联合示例](DETECTION_TRACKING.md) 的 JSONL，或者外部系统提供相同 frame 契约的 JSONL：
 
 ~~~bash
-python3 -B tools/benchmark_grae_3dmot.py "$DEPLOY" \
+python3 -B tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
   --benchmark "$BENCH" --sequence /path/to/detections.jsonl \
   --sequence-id scene_0 --warmup 10 --iterations 100 --profile
 ~~~

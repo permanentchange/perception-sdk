@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-import benchmark_grae_3dmot as bench
+from grae_3dmot import benchmark_grae_3dmot as bench
 import yaml
 
 CLASSES = [{"id": -1, "name": "car"}, {"id": 9, "name": "barrier"}]

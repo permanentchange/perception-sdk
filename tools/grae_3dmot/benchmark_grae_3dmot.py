@@ -8,8 +8,13 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 
 import yaml
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from benchmark_common import REPO, collect_environment, count, execute, prepare_run, stats
 
 

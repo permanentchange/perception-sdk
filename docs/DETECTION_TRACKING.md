@@ -47,12 +47,12 @@ BEV 序列添加 `jobs: prepared/jobs.yaml`，frames 不含 pcd；ID、数量、
 
 ## 数据准备与运行
 
-`tools/prepare_grae_tracking_sequence.py` 用于特定本地 nuScenes 风格元数据：沿 scene/sample 链选取场景内真实时间戳与 PCD，BEV 复用传感器准备工具。不支持直接使用官方微秒时间戳或原始 LiDAR BIN；仅在确认本地 ns 元数据时使用 `--timestamps-are-ns`。工具生成静止假设序列、smoke.json 与来源记录；移动场景需要应用提供真实位姿和清单。BEV 准备依赖对应数据集的相机槽映射，非标准槽用 BEV 输入准备工具显式处理。
+`tools/grae_3dmot/prepare_grae_tracking_sequence.py` 用于特定本地 nuScenes 风格元数据：沿 scene/sample 链选取场景内真实时间戳与 PCD，BEV 复用传感器准备工具。不支持直接使用官方微秒时间戳或原始 LiDAR BIN；仅在确认本地 ns 元数据时使用 `--timestamps-are-ns`。工具生成静止假设序列、smoke.json 与来源记录；移动场景需要应用提供真实位姿和清单。BEV 准备依赖对应数据集的相机槽映射，非标准槽用 BEV 输入准备工具显式处理。
 
 以 CenterPoint 为例（BEV 改用 --backend bevfusion_det 和 --model-config 指向部署 model.yaml）：
 
 ~~~bash
-python3 -B tools/prepare_grae_tracking_sequence.py \
+python3 -B tools/grae_3dmot/prepare_grae_tracking_sequence.py \
   --backend centerpoint --dataset-root /path/to/dataset \
   --metadata-dir /path/to/metadata --scene scene_id --count 3 \
   --timestamps-are-ns --detector-config /path/to/deployment.yaml \

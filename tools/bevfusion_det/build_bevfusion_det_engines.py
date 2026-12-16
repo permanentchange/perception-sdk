@@ -2,11 +2,16 @@
 """Build one BEVFusionDet precision with target-device trtexec; no publication gate."""
 import argparse
 from pathlib import Path
+import sys
 import shutil
 import subprocess
 
 import yaml
-from bevfusion_det_contract import source_check, provenance
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from bevfusion_det.bevfusion_det_contract import source_check, provenance
 
 
 def build(source, output, precision, trtexec, workspace_mib, optimization_level, device):

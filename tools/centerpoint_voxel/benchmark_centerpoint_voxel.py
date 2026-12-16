@@ -2,6 +2,11 @@
 """Benchmark CenterPointVoxel with preloaded Ego PCD or explicit Float32 BIN inputs."""
 import argparse
 from pathlib import Path
+import sys
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from benchmark_common import add_arguments, execute, prepare_run
 
 

@@ -109,11 +109,11 @@ ctest --test-dir "$BF_BUILD" --output-on-failure
 
 ## 3. 构建 Engine
 
-先在目标 GPU 构建 FP32 基线。以下轻量入口不需要 TensorRT Python 绑定：
+先在目标 GPU 构建 FP32 基线。BEVFusionDet V2 的唯一部署构建入口不需要 TensorRT Python 绑定：
 
 ~~~bash
 BF_DEPLOY="$BF_DEPLOY_ROOT/fp32"
-"$PY_DEPLOY" -B "$SDK_ROOT/tools/build_bevfusion_det_engines.py" \
+"$PY_DEPLOY" -B "$SDK_ROOT/tools/bevfusion_det/build_bevfusion_det_engines.py" \
   --source "$BF_EXPORT" --output-dir "$BF_DEPLOY" \
   --precision fp32 --trtexec "$TRTEXEC" \
   --workspace-mib 2048 --optimization-level 3 --device "$DEVICE"
@@ -127,22 +127,22 @@ BF_DEPLOY="$BF_DEPLOY_ROOT/fp32"
 
 ~~~bash
 BF_DEPLOY_FP16="$BF_DEPLOY_ROOT/fp16"
-"$PY_DEPLOY" -B "$SDK_ROOT/tools/build_bevfusion_det_engines.py" \
+"$PY_DEPLOY" -B "$SDK_ROOT/tools/bevfusion_det/build_bevfusion_det_engines.py" \
   --source "$BF_EXPORT" --output-dir "$BF_DEPLOY_FP16" \
   --precision fp16 --trtexec "$TRTEXEC" \
   --workspace-mib 2048 --optimization-level 3 --device "$DEVICE"
 ~~~
 
-可选的完整参考构建与已有部署配置精简见 [TensorRT 工具](TENSORRT_TOOLS.md)，无需在本流程重复执行。
+已有合规 V2 部署包可直接使用其中的 `model.yaml` 和资产，无需重新构建或转换配置。
 
 ## 4. 验证冻结 case 的模块和原始输入整链
 
-轻量构建器不复制参考数据；运行时验证固定从 `PACKAGE/source/` 读取完整源包。先复制，再验证，不改写原 `export/`：
+构建器不复制参考数据；运行时验证固定从 `PACKAGE/source/` 读取完整源包。先复制，再验证，不改写原 `export/`：
 
 ~~~bash
 test ! -e "$BF_DEPLOY/source" && cp -a -- "$BF_EXPORT" "$BF_DEPLOY/source"
 BF_VERIFY="$BF_DEPLOY_ROOT/verify-fp32"
-"$PY_DEPLOY" -B "$SDK_ROOT/tools/validate_bevfusion_det_runtime.py" \
+"$PY_DEPLOY" -B "$SDK_ROOT/tools/bevfusion_det/validate_bevfusion_det_runtime.py" \
   --package "$BF_DEPLOY" --build-dir "$BF_BUILD" \
   --output-dir "$BF_VERIFY" --device "$DEVICE"
 ~~~
@@ -165,12 +165,12 @@ BF_VERIFY="$BF_DEPLOY_ROOT/verify-fp32"
 
 ~~~bash
 test ! -e "$BF_DEPLOY_FP16/source" && cp -a -- "$BF_EXPORT" "$BF_DEPLOY_FP16/source"
-"$PY_DEPLOY" -B "$SDK_ROOT/tools/validate_bevfusion_det_runtime.py" \
+"$PY_DEPLOY" -B "$SDK_ROOT/tools/bevfusion_det/validate_bevfusion_det_runtime.py" \
   --package "$BF_DEPLOY_FP16" --build-dir "$BF_BUILD" \
   --output-dir "$BF_DEPLOY_ROOT/verify-fp16" --device "$DEVICE"
 ~~~
 
-如需手动运行包内原始 case，使用 `tools/prepare_bevfusion_det_cases.py --package ... --output-dir ... --device ...` 生成各 case 的 `.config.yaml` 和 `.frame.yaml`，再将对应的一对文件交给 Demo。该准备器启用诊断目录，重复运行须重新准备到新目录，或显式更换/关闭配置的 `diagnostic_directory`；已有 `infer_1/` 会被拒绝。
+如需手动运行包内原始 case，使用 `tools/bevfusion_det/prepare_bevfusion_det_cases.py --package ... --output-dir ... --device ...` 生成各 case 的 `.config.yaml` 和 `.frame.yaml`，再将对应的一对文件交给 Demo。该准备器启用诊断目录，重复运行须重新准备到新目录，或显式更换/关闭配置的 `diagnostic_directory`；已有 `infer_1/` 会被拒绝。
 
 ## 5. 运行 Xtreme1 样例并输出 BEV 图
 
@@ -178,12 +178,12 @@ test ! -e "$BF_DEPLOY_FP16/source" && cp -a -- "$BF_EXPORT" "$BF_DEPLOY_FP16/sou
 
 ~~~bash
 BF_PREPARED="$BF_DEPLOY_ROOT/xtreme1-prepared"
-"$PY_DEPLOY" -B "$SDK_ROOT/tools/prepare_bevfusion_det_xtreme1.py" \
+"$PY_DEPLOY" -B "$SDK_ROOT/tools/bevfusion_det/prepare_bevfusion_det_xtreme1.py" \
   --data-dir "$SDK_ROOT/tests/data/bevfusion" \
   --model-config "$BF_DEPLOY/model.yaml" --output-dir "$BF_PREPARED" \
   --device "$DEVICE" --score-threshold 0.3
 
-"$PY_DEPLOY" -B "$SDK_ROOT/tools/run_bevfusion_det_xtreme1.py" \
+"$PY_DEPLOY" -B "$SDK_ROOT/tools/bevfusion_det/run_bevfusion_det_xtreme1.py" \
   --prepared-dir "$BF_PREPARED" --model-config "$BF_DEPLOY/model.yaml" \
   --demo "$BF_BUILD/bevfusion_det_demo" \
   --output-dir "$BF_DEPLOY_ROOT/xtreme1-run-score03" \

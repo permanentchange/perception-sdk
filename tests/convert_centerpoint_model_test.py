@@ -9,7 +9,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/"tools"))
-from convert_centerpoint_model import UniqueLoader, build_package, convert
+from centerpoint_voxel.convert_centerpoint_model import UniqueLoader, build_package, convert
 
 # v8.0 configuration from the real smoke-test export, without model binaries.
 SOURCE = yaml.safe_load('''

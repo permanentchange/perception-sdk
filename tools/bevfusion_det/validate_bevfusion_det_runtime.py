@@ -14,7 +14,11 @@ import numpy as np
 import yaml
 import onnxruntime as ort
 from scipy.optimize import linear_sum_assignment
-from bevfusion_det_contract import read_yaml, validate_contract
+
+if not __package__:
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+from bevfusion_det.bevfusion_det_contract import read_yaml, validate_contract
 
 
 def metric(actual, expected):

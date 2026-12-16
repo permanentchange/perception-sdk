@@ -62,7 +62,7 @@ if(PERCEPTION_BUILD_EXAMPLES)
     target_link_libraries(bevfusion_det_demo PRIVATE perception ${yaml_target} JPEG::JPEG PNG::PNG CUDA::cudart)
 endif()
 if(BUILD_TESTING OR PERCEPTION_BUILD_EXAMPLES)
-    add_executable(bevfusion_det_module_probe tools/bevfusion_det_module_probe.cpp
+    add_executable(bevfusion_det_module_probe tools/bevfusion_det/bevfusion_det_module_probe.cpp
         src/algorithms/bevfusion_det/module_probe.cpp $<TARGET_OBJECTS:perception_profiling> $<TARGET_OBJECTS:bevfusion_det_ops> $<TARGET_OBJECTS:bevfusion_det_backend> $<TARGET_OBJECTS:bevfusion_det_image_preprocess> $<TARGET_OBJECTS:bevfusion_det_voxelization>
         $<TARGET_OBJECTS:perception_cuda_ops>)
     perception_cpp(bevfusion_det_module_probe)

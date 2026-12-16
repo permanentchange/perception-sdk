@@ -1,41 +1,52 @@
 # 工具入口
 
-这些是源码树中的离线部署或开发工具，不是 SDK Runtime 依赖。C++ 应用只需公共头文件和 `Perception::perception`；最短调用示例见 [examples](../examples/README.md)。模型、数据和输出放在外部或忽略目录，以下导航不表示需要重新构建已有可用 Engine。
+工具按算法分目录，公共工具直接位于 `tools/`；独立诊断工程和通用 Python 实现包保留自己的子目录。除安装后的版本查询外，这些工具不属于 SDK Runtime。C++ 应用只需公共头文件和 `Perception::perception`；调用示例见 [examples](../examples/README.md)。下列源码路径均相对于 `tools/`，模型、数据和输出保存在外部或 Git 忽略目录。
 
-## 推荐入口
+## BEVFusionDet：`bevfusion_det/`
 
-| 任务 | 主要入口 | 资产、依赖和说明 |
-|---|---|---|
-| 查询已安装 SDK 能力 | `perception-sdk-version --version`（源码 `perception_version.cpp`） | 正式安装工具，不加载 GPU 库；[构建](../docs/BUILD_AND_RUN.md) |
-| CenterPoint v8 模型部署包 | `convert_centerpoint_model.py` | 已导出模型、PyYAML、目标机 trtexec；显式声明模型坐标；[CenterPoint](../docs/CENTERPOINT_VOXEL.md) |
-| BEVFusionDet 常规 Engine 准备 | `build_bevfusion_det_engines.py` | 完整 V2 export.yaml/ONNX（含 frustum_axes）、PyYAML、目标机 trtexec；指定 FP32/FP16，输出新目录；[TensorRT 工具](../docs/TENSORRT_TOOLS.md) |
-| 已有 BEV 资产生成轻量配置 | `convert_bevfusion_det_model.py` | 已有 V2 部署模型 YAML 和 Engine；保留 model_spec/来源，拒绝 V1，不复制或重建资产 |
-| 检查/构建通用 Engine | `tensorrt_model.py environment/build/inspect/validate` | 显式 CUDA/TRT 环境、NumPy/PyYAML/ONNX；参考验证另需 ONNX Runtime；离线工具，不是通用 SDK Engine 框架 |
-| 原始 Xtreme1 传感器准备 | `prepare_bevfusion_det_xtreme1.py` | PCD/JPEG/标定、NumPy/Pillow/PyYAML；只生成 prepared 输入；[BEVFusionDet](../docs/BEVFUSION_DET.md) |
-| 重跑 prepared 输入及 BEV 图 | `run_bevfusion_det_xtreme1.py` | 真实 C++ Demo、已准备资产、NumPy/Pillow/PyYAML；CLI 阈值写入报告 |
-| 场景内检测跟踪序列 | `prepare_grae_tracking_sequence.py` | 本地 nuScenes 风格 PCD/JPEG 元数据；不支持直接把官方微秒数据当纳秒；[检测跟踪](../docs/DETECTION_TRACKING.md) |
-| CenterPoint/BEV 完整 Infer 计时 | `benchmark_centerpoint_voxel.py` / `benchmark_bevfusion_det.py` | 对应 C++ Demo、模型和真实输入；`benchmark_common.py` 为内部报告辅助；[Benchmark](../docs/BENCHMARK.md) |
-| GRAE 完整 Update 计时 | `benchmark_grae_3dmot.py` | `grae_3dmot_benchmark`、模型及构造/真实连续序列，实际 N/M；[Benchmark](../docs/BENCHMARK.md#grae-3dmot) |
-| 公开检测结果比较 | `compare_detections.py` | 已保存 JSON/JSONL；不执行模型，不是 mAP/MOT 指标 |
+只支持 V2 模型契约。已有合规 V2 `model.yaml` 和资产可直接使用，不需要重新构建或转换配置。完整部署及验证步骤见 [BEVFusionDet](../docs/BEVFUSION_DET.md)。
 
-已有 GRAE SM89 Engine 直接按 [GRAE](../docs/GRAE_3DMOT.md) 配置，无需另建 GRAE 导出入口。上述 Python CLI 可用 `--help` 查看完整参数；本表不替代模型契约或实际验证记录。
-
-## 开发诊断与专用工具
-
-| 入口 | 用途 |
+| 文件 | 用途 |
 |---|---|
-| C++ `centerpoint_reference` | 私有模块/参考结果诊断，需真实 CenterPoint 构建、模型和输入；不作为普通用户 API |
-| C++ `bevfusion_det_module_probe` | 单模块 C++ 诊断；SDK 运行时不链接其 `module_probe.cpp` |
-| C++ `grae_3dmot_module_probe` | load/spatial/temporal/cascade/suite/geometry/tracking；`grae_3dmot_tracking_probe.cpp` 是同一程序的实现，不是另一个 CLI |
-| C++ `grae_3dmot_benchmark` | 私有开发计时工具，复用正式 GRAE 对象代码及公共 Update，观察实际 N/M；不安装 |
-| `spconv_probe/` | 独立的 libspconv/ONNX 诊断工程，用于完整导出验证；不是 SDK 安装组件 |
-| `run_hardware_checks.sh` | CenterPoint Host/Device 输入技术烟测和环境记录；需测试及示例目标，不是全模块硬件验收 |
-| `build_bevfusion_det_model.py`、`validate_bevfusion_det_model.py` | V2 完整导出包/逐模块参考对照路径，需要额外参考与验证依赖；常规部署优先使用轻量入口 |
-| `validate_bevfusion_det_runtime.py` | 真实 C++ 原始输入和模块探针参考对照，需 NumPy、PyYAML、ONNX Runtime、SciPy 和冻结参考包；失败报告不能解释为精度通过 |
-| `prepare_bevfusion_det_cases.py` | 从 V2 冻结参考包准备公共 API JPEG/PNG 原始文件样例；NPZ 仅用于标定，保留供参考验证使用 |
-| `prepare_bevfusion_det_output_test.py`、`summarize_bevfusion_det_output_test.py` | 特定训练导出/数据集的 Batch 输出检查及汇总；后者额外依赖 SciPy。不是通用部署步骤 |
-| `trt_toolkit/` | TensorRT CLI 的内部 Python 实现包，没有独立部署入口 |
+| `bevfusion_det/build_bevfusion_det_engines.py` | 从 V2 export.yaml/ONNX 使用目标机 trtexec 构建一套 FP32 或 FP16 Engine 和 model.yaml |
+| `bevfusion_det/bevfusion_det_contract.py` | 内部模型契约校验；不作为独立 CLI |
+| `bevfusion_det/validate_bevfusion_det_runtime.py` | 冻结参考包严格模块及原始输入整链验证；需真实 C++ 程序、NumPy、PyYAML、ONNX Runtime、SciPy |
+| `bevfusion_det/prepare_bevfusion_det_cases.py` | 从冻结参考包准备公共 API 原始 JPEG/PNG/点云输入；NPZ 仅用于标定 |
+| `bevfusion_det/bevfusion_det_module_probe.cpp` | 单模块 C++ 诊断，构建为 `bevfusion_det_module_probe` |
+| `bevfusion_det/prepare_bevfusion_det_xtreme1.py` | 原始 PCD/JPEG/标定 → prepared 输入；槽名不同时显式指定 `--slot-map` |
+| `bevfusion_det/run_bevfusion_det_xtreme1.py` | 批量运行 prepared 输入并输出 BEV 图 |
+| `bevfusion_det/benchmark_bevfusion_det.py` | 复用 prepared 输入，以真实 C++ Demo 测量 Infer；见 [Benchmark](../docs/BENCHMARK.md) |
 
-上述 SDK C++ 诊断程序在对应后端启用，且 `BUILD_TESTING` 或 `PERCEPTION_BUILD_EXAMPLES` 至少一项开启时构建。生产构建关闭两项，不构建 probe/reference/benchmark；测试命令和验证边界见 [构建](../docs/BUILD_AND_RUN.md)、[VALIDATION](../docs/VALIDATION.md)。安装消费者和连续链路检查入口位于 `tests/`，不另造一套推理实现。
+## CenterPointVoxel：`centerpoint_voxel/`
 
-BEVFusionDet 的 V2 接入使用专属 `bevfusion_det_contract.py`，与其他算法无私有实现依赖。Xtreme1 槽名不匹配时须显式 `--slot-map`；不存在隐式 V1 回退或旧常量补全。严格数值验收见 [VALIDATION](../docs/VALIDATION.md)。
+| 文件 | 用途 |
+|---|---|
+| `centerpoint_voxel/convert_centerpoint_model.py` | 从已有 v8 模型导出生成部署包，需声明模型坐标并使用目标机 trtexec；见 [CenterPoint](../docs/CENTERPOINT_VOXEL.md) |
+| `centerpoint_voxel/benchmark_centerpoint_voxel.py` | 使用真实 C++ Demo 计时 |
+| `centerpoint_voxel/centerpoint_reference.cpp` | 私有模块/参考结果诊断，构建为 `centerpoint_reference` |
+| `centerpoint_voxel/run_hardware_checks.sh` | Host/Device 输入技术烟测及环境记录，需测试和示例目标；不是完整硬件验收 |
+
+## GRAE-3DMOT：`grae_3dmot/`
+
+| 文件 | 用途 |
+|---|---|
+| `grae_3dmot/prepare_grae_tracking_sequence.py` | 从本地纳秒时间戳的 nuScenes 风格元数据准备连续检测跟踪序列；BEV 输入复用其 V2 准备器；见 [检测跟踪](../docs/DETECTION_TRACKING.md) |
+| `grae_3dmot/benchmark_grae_3dmot.py` | 真实序列或构造输入的 Update 计时；见 [Benchmark](../docs/BENCHMARK.md#grae-3dmot) |
+| `grae_3dmot/grae_3dmot_benchmark.cpp` | 对应 C++ Benchmark 目标，观察实际 N/M |
+| `grae_3dmot/grae_3dmot_module_probe.cpp`、`grae_3dmot/grae_3dmot_tracking_probe.cpp` | 同一 C++ 模块诊断程序的实现，构建为 `grae_3dmot_module_probe` |
+
+GRAE 部署使用已有 Engine 与配置，见 [GRAE](../docs/GRAE_3DMOT.md)。
+
+## 公共工具
+
+| 文件或目录 | 用途 |
+|---|---|
+| `benchmark_common.py` | 三种算法共享的 Benchmark 参数及报告辅助，不是独立 CLI |
+| `compare_detections.py` | 已保存检测结果的逐帧关联和几何/分数误差分析，不执行模型，不是 mAP/MOT 指标 |
+| `install_common.sh` | 根目录两种平台安装入口的共享实现 |
+| `perception_version.cpp` | 正式安装的 `perception-sdk-version --version` |
+| `tensorrt_model.py` | 通用 Engine environment/build/inspect/validate 工具；见 [TensorRT 工具](../docs/TENSORRT_TOOLS.md) |
+| `trt_toolkit/` | 通用 TensorRT CLI 内部 Python 实现包 |
+| `spconv_probe/` | 独立 libspconv/ONNX 加载诊断工程，不依赖完整 SDK，不执行数值推理 |
+
+Python CLI 可通过 `--help` 查看参数。C++ 诊断程序在对应后端启用且 `BUILD_TESTING` 或 `PERCEPTION_BUILD_EXAMPLES` 至少一项开启时构建；生产构建关闭两项，不安装开发诊断程序。测试和验证边界见 [构建](../docs/BUILD_AND_RUN.md)、[VALIDATION](../docs/VALIDATION.md)。
