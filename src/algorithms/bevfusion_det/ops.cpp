@@ -230,7 +230,7 @@ DetectionResult Decode(const std::map<std::string,std::vector<float>>& p,const B
         for(float v:it->second)Require(std::isfinite(v),"Nonfinite prediction",ErrorCode::InferenceFailed);
     }
     auto get=[&](const std::string& n,int c,int q){return p.at(n).at(c*s.queries+q);};
-    const Mat4 t=Transform(cfg.T_ego_from_lidar);float yaw_offset=std::atan2(t(1,0),t(0,0));
+    const Mat4 t=Transform(cfg.T_ego_from_point_cloud);float yaw_offset=std::atan2(t(1,0),t(0,0));
     DetectionResult out;out.header=header;out.header.frame_id=cfg.ego_frame_id;
     for(int q=0;q<s.queries;++q) {
         Detection d;d.class_id=0;d.score=get("score",0,q);

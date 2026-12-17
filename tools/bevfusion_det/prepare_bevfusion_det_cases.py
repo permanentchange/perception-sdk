@@ -52,8 +52,8 @@ def main():
             if entry['role'] in sources: raise ValueError('Duplicate source role')
             sources[entry['role']]=safe(directory,entry['file'])
         config = dict(model_config=str(root / 'model.yaml'), device_id=args.device,
-                      model_frame_id='lidar', ego_frame_id='ego', score_threshold=args.score_threshold,
-                      T_ego_from_lidar=[0, 0, 0, 1, 0, 0, 0],
+                      point_cloud_frame_id='lidar', ego_frame_id='ego', score_threshold=args.score_threshold,
+                      T_ego_from_point_cloud=[0, 0, 0, 1, 0, 0, 0],
                       disabled_camera_ids=[], cameras=[],
                       diagnostic_directory=str((args.output_dir / case['id']).resolve()))
         frame = dict(points=str(sources['points']), images=[], timestamp_ns=0)

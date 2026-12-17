@@ -59,6 +59,8 @@ class V2ContractTest(unittest.TestCase):
             cmd=[sys.executable,str(tool),'--package',str(package),'--output-dir',str(root/'out')]
             subprocess.run(cmd,check=True,capture_output=True)
             config=yaml.safe_load((root/'out/test.config.yaml').read_text());self.assertEqual(config['disabled_camera_ids'],['right'])
+            self.assertEqual(config['point_cloud_frame_id'], 'lidar')
+            self.assertEqual(config['T_ego_from_point_cloud'], [0, 0, 0, 1, 0, 0, 0])
             frame=yaml.safe_load((root/'out/test.frame.yaml').read_text());self.assertTrue(frame['images'][0]['file'].endswith('original.png'))
             metadata['original_sources'][1]['file']='../../../escape.png';(root/'escape.png').write_bytes(b'x')
             (case/'case.json').write_text(json.dumps(metadata));cmd[-1]=str(root/'bad')

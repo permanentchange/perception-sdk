@@ -18,6 +18,7 @@ import math
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from pathlib import Path
@@ -28,6 +29,11 @@ import yaml
 
 from PIL import Image, ImageDraw
 
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from bevfusion_det.bevfusion_det_contract import read_yaml, validate_runtime_frames
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -35,11 +41,6 @@ EXECUTABLE_NAME = "bevfusion_det_demo"
 
 DEFAULT_RANGE_M = 20.0
 DEFAULT_IMAGE_SIZE = 1200
-
-
-def read_yaml(path):
-    with Path(path).open("r", encoding="utf-8") as f:
-        return yaml.safe_load(f)
 
 
 def write_yaml(path, data):
@@ -115,12 +116,12 @@ def load_jobs(input_dir):
 
 
 def transform_points(points, pose):
-    """Transform model-frame XYZ points into Ego FLU coordinates."""
+    """Transform input point-cloud XYZ into Ego FLU coordinates."""
 
     pose = np.asarray(pose, dtype=np.float64)
 
     if pose.shape != (7,) or not np.isfinite(pose).all():
-        raise ValueError("Invalid T_ego_from_lidar.")
+        raise ValueError("Invalid T_ego_from_point_cloud.")
 
     translation = pose[:3]
     quaternion = pose[3:]
@@ -535,6 +536,7 @@ def main():
         raise FileNotFoundError(input_dir)
 
     config = read_yaml(input_dir / "runtime.yaml")
+    validate_runtime_frames(config)
     frames = load_jobs(input_dir)
 
     saved_threshold = float(
@@ -671,7 +673,7 @@ def main():
             frames[frame_id]["points"],
             detections,
             classes,
-            config["T_ego_from_lidar"],
+            config["T_ego_from_point_cloud"],
             args.range_m,
             title,
             target,

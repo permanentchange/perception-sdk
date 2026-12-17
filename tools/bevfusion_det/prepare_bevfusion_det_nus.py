@@ -19,7 +19,7 @@ import yaml
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from bevfusion_det.bevfusion_det_contract import read_yaml, validate_contract
+from bevfusion_det.bevfusion_det_contract import read_yaml, validate_contract, validate_runtime_frames
 from bevfusion_det.prepare_bevfusion_det_xtreme1 import read_pcd
 
 # BF1111's confirmed slot order for the local Recording camera layout.
@@ -140,6 +140,7 @@ def prepare(args):
     runtime_path = args.runtime.resolve(strict=True)
     runtime = read_yaml(runtime_path)
     require(isinstance(runtime, dict), "runtime.yaml: expected mapping")
+    validate_runtime_frames(runtime)
     model = (args.model_config.resolve() if args.model_config else
              (runtime_path.parent / runtime["model_config"]).resolve())
     slots = validate_contract(read_yaml(model), deployment=True)["model_spec"]["camera_slots"]
@@ -156,11 +157,8 @@ def prepare(args):
             and len(set(directories.values())) == len(directories), "Invalid sensor directories")
 
     runtime["model_config"] = str(model)
-    # The prior local Recording's PCD is already Ego-aligned. Never apply a
-    # calibrated_sensor LiDAR transform a second time.
-    require(runtime.get("model_frame_id") == runtime.get("ego_frame_id") == "ego"
-            and runtime.get("T_ego_from_lidar") == [0, 0, 0, 1, 0, 0, 0],
-            "Expected Ego-frame PCD and identity T_ego_from_lidar in runtime.yaml")
+    # XYZ stays in the declared point-cloud frame. The SDK uses the confirmed
+    # T_ego_from_point_cloud for camera geometry and output boxes, not input XYZ.
     tolerance = integer(runtime.get("max_time_delta_ns", 0), "max_time_delta_ns")
     runtime["max_time_delta_ns"] = tolerance
     if args.device is not None:

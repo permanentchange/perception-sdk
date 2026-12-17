@@ -117,10 +117,17 @@ Model LoadModel(const std::string& path) {
 }
 BEVFusionDetConfig ReadConfig(const std::string& path) {
     auto n=Read(path);BEVFusionDetConfig c;
+    Require(!n["model_frame_id"]&&!n["T_ego_from_lidar"],
+            "Legacy frame fields: model_frame_id -> point_cloud_frame_id, T_ego_from_lidar -> T_ego_from_point_cloud; "
+            "migrate explicitly: python3 tools/bevfusion_det/migrate_bevfusion_det_runtime.py --runtime OLD --output NEW",
+            ErrorCode::InvalidConfig);
+    Require(n["point_cloud_frame_id"]&&n["ego_frame_id"]&&n["T_ego_from_point_cloud"],
+            "Required frame fields: point_cloud_frame_id, ego_frame_id, T_ego_from_point_cloud",ErrorCode::InvalidConfig);
     auto base=fs::absolute(fs::path(path)).parent_path();auto p=fs::path(n["model_config"].as<std::string>());c.model_config_path=(p.is_absolute()?p:base/p).lexically_normal().string();
     if(n["device_id"])c.device_id=n["device_id"].as<int>();
-    c.model_frame_id=n["model_frame_id"].as<std::string>();c.ego_frame_id=n["ego_frame_id"].as<std::string>();
-    c.T_ego_from_lidar=Pose(n["T_ego_from_lidar"]);
+    c.point_cloud_frame_id=n["point_cloud_frame_id"].as<std::string>();c.ego_frame_id=n["ego_frame_id"].as<std::string>();
+    Require(!c.point_cloud_frame_id.empty()&&!c.ego_frame_id.empty(),"Frame IDs must be nonempty",ErrorCode::InvalidConfig);
+    c.T_ego_from_point_cloud=Pose(n["T_ego_from_point_cloud"]);
     if(n["disabled_camera_ids"])c.disabled_camera_ids=n["disabled_camera_ids"].as<std::vector<std::string>>();
     if(n["max_time_delta_ns"])c.max_time_delta_ns=n["max_time_delta_ns"].as<std::int64_t>();
     if(n["score_threshold"])c.score_threshold=n["score_threshold"].as<float>();
@@ -166,11 +173,11 @@ BEVFusionDetConfig ReadConfig(const std::string& path) {
     }return c;
 }
 void ValidateConfig(const BEVFusionDetConfig& c,const Model& m) {
-    Require(c.device_id>=0 && !c.model_frame_id.empty()&&!c.ego_frame_id.empty()&&c.max_time_delta_ns>=0,"Invalid device/frame/time config",ErrorCode::InvalidConfig);
+    Require(c.device_id>=0 && !c.point_cloud_frame_id.empty()&&!c.ego_frame_id.empty()&&c.max_time_delta_ns>=0,"Invalid device/frame/time config",ErrorCode::InvalidConfig);
     Require(std::isfinite(c.score_threshold)&&c.score_threshold>=0.0f&&c.score_threshold<=1.0f,
             "score_threshold must be finite and in [0,1]",ErrorCode::InvalidConfig);
-    Mat4 t=Transform(c.T_ego_from_lidar);
-    Require(std::abs(t(2,0))<1e-5 && std::abs(t(2,1))<1e-5 && std::abs(t(0,2))<1e-5 && std::abs(t(1,2))<1e-5 && t(2,2)>.99999,"LiDAR to ego must preserve upright boxes",ErrorCode::InvalidConfig);
+    Mat4 t=Transform(c.T_ego_from_point_cloud);
+    Require(std::abs(t(2,0))<1e-5 && std::abs(t(2,1))<1e-5 && std::abs(t(0,2))<1e-5 && std::abs(t(1,2))<1e-5 && t(2,2)>.99999,"T_ego_from_point_cloud must preserve upright boxes",ErrorCode::InvalidConfig);
     std::set<std::string> disabled,cal;
     for(auto id:c.disabled_camera_ids) Require(std::find(m.slots.begin(),m.slots.end(),id)!=m.slots.end() && disabled.insert(id).second,"Unknown/duplicate disabled camera",ErrorCode::InvalidConfig);
     Require(disabled.size()<m.slots.size(),"At least one camera required",ErrorCode::InvalidConfig);

@@ -10,6 +10,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from benchmark_common import add_arguments, execute, prepare_run
+from bevfusion_det.bevfusion_det_contract import read_yaml, validate_runtime_frames
 
 
 def main(argv=None):
@@ -23,7 +24,8 @@ def main(argv=None):
     if not math.isfinite(args.score_threshold) or not 0 <= args.score_threshold <= 1:
         parser.error("--score-threshold must be finite and in [0,1]")
     prepared = args.prepared_dir.resolve()
-    config = yaml.safe_load((prepared / "runtime.yaml").read_text())
+    config = read_yaml(prepared / "runtime.yaml")
+    validate_runtime_frames(config)
     jobs = yaml.safe_load((prepared / "jobs.yaml").read_text())
     if not isinstance(jobs, list) or not jobs:
         parser.error("Expected nonempty prepared jobs sequence")

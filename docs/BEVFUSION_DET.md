@@ -58,33 +58,58 @@ BF_MODEL="$BF_OUT/fp16"
 |---|---|
 | model_config | V2 部署 manifest；相对 runtime YAML 或绝对路径 |
 | device_id | 进程可见的 CUDA Device ID，非负 |
-| model_frame_id / ego_frame_id | 原始点云坐标系 / 公共结果与 Context 的 Ego FLU 坐标系 |
-| T_ego_from_lidar | [tx,ty,tz,qw,qx,qy,qz]，m、单位四元数；保持 upright Z |
+| point_cloud_frame_id | 输入点云坐标系名称；与 PointCloudView.header.frame_id 一致 |
+| ego_frame_id | Context 和公共检测结果的 Ego FLU 坐标系名称 |
+| T_ego_from_point_cloud | 输入点云坐标 → Ego；[tx,ty,tz,qw,qx,qy,qz]，m、单位四元数；保持 upright Z |
 | max_time_delta_ns | 非负 int64；各传感器实际时刻与 Context 的最大差 |
 | cameras | 每路相机独立配置实际 source、标定、preprocessing；所有启用槽必须有配置 |
 | disabled_camera_ids | 模型已声明槽位；至少保留一个相机，禁用槽按模型 mask 处理 |
 | score_threshold | 最终分数门槛 [0,1]，默认 0.3；0 仅关闭最终过滤 |
 | diagnostic_directory | 可选中间张量输出目录；不要用于性能测量 |
 
-`FrameBundle` 点云须已在 model_frame_id，采用 Host/HostPinned 布局，包含 Float32 x、y、z、intensity、has_intensity（末项为 0 或 1）；point_count>0、stride 20..4096 字节，容量遵循 model_spec 与实现上限。图像支持 Host/HostPinned RGB8、合法 row stride，按 camera_id 匹配槽位；不支持 BGR/NV12/Device 图像。启用槽缺失为输入错误。统一参考时刻、同步、点云去畸变/运动补偿由上游负责；不接受非空 camera_alignments。具体契约见 [DATA_SPEC](DATA_SPEC.md)。
+`FrameBundle` 点云须已在 point_cloud_frame_id，采用 Host/HostPinned 布局，包含 Float32 x、y、z、intensity、has_intensity（末项为 0 或 1）；point_count>0、stride 20..4096 字节，容量遵循 model_spec 与实现上限。图像支持 Host/HostPinned RGB8、合法 row stride，按 camera_id 匹配槽位；不支持 BGR/NV12/Device 图像。启用槽缺失为输入错误。统一参考时刻、同步、点云去畸变/运动补偿由上游负责；不接受非空 camera_alignments。具体契约见 [DATA_SPEC](DATA_SPEC.md)。
+
+### 点云坐标和输出坐标
+
+两个 frame ID 用于标识与匹配，可以使用应用自定义名称。改名不改变 XYZ；输入必须已经符合模型训练时的轴向与原点，模型范围、网格和解码参数均在输入点云坐标系表达。Context 的 frame ID 必须匹配 ego_frame_id；成功输出沿用 Context Header，并以 Ego 表达检测框。
+
+点云已在 Ego 时，例如自车坐标系名为 vehicle：
+
+~~~yaml
+point_cloud_frame_id: vehicle
+ego_frame_id: vehicle
+T_ego_from_point_cloud: [0, 0, 0, 1, 0, 0, 0]
+~~~
+
+点云使用独立坐标系时，填写实测的平移与 Yaw 外参。下面仅演示字段形式和变换方向：
+
+~~~yaml
+point_cloud_frame_id: lidar
+ego_frame_id: vehicle
+T_ego_from_point_cloud: [1.0, 0.0, 0.5, 1, 0, 0, 0]
+~~~
+
+SDK 不先把点云转换到 Ego 再送入模型。它使用 `p_ego = T_ego_from_point_cloud * p_point_cloud` 转换最终框中心与朝向；常规相机标定通过 `T_point_cloud_from_camera = inverse(T_ego_from_point_cloud) * T_ego_from_camera` 进入点云坐标系。BEV 可视化使用同一外参转换点云后叠加已经在 Ego 的检测框。
 
 ### 相机标定与在线鱼眼矫正
 
 - `source`：实际 RGB8 输入宽高、`model: pinhole` 或 `opencv_fisheye`、原始内参，鱼眼另提供 D；`T_ego_from_camera` 是光学坐标到 Ego 的变换。
 - `preprocessing.undistort`：鱼眼必需，指定逻辑矫正宽高、显式 K′ 或 `balance`（[0,1]）与可选正值 `fov_scale`；两种内参来源互斥。矫正旋转为单位矩阵。已矫正针孔输入省略此项。
 - `crop`：逻辑矫正坐标系中的 left/top/width/height，可省略（全幅）；`resize`：明确目标宽高、bilinear、可选 antialias（默认 true）；`normalize`：RGB8 单位 mean/std。
-- 冻结针孔参考资产可在同一相机条目下使用 `native_calibration` 三个原生 row-major Float32 矩阵（cam2img、cam2lidar、lidar2img），不再重复填写 source.intrinsic 和外参。
+- 冻结针孔参考资产可在同一相机条目下使用 `native_calibration` 三个原生 row-major Float32 矩阵（cam2img、cam2lidar、lidar2img），不再重复填写 source.intrinsic 和外参。这里的 lidar 指输入点云坐标系；矩阵名称沿用模型资产契约。
 - 初始化计算 K′、Crop/Resize augmentation、稀疏深度/Frustum/Pooling 几何及最终输出采样表。GPU 直接以加权双线性重采样、一次 RGB8 舍入、Float32 Normalize 输出 CHW；不生成逻辑中间图像。几何保留模型原 augmentation 约定，采样使用半像素中心。抗混叠按原图局部覆盖自适应选点，超过实现资源预算拒绝而非静默减采样。
 - 配置改变须重新创建实例。目标尺寸必须与模型/Engine 输入一致；`model.yaml` 不决定预处理策略。
 
-已部署的 V2 资产可直接使用，旧 runtime 通过以下离线命令迁移（保留已确认的 K′、Crop 和 Normalize）：
+已有合规 V2 模型资产无需重建。旧 runtime 的坐标字段和旧相机结构通过以下离线命令迁移；运行时拒绝旧字段及新旧混用：
 
 ~~~bash
 python3 tools/bevfusion_det/migrate_bevfusion_det_runtime.py \
-  --runtime old/runtime.yaml --output runtime.fused.yaml
+  --runtime old/runtime.yaml --output runtime.current.yaml
 ~~~
 
-直接重采样与原多阶段 Bicubic 数值不同，迁移后需重新验收检测精度。
+迁移仅将 model_frame_id 改名为 point_cloud_frame_id、T_ego_from_lidar 改名为 T_ego_from_point_cloud，保留坐标名称与外参数值，不把 lidar 自动改成 ego。新版 cameras/source/preprocessing 原样保留；旧相机结构按已有规则展开已确认的 K′、Crop 和 Normalize。工具不覆盖输入和已有输出，也不核实标定是否属于当前 Recording。新版相机结构仅做字段改名时不需要读取模型资产；旧相机结构仍需模型中的旧预处理元数据。
+
+公共 C++ 成员采用相同新名称，消费者需更新源码并使用匹配的头文件与库重新编译。仅改坐标字段名称不改变推理数值；若同时迁移旧相机预处理，直接重采样与原多阶段 Bicubic 数值不同，需重新验收检测精度。
 
 ## 4. 数据准备和推理
 
@@ -99,7 +124,7 @@ BF_PREPARED="$BF_OUT/xtreme1-prepared"
   --output-dir "$BF_PREPARED" --device "$DEVICE" --score-threshold 0.3
 ~~~
 
-适用同时间戳命名的 PCD/JPEG/相机标定 JSON。新部署 manifest 使用 `--preprocess-config runtime.yaml` 提供各槽的 preprocessing；旧 manifest 仅在离线数据准备时可展开原训练规则。相机槽不同时提供 `--slot-map`（模型槽 → Xtreme1 camera_image_N）。生成的单位 T_ego_from_lidar 仅用于模型坐标与 Ego 等价的烟测；真实部署需核对坐标与标定。
+适用同时间戳命名的 PCD/JPEG/相机标定 JSON。新部署 manifest 使用 `--preprocess-config runtime.yaml` 提供各槽的 preprocessing；旧 manifest 仅在离线数据准备时可展开原训练规则。相机槽不同时提供 `--slot-map`（模型槽 → Xtreme1 camera_image_N）。生成的单位 T_ego_from_point_cloud 仅用于模型坐标与 Ego 等价的烟测；真实部署需核对坐标与标定。
 
 ### 本地 nuScenes 风格 Recording
 
@@ -114,7 +139,7 @@ BF_PREPARED="$BF_OUT/recording-prepared"
   --output-dir "$BF_PREPARED" --device "$DEVICE" --score-threshold 0.3
 ~~~
 
-使用 Recording 本身已确认的 runtime 标定。点云必须已经位于 Ego，两个 frame_id 均为 ego、T_ego_from_lidar 为单位变换；工具复用 PCD 解析器（剔除非有限 XYZ），不重复变换、范围过滤或下采样，不处理 EgoPose。鱼眼 JPEG/PNG 原样供 SDK。
+使用 [runtime 模板](../models/bevfusion_det/runtime.example.yaml) 和 Recording 本身已确认的标定。点云可以已在 Ego，也可以使用独立坐标系；两个 frame ID 不要求同名或固定为 ego，T_ego_from_point_cloud 必须为合法的平移与 Yaw 变换。工具复用 PCD 解析器（剔除非有限 XYZ），有效 XYZ 原样输出，不应用外参、范围过滤或下采样，不处理 EgoPose。SDK 根据 runtime 计算相机几何和 Ego 检测输出。工具不从 PCD VIEWPOINT 或缺失的 LiDAR 标定推断外参，鱼眼 JPEG/PNG 原样供 SDK。
 
 默认 BF1111 槽位 0–4 对应 CAM_BACK、CAM_FRONT、CAM_FRONT_EXT、CAM_LEFT、CAM_RIGHT。其他布局使用 `--slot-map`（模型槽 → 物理目录）及匹配 runtime；文件引用有歧义可提供 `--sensor-map`（物理目录 → sensor token）。默认全部 Sample；`--start`、`--count` 选择连续子序列，`--expected-frames` 可核对总数。另输出 `camera_slot_map.yaml` 和前最多 20 帧的 `jobs_smoke.yaml`。
 

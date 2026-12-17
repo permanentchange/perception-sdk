@@ -124,8 +124,8 @@ public:
             profiling::CpuStage cpu("input_validation");
             auto aligned=[&](std::int64_t t){return std::abs(static_cast<long double>(t)-frame.context.header.timestamp_ns)<=config.max_time_delta_ns;};
             Require(frame.context.header.timestamp_ns>=0 && frame.point_cloud.header.timestamp_ns>=0 && aligned(frame.point_cloud.header.timestamp_ns),"Point timestamp mismatch");
-            Require(frame.point_cloud.header.frame_id==config.model_frame_id,"Point frame must equal configured model frame");
-            Require(frame.context.header.frame_id==config.ego_frame_id,"Context frame must equal output ego frame");
+            Require(frame.point_cloud.header.frame_id==config.point_cloud_frame_id,"Point cloud header.frame_id must equal point_cloud_frame_id");
+            Require(frame.context.header.frame_id==config.ego_frame_id,"Context header.frame_id must equal ego_frame_id");
             Require(frame.context.camera_alignments.empty(),"Per-frame camera alignment is unsupported; supply synchronized reference-frame calibration");
             std::vector<const ImageView*> images(s.views,nullptr);
             for(const auto& im:frame.images) {

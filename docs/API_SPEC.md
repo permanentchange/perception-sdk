@@ -26,7 +26,9 @@ Status ITracker::Reset();
 
 CenterPointVoxelConfig公开model_config_path、device_id、ego_frame_id、optional score_threshold。路径指向算法manifest，部署YAML中的相对路径相对于部署YAML，直接构造相对路径相对于进程工作目录；manifest资产相对于manifest目录。score_threshold仅覆盖最终分数阈值，不覆盖解码和逐类阈值。不支持的旧manifest需显式转换，不能猜字段。
 
-BEVFusionDetConfig 持有 model_config_path、device_id、model_frame_id、ego_frame_id、T_ego_from_lidar、每路相机独立的 source、标定和 preprocessing（可选逻辑矫正、Crop、Resize、Normalize）、禁用相机 ID、max_time_delta_ns、score_threshold（默认 0.3，仅最终过滤）及可选诊断目录。部署 YAML 的 model_config 指向 BEVFusionDet 部署 manifest；相机槽、类别、Query、图外参数均由模型声明，Engine 端口由运行时核对。仅接受符合 [BEVFusionDet 契约](BEVFUSION_DET.md) 的输入。
+BEVFusionDetConfig 持有 model_config_path、device_id、point_cloud_frame_id、ego_frame_id、T_ego_from_point_cloud、每路相机独立的 source、标定和 preprocessing（可选逻辑矫正、Crop、Resize、Normalize）、禁用相机 ID、max_time_delta_ns、score_threshold（默认 0.3，仅最终过滤）及可选诊断目录。部署 YAML 的 model_config 指向 BEVFusionDet 部署 manifest；相机槽、类别、Query、图外参数均由模型声明，Engine 端口由运行时核对。仅接受符合 [BEVFusionDet 契约](BEVFUSION_DET.md) 的输入。
+
+point_cloud_frame_id 匹配点云 Header，ego_frame_id 匹配 Context 和公共输出 Header；两者是坐标名称，不触发数据转换。T_ego_from_point_cloud 用于输入点云坐标到 Ego 的实际几何变换。公共成员及 YAML 已统一使用这组名称；旧坐标字段仅支持显式离线迁移，加载失败保留原配置。消费者需更新旧成员访问并使用匹配的头文件与库重新编译，迁移说明见 [BEVFusionDet](BEVFUSION_DET.md#3-runtime-配置和输入)。
 
 BEVFusionConfig 另有固定 cameras 与 occupancy_memory_type；GRAETrackerConfig 持有输入 Object 类别表及可选 class_mapping，属于 GRAE 专属部署参数，见 [GRAE](GRAE_3DMOT.md)。模型固有输入输出、权重、预处理、网格及模型固有类别规则在模型 manifest；设备、安装标定、输出位置、已明确支持的阈值属于部署参数。按真实需求增加强类型字段，不设计动态配置字典。
 

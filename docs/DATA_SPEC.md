@@ -24,7 +24,9 @@ Detection/Tracking 的可选 `Vector2f velocity` 是相对连续固定参考系�
 
 ## 3. 点云
 
-上游负责点云拼接、去畸变与运动补偿。CenterPointVoxel 使用 Ego(t0) 点云；BEVFusionDet 的点云须位于配置的 `model_frame_id`（默认 lidar），其 Context 位于 `ego_frame_id`。`PointCloudView` 包含 BufferView、point_count、point_stride、fields、FrameHeader。连续交错 AoS、允许填充和字段重排。字段为 name/scalar_type/offset_bytes；ASCII小写标识符 `[a-z][a-z0-9_]*`，名称唯一，字节区间不重叠。
+上游负责点云拼接、去畸变与运动补偿。CenterPointVoxel 使用 Ego(t0) 点云；BEVFusionDet 的点云须位于配置的 `point_cloud_frame_id`（默认 lidar），其 Context 位于 `ego_frame_id`。`PointCloudView` 包含 BufferView、point_count、point_stride、fields、FrameHeader。连续交错 AoS、允许填充和字段重排。字段为 name/scalar_type/offset_bytes；ASCII小写标识符 `[a-z][a-z0-9_]*`，名称唯一，字节区间不重叠。
+
+BEVFusionDet 的两个 frame ID 是非空坐标标识，不固定为 lidar/ego；修改名称不转换数值。输入 XYZ 必须符合模型训练坐标约定；`T_ego_from_point_cloud` 描述输入点云坐标到 Ego 的平移与 Yaw，用于相机几何及检测输出转换，不会预先作用于模型输入点云。点云已在 Ego 时，填写相同名称和单位变换。
 
 XYZ 必需且为 Float32/m。Intensity、Time、Ring、has_intensity 等由模型明确要求，不根据通道数猜测。若使用 time，表示相对 t0 的秒偏移，不触发再次补偿。不同模型的强度范围及预处理约定必须单独确认。
 

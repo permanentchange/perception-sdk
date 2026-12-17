@@ -1,0 +1,294 @@
+# Raw fisheye input for Recording 80e4d4d8092b4cff90207f8bd8d20812.
+# Rectification follows the current DataCollectDAG rule: source resolution, K'=K.
+# Crop/resize/normalize follow the BF1111 model; historical training equivalence is not verified.
+model_config: /home/zhouxiufeng/workspace/openmmlab/perception-sdk/test_outputs/bevfusion_det/fp16_engines/model.yaml
+device_id: 0
+point_cloud_frame_id: ego
+ego_frame_id: ego
+T_ego_from_point_cloud:
+- 0
+- 0
+- 0
+- 1
+- 0
+- 0
+- 0
+max_time_delta_ns: 0
+disabled_camera_ids: []
+score_threshold: 0.3
+cameras:
+- id: CAM_BACK
+  T_ego_from_camera:
+  - -0.5490848703504251
+  - -0.0877401800032944
+  - 1.6252902423526483
+  - 0.28002603336735615
+  - -0.6366651706068839
+  - -0.6577352772905226
+  - 0.28918365475975866
+  source:
+    model: opencv_fisheye
+    width: 640
+    height: 360
+    intrinsic:
+    - 174.59386685666666
+    - 173.15254922333332
+    - 319.7615108933333
+    - 183.30406830333334
+    distortion:
+    - 0.09493987
+    - -0.01803719
+    - -0.00167727
+    - 4.72e-06
+  preprocessing:
+    undistort:
+      width: 640
+      height: 360
+      intrinsic:
+      - 174.59386685666666
+      - 173.15254922333332
+      - 319.7615108933333
+      - 183.30406830333334
+      border_rgb:
+      - 0
+      - 0
+      - 0
+    crop:
+      left: 32
+      top: 12
+      width: 576
+      height: 336
+    resize:
+      width: 384
+      height: 224
+      interpolation: bilinear
+      antialias: true
+    normalize:
+      mean:
+      - 123.675
+      - 116.28
+      - 103.53
+      std:
+      - 58.395
+      - 57.12
+      - 57.375
+- id: CAM_FRONT
+  T_ego_from_camera:
+  - 1.4816400251459885
+  - -0.006528678070698032
+  - 1.5033403577272686
+  - 0.25419584652842164
+  - -0.6655768530548061
+  - 0.6421421112110863
+  - -0.28292301655172775
+  source:
+    model: opencv_fisheye
+    width: 640
+    height: 360
+    intrinsic:
+    - 174.23521611333334
+    - 172.77770007666666
+    - 326.6052288533333
+    - 183.5593516
+    distortion:
+    - 0.09874519
+    - -0.01484616
+    - -0.00466396
+    - 0.0008377
+  preprocessing:
+    undistort:
+      width: 640
+      height: 360
+      intrinsic:
+      - 174.23521611333334
+      - 172.77770007666666
+      - 326.6052288533333
+      - 183.5593516
+      border_rgb:
+      - 0
+      - 0
+      - 0
+    crop:
+      left: 32
+      top: 12
+      width: 576
+      height: 336
+    resize:
+      width: 384
+      height: 224
+      interpolation: bilinear
+      antialias: true
+    normalize:
+      mean:
+      - 123.675
+      - 116.28
+      - 103.53
+      std:
+      - 58.395
+      - 57.12
+      - 57.375
+- id: CAM_FRONT_EXT
+  T_ego_from_camera:
+  - 1.4884082015214277
+  - 0.019801132781387183
+  - 1.4801313316508506
+  - 0.39445724992305464
+  - -0.5770239458071067
+  - 0.5730284363455331
+  - -0.42788462824426343
+  source:
+    model: opencv_fisheye
+    width: 960
+    height: 768
+    intrinsic:
+    - 510.29958286
+    - 506.24438022
+    - 478.08222699
+    - 390.93581324
+    distortion:
+    - -0.07477687
+    - 0.01058999
+    - -0.02270961
+    - 0.00734029
+  preprocessing:
+    undistort:
+      width: 960
+      height: 768
+      intrinsic:
+      - 510.29958286
+      - 506.24438022
+      - 478.08222699
+      - 390.93581324
+      border_rgb:
+      - 0
+      - 0
+      - 0
+    crop:
+      left: 0
+      top: 0
+      width: 960
+      height: 560
+    resize:
+      width: 384
+      height: 224
+      interpolation: bilinear
+      antialias: true
+    normalize:
+      mean:
+      - 123.675
+      - 116.28
+      - 103.53
+      std:
+      - 58.395
+      - 57.12
+      - 57.375
+- id: CAM_LEFT
+  T_ego_from_camera:
+  - 0.7257327230026532
+  - 0.8639288133826208
+  - 1.6837595306855098
+  - 0.3612584164507706
+  - -0.9284430396082879
+  - 0.04329506053041921
+  - 0.07490938846414434
+  source:
+    model: opencv_fisheye
+    width: 640
+    height: 360
+    intrinsic:
+    - 172.52789215666667
+    - 171.20859568333333
+    - 320.31855509999997
+    - 180.94302702
+    distortion:
+    - 0.10139787
+    - -0.02497593
+    - 0.00082694
+    - -0.00010939
+  preprocessing:
+    undistort:
+      width: 640
+      height: 360
+      intrinsic:
+      - 172.52789215666667
+      - 171.20859568333333
+      - 320.31855509999997
+      - 180.94302702
+      border_rgb:
+      - 0
+      - 0
+      - 0
+    crop:
+      left: 32
+      top: 12
+      width: 576
+      height: 336
+    resize:
+      width: 384
+      height: 224
+      interpolation: bilinear
+      antialias: true
+    normalize:
+      mean:
+      - 123.675
+      - 116.28
+      - 103.53
+      std:
+      - 58.395
+      - 57.12
+      - 57.375
+- id: CAM_RIGHT
+  T_ego_from_camera:
+  - 0.6043992085941425
+  - -0.750495932847474
+  - 1.6720689775464532
+  - 0.03217886792272701
+  - 0.01873243240643685
+  - -0.9259224870821761
+  - 0.3758738676084141
+  source:
+    model: opencv_fisheye
+    width: 640
+    height: 360
+    intrinsic:
+    - 175.46810733666666
+    - 174.3481877433333
+    - 319.2322813233333
+    - 183.08219648
+    distortion:
+    - 0.08312177
+    - 0.00255294
+    - -0.0186778
+    - 0.00443242
+  preprocessing:
+    undistort:
+      width: 640
+      height: 360
+      intrinsic:
+      - 175.46810733666666
+      - 174.3481877433333
+      - 319.2322813233333
+      - 183.08219648
+      border_rgb:
+      - 0
+      - 0
+      - 0
+    crop:
+      left: 32
+      top: 12
+      width: 576
+      height: 336
+    resize:
+      width: 384
+      height: 224
+      interpolation: bilinear
+      antialias: true
+    normalize:
+      mean:
+      - 123.675
+      - 116.28
+      - 103.53
+      std:
+      - 58.395
+      - 57.12
+      - 57.375

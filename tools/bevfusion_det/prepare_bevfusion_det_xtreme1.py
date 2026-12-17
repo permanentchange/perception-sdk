@@ -206,8 +206,8 @@ def main(argv=None):
     output.mkdir(parents=True, exist_ok=False)
     (output / "points").mkdir()
     runtime = {"model_config": str(model), "device_id": args.device,
-               "model_frame_id": "lidar", "ego_frame_id": "ego",
-               "T_ego_from_lidar": [0, 0, 0, 1, 0, 0, 0],
+               "point_cloud_frame_id": "lidar", "ego_frame_id": "ego",
+               "T_ego_from_point_cloud": [0, 0, 0, 1, 0, 0, 0],
                "max_time_delta_ns": 0, "disabled_camera_ids": [],
                "score_threshold": args.score_threshold,
                "cameras": [native_camera(c,choose_preprocessing(template,c["id"],c["width"],c["height"],manifest["model_spec"])) for c in shared_calib]}

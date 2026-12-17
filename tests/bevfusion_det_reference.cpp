@@ -184,7 +184,8 @@ void TestImagePlans() {
 }
 void TestStaticCameras() {
     std::vector<std::string> slots;BEVFusionDetConfig cfg;
-    cfg.T_ego_from_lidar.translation={.2,-.1,0};
+    cfg.T_ego_from_point_cloud.translation={.2,-.1,0};
+    cfg.T_ego_from_point_cloud.rotation={std::sqrt(.5),0,0,std::sqrt(.5)};
     for(int n=0;n<5;++n) {
         slots.push_back("camera_image_"+std::to_string(n));BEVFusionDetCameraConfig c;
         c.camera_id=slots.back();c.source.width=640;c.source.height=360;c.source.intrinsic={400,410,320,180};c.preprocessing=FixturePreprocessing(640,360,TestSpec());
@@ -192,11 +193,12 @@ void TestStaticCameras() {
     }
     cfg.disabled_camera_ids={slots[4]};cfg.cameras[4].source.intrinsic[0]=std::numeric_limits<double>::quiet_NaN();cfg.cameras[4].source.width=0;
     const auto plan=BuildStaticCameraPlan(cfg,slots);CHECK(plan.mask==std::vector<float>({1,1,1,1,0}));
+    CHECK(std::abs(plan.cameras[0].cam2lidar(0,3)-.1f)<1e-6f&&std::abs(plan.cameras[0].cam2lidar(1,3)-.2f)<1e-6f);
     std::array<Camera,5> expected;
-    const Mat4 lidar_from_ego=Transform(cfg.T_ego_from_lidar).inverse();
+    const Mat4 point_cloud_from_ego=Transform(cfg.T_ego_from_point_cloud).inverse();
     for(int n=0;n<4;++n) {
         const auto& cal=cfg.cameras[n];auto& c=expected[n];c.valid=true;
-        c.cam2lidar=lidar_from_ego*Transform(cal.T_ego_from_camera);
+        c.cam2lidar=point_cloud_from_ego*Transform(cal.T_ego_from_camera);
         c.K(0,0)=cal.source.intrinsic[0];c.K(1,1)=cal.source.intrinsic[1];c.K(0,2)=cal.source.intrinsic[2];c.K(1,2)=cal.source.intrinsic[3];c.lidar2img=c.K*c.cam2lidar.inverse();
         c.aug=MakePreprocessPlan(cal.source.width,cal.source.height).augmentation;
     }

@@ -4,17 +4,18 @@
 
 ## BEVFusionDet：`bevfusion_det/`
 
-只支持 V2 模型契约。已有合规 V2 `model.yaml` 和资产可直接使用，不需要重新构建或转换配置。完整部署及验证步骤见 [BEVFusionDet](../docs/BEVFUSION_DET.md)。
+只支持 V2 模型契约。已有合规 V2 `model.yaml` 和资产可直接使用，无需重建 Engine；旧 runtime 字段或相机结构需显式离线迁移。完整部署及验证步骤见 [BEVFusionDet](../docs/BEVFUSION_DET.md)。
 
 | 文件 | 用途 |
 |---|---|
 | `bevfusion_det/build_bevfusion_det_engines.py` | 从 V2 export.yaml/ONNX 使用目标机 trtexec 构建一套 FP32 或 FP16 Engine 和 model.yaml |
-| `bevfusion_det/bevfusion_det_contract.py` | 内部模型契约校验；不作为独立 CLI |
+| `bevfusion_det/bevfusion_det_contract.py` | 内部模型契约与 runtime 坐标字段校验；不作为独立 CLI |
+| `bevfusion_det/migrate_bevfusion_det_runtime.py` | 显式迁移旧坐标字段和相机结构，输出到新文件；保留已确认的坐标值和新版预处理 |
 | `bevfusion_det/validate_bevfusion_det_runtime.py` | 冻结参考包严格模块及原始输入整链验证；需真实 C++ 程序、NumPy、PyYAML、ONNX Runtime、SciPy |
 | `bevfusion_det/prepare_bevfusion_det_cases.py` | 从冻结参考包准备公共 API 原始 JPEG/PNG/点云输入；NPZ 仅用于标定 |
 | `bevfusion_det/bevfusion_det_module_probe.cpp` | 单模块 C++ 诊断，构建为 `bevfusion_det_module_probe` |
 | `bevfusion_det/prepare_bevfusion_det_xtreme1.py` | 原始 PCD/JPEG/标定 → prepared 输入；槽名不同时显式指定 `--slot-map` |
-| `bevfusion_det/prepare_bevfusion_det_nus.py` | 本地 nuScenes 风格 Recording（纳秒元数据、PCD/JPEG/PNG）→ prepared；复用已确认的 runtime 标定 |
+| `bevfusion_det/prepare_bevfusion_det_nus.py` | 本地 nuScenes 风格 Recording（纳秒元数据、PCD/JPEG/PNG）→ prepared；复用已确认的 runtime 坐标与标定，保持 XYZ |
 | `bevfusion_det/run_bevfusion_det_xtreme1.py` | 批量运行 prepared 输入并输出 BEV 图 |
 | `bevfusion_det/benchmark_bevfusion_det.py` | 复用 prepared 输入，以真实 C++ Demo 测量 Infer；见 [Benchmark](../docs/BENCHMARK.md) |
 

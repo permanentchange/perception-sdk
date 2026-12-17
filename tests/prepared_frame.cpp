@@ -35,7 +35,7 @@ int main() {
         Fixture fixture;WriteJpeg(fixture.root/"camera.jpg");
         const float point[]={1,2,3,4,1};
         {std::ofstream file(fixture.root/"points.bin",std::ios::binary);file.write(reinterpret_cast<const char*>(point),sizeof(point));Check(file.good());}
-        BEVFusionDetConfig config;config.ego_frame_id="vehicle";config.model_frame_id="lidar";
+        BEVFusionDetConfig config;config.ego_frame_id="vehicle";config.point_cloud_frame_id="lidar";
         config.disabled_camera_ids={"disabled"};
         const auto path=fixture.root/"frame.yaml";
         const auto write=[&](bool separate) {

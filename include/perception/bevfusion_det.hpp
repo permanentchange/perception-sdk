@@ -52,13 +52,16 @@ struct BEVFusionDetCameraConfig {
     std::optional<BEVFusionDetCameraCalibration> native_calibration;
 };
 // BEVFusionDet detection only. Host RGB8 images and host Float32 point fields.
-// Input points are already in model_frame_id. No synchronization/deskew is performed.
+// Input XYZ must already match the model's trained coordinate convention.
+// No synchronization/deskew or input point coordinate conversion is performed.
 struct BEVFusionDetConfig {
     std::string model_config_path;
     std::int32_t device_id{0};
-    std::string model_frame_id{"lidar"};
-    std::string ego_frame_id{"ego"};
-    RigidTransform T_ego_from_lidar;
+    std::string point_cloud_frame_id{"lidar"}; // Matches PointCloudView::header.frame_id.
+    std::string ego_frame_id{"ego"}; // Context and DetectionResult frame; Ego FLU.
+    // p_ego = T_ego_from_point_cloud * p_point_cloud; translation + Yaw only.
+    // Frame names identify coordinates; changing a name does not transform data.
+    RigidTransform T_ego_from_point_cloud;
     std::vector<BEVFusionDetCameraConfig> cameras;
     // All model-declared logical slots are retained. Missing enabled cameras are errors.
     std::vector<std::string> disabled_camera_ids;

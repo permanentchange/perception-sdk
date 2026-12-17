@@ -7,11 +7,17 @@ import math
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 import numpy as np
 from PIL import Image, ImageDraw
 import yaml
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from bevfusion_det.bevfusion_det_contract import read_yaml, validate_runtime_frames
 
 SIZE = 1200
 REPO = Path(__file__).resolve().parents[2]
@@ -19,7 +25,7 @@ REPO = Path(__file__).resolve().parents[2]
 
 def draw_bev(points_path, detections, classes, pose, range_m, title, output):
     points = np.fromfile(points_path, dtype="<f4").reshape(-1, 5)[:, :3].astype(float)
-    # Raw points are in LiDAR coordinates; output boxes are in ego coordinates.
+    # Input points use point_cloud_frame_id; output boxes are already in Ego.
     t = np.asarray(pose[:3], dtype=float)
     q = np.asarray(pose[3:], dtype=float)
     q /= np.linalg.norm(q)
@@ -81,7 +87,8 @@ def main(argv=None):
     if not demo.is_file() or not os.access(demo, os.X_OK):
         parser.error(f"Demo executable not found: {demo}")
     jobs_path = prepared / "jobs.yaml"
-    config = yaml.safe_load((prepared / "runtime.yaml").read_text())
+    config = read_yaml(prepared / "runtime.yaml")
+    validate_runtime_frames(config)
     jobs = yaml.safe_load(jobs_path.read_text())
     frames = {}
     for job in jobs:
@@ -127,7 +134,7 @@ def main(argv=None):
         counts = dict(Counter(classes[d["class_id"]] for d in ds))
         title = f"{stamp} | threshold={args.score_threshold:g} | {len(ds)} detections | {row['elapsed_ms']:.2f} ms"
         target = output / f"{stamp}.bev.png"
-        draw_bev(frames[stamp], ds, classes, config["T_ego_from_lidar"], args.range_m, title, target)
+        draw_bev(frames[stamp], ds, classes, config["T_ego_from_point_cloud"], args.range_m, title, target)
         print(f"{title} | {counts}")
         print(f"  {target}")
     print(f"Results: {output}")

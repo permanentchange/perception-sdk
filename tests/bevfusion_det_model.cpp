@@ -32,8 +32,42 @@ onnx::ModelProto Sparse(){
     n=g->add_node();n->set_name("fold");n->set_op_type("Reshape");n->add_input("dense");n->add_output("output");List(n,"dims",{1,4,6,10});return m;
 }
 template<class F>void Reject(F f,ErrorCode code){try{f();}catch(const Failure& e){CHECK(e.code==code);return;}throw std::runtime_error("invalid manifest/topology accepted");}
+void FrameConfig(const fs::path& root) {
+    const auto path=root/"runtime.yaml";
+    YAML::Node runtime;
+    runtime["model_config"]="model.yaml";
+    runtime["point_cloud_frame_id"]="sensor_points";runtime["ego_frame_id"]="vehicle";
+    Values(runtime,"T_ego_from_point_cloud",std::array<double,7>{2,1,.5,std::sqrt(.5),0,0,std::sqrt(.5)});
+    runtime["cameras"]=YAML::Node(YAML::NodeType::Sequence);
+    const auto original=YAML::Clone(runtime);
+    auto write=[&]{std::ofstream f(path);f<<runtime;};
+    write();const auto config=ReadConfig(path.string());
+    CHECK(config.point_cloud_frame_id=="sensor_points"&&config.ego_frame_id=="vehicle");
+    CHECK(config.T_ego_from_point_cloud.translation.x==2&&config.T_ego_from_point_cloud.translation.z==.5);
+    CHECK(config.model_config_path==(root/"model.yaml").string());
+    for(const auto* key:{"point_cloud_frame_id","ego_frame_id","T_ego_from_point_cloud"}) {
+        runtime=YAML::Clone(original);runtime.remove(key);write();
+        Reject([&]{(void)ReadConfig(path.string());},ErrorCode::InvalidConfig);
+    }
+    for(const auto* key:{"point_cloud_frame_id","ego_frame_id"}) {
+        runtime=YAML::Clone(original);runtime[key]="";write();
+        Reject([&]{(void)ReadConfig(path.string());},ErrorCode::InvalidConfig);
+    }
+    for(const auto* legacy:{"model_frame_id","T_ego_from_lidar"}) {
+        runtime=YAML::Clone(original);
+        runtime[legacy]=YAML::Clone(original[std::string(legacy)=="model_frame_id"?"point_cloud_frame_id":"T_ego_from_point_cloud"]);
+        write();Reject([&]{(void)ReadConfig(path.string());},ErrorCode::InvalidConfig);
+    }
+    runtime=YAML::Clone(original);
+    runtime["model_frame_id"]=runtime["point_cloud_frame_id"];runtime.remove("point_cloud_frame_id");
+    runtime["T_ego_from_lidar"]=runtime["T_ego_from_point_cloud"];runtime.remove("T_ego_from_point_cloud");
+    write();Reject([&]{(void)ReadConfig(path.string());},ErrorCode::InvalidConfig);
+    runtime=YAML::Clone(original);write();
+    {std::ofstream f(path,std::ios::app);f<<"\nego_frame_id: duplicate\n";}
+    Reject([&]{(void)ReadConfig(path.string());},ErrorCode::InvalidConfig);
+}
 int main(){const auto root=fs::temp_directory_path()/("bev-v2-contract-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));try{
-    fs::create_directory(root);const auto s=SmallSpec();YAML::Node m;m["kind"]="bevfusion_det";m["deployment_format_version"]=2;m["model_spec"]=Spec(s);Values(m["cameras"],"slots",s.slots);
+    fs::create_directory(root);FrameConfig(root);const auto s=SmallSpec();YAML::Node m;m["kind"]="bevfusion_det";m["deployment_format_version"]=2;m["model_spec"]=Spec(s);Values(m["cameras"],"slots",s.slots);
     for(int i=0;i<s.classes;++i){YAML::Node c;c["id"]=i;c["name"]=s.class_names[i];m["classes"].push_back(c);}
     m["query_inputs"]["features"]="features";m["query_inputs"]["local_scores"]="local_scores";
     for(const auto& graph:ExpectedGraphs(s)){auto g=m["graphs"][graph.first];g["file"]=graph.first+".engine";g["format"]="tensorrt";std::ofstream(root/(graph.first+".engine"))<<"not loaded in parser test";

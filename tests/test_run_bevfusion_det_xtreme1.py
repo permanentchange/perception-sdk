@@ -19,7 +19,9 @@ class RunnerTest(unittest.TestCase):
             prepared = root / "test_outputs/bevfusion_det/prepared"
             prepared.mkdir(parents=True)
             runtime = prepared / "runtime.yaml"
-            original = "model_config: ../../../model.yaml\nscore_threshold: 0.05\nT_ego_from_lidar: [0, 0, 0, 1, 0, 0, 0]\n"
+            original = ("model_config: ../../../model.yaml\nscore_threshold: 0.05\n"
+                        "point_cloud_frame_id: lidar\nego_frame_id: ego\n"
+                        "T_ego_from_point_cloud: [0, 0, 0, 1, 0, 0, 0]\n")
             runtime.write_text(original)
             (prepared / "jobs.yaml").write_text("- {id: '123', phase: xtreme1, frame: 123.frame.yaml}\n")
             (prepared / "123.frame.yaml").write_text("points: cloud.bin\n")

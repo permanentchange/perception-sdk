@@ -162,7 +162,7 @@ perception::FrameBundle OwnedFrame::View(
     FrameBundle frame;
     frame.context.header = {timestamp_ns, sequence, config.ego_frame_id};
     auto& cloud = frame.point_cloud;
-    cloud.header = {lidar_timestamp_ns, sequence, config.model_frame_id};
+    cloud.header = {lidar_timestamp_ns, sequence, config.point_cloud_frame_id};
     cloud.buffer = {xyzih.data(), xyzih.size() * sizeof(float),
                     MemoryType::Host, -1};
     cloud.point_count = xyzih.size() / 5;

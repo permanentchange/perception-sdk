@@ -1,4 +1,4 @@
-"""BEVFusionDet V2 contract. Standalone deployment tools need no training framework."""
+"""BEVFusionDet model/runtime contracts. Deployment tools need no training framework."""
 import hashlib
 import math
 import struct
@@ -30,6 +30,42 @@ def read_yaml(path):
 def _require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+LEGACY_FRAME_KEYS = {
+    "model_frame_id": "point_cloud_frame_id",
+    "T_ego_from_lidar": "T_ego_from_point_cloud",
+}
+
+
+def reject_legacy_frame_keys(runtime):
+    _require(isinstance(runtime, dict), "runtime.yaml: expected mapping")
+    found = [old + " -> " + new for old, new in LEGACY_FRAME_KEYS.items() if old in runtime]
+    _require(not found, "Legacy frame fields: " + ", ".join(found) +
+             "; migrate explicitly: python3 tools/bevfusion_det/migrate_bevfusion_det_runtime.py"
+             " --runtime OLD --output NEW")
+
+
+def validate_runtime_frames(runtime):
+    """Check names and the upright point-cloud -> Ego pose without modifying it."""
+    reject_legacy_frame_keys(runtime)
+    for key in ("point_cloud_frame_id", "ego_frame_id"):
+        _require(isinstance(runtime.get(key), str) and runtime[key], key + " must be a nonempty string")
+    key = "T_ego_from_point_cloud"
+    pose = runtime.get(key)
+    _require(isinstance(pose, list) and len(pose) == 7 and
+             all(type(v) in (int, float) and math.isfinite(v) for v in pose),
+             key + " must be finite [tx,ty,tz,qw,qx,qy,qz]")
+    w, x, y, z = pose[3:]
+    norm = math.hypot(w, x, y, z)
+    _require(math.isfinite(norm) and abs(norm - 1) < 1e-5, key + ": invalid unit quaternion")
+    # Match Transform()/ValidateConfig(): Float32 matrix, no quaternion normalization.
+    for value in pose[:3]:
+        float32(value)
+    cross_z = [float32(2*(x*z-w*y)), float32(2*(y*z+w*x)),
+               float32(2*(x*z+w*y)), float32(2*(y*z-w*x))]
+    _require(all(abs(v) < 1e-5 for v in cross_z) and float32(1-2*(x*x+y*y)) > .99999,
+             key + " must preserve upright boxes (translation + Yaw only)")
 
 
 def checked_product(values):

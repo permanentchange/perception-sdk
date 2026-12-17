@@ -8,12 +8,15 @@ model_config: deployment/model.yaml
 device_id: 0                  # Process-visible CUDA device (after CUDA_VISIBLE_DEVICES).
 score_threshold: 0.3          # Final output confidence [0,1]; 0 disables only this filter.
 
-# Input points are already in model_frame_id, in metres; output boxes are in Ego FLU.
+# Input points are already in point_cloud_frame_id, in metres; output boxes are in Ego FLU.
+# Names identify coordinates; changing them does not transform XYZ. Input axes/origin
+# must match training. p_ego = T_ego_from_point_cloud * p_point_cloud.
 # This example assumes the local Recording's points already use the Ego axes/origin.
-# For actual LiDAR-frame points set model_frame_id: lidar and the measured transform.
-model_frame_id: ego
+# For actual LiDAR-frame points set point_cloud_frame_id: lidar and the measured transform.
+# Applications may use other names, e.g. vehicle for their Ego frame.
+point_cloud_frame_id: ego
 ego_frame_id: ego
-T_ego_from_lidar: [0, 0, 0, 1, 0, 0, 0] # [tx,ty,tz,qw,qx,qy,qz]; preserves upright Z.
+T_ego_from_point_cloud: [0, 0, 0, 1, 0, 0, 0] # [tx,ty,tz,qw,qx,qy,qz]; preserves upright Z.
 max_time_delta_ns: 0          # Nonnegative int64; each sensor vs Context time, in ns.
 disabled_camera_ids: []       # Optional model-declared slot IDs; at least one camera enabled.
 
@@ -56,8 +59,10 @@ cameras: []
 # each a row-major homogeneous Float32 4x4 matrix; still configure preprocessing.
 #
 # Migration: tools/bevfusion_det/migrate_bevfusion_det_runtime.py --runtime OLD --output NEW
-# Existing V2 engines need not be rebuilt. Preprocessing is direct resampling,
-# not pixel-identical to the former multi-stage Bicubic path.
+# Runtime rejects legacy frame keys and mixed names. Migration preserves names,
+# transforms and current camera preprocessing; it does not confirm calibration.
+# Existing V2 engines need not be rebuilt. Migrating old camera preprocessing to
+# direct resampling is not pixel-identical to the former multi-stage Bicubic path.
 # Optional diagnostics. Relative paths resolve against this YAML. New infer_N
 # directory per call reaching network execution; do not reuse occupied directories.
 # Emits intermediate arrays and run metadata; disable for performance measurements.

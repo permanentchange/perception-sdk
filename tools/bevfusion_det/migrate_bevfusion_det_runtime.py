@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline conversion of the former V2 camera runtime configuration."""
+"""Explicit offline migration of BEVFusionDet frame fields and legacy cameras."""
 import argparse
 import math
 from pathlib import Path
@@ -8,7 +8,7 @@ import yaml
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from bevfusion_det.bevfusion_det_contract import read_yaml
+from bevfusion_det.bevfusion_det_contract import LEGACY_FRAME_KEYS, read_yaml, validate_runtime_frames
 
 def legacy_preprocessing(width, height, spec):
     """Expand only the known former V2 training rules, never guess calibration."""
@@ -46,8 +46,45 @@ def choose_preprocessing(template, slot, width, height, spec):
     try: return legacy_preprocessing(width,height,spec)
     except KeyError as e: raise ValueError("Supply --preprocess-config with per-camera preprocessing") from e
 
+
+def migrate_frames(runtime):
+    if not isinstance(runtime, dict):
+        raise ValueError("runtime.yaml: expected mapping")
+    out = dict(runtime)
+    old = set(LEGACY_FRAME_KEYS) & set(out)
+    new = set(LEGACY_FRAME_KEYS.values()) & set(out)
+    if old:
+        if new:
+            raise ValueError("Do not mix legacy and current frame fields, even with equal values")
+        if old != set(LEGACY_FRAME_KEYS):
+            raise ValueError("Expected both legacy frame fields: " + ", ".join(LEGACY_FRAME_KEYS))
+        for previous, current in LEGACY_FRAME_KEYS.items():
+            out[current] = out.pop(previous)
+    validate_runtime_frames(out)
+    return out
+
+
+def current_cameras(runtime):
+    """Recognize the current camera layout without deriving any preprocessing."""
+    cameras = runtime.get("cameras")
+    disabled = runtime.get("disabled_camera_ids", [])
+    return isinstance(cameras, list) and all(
+        isinstance(cam, dict) and isinstance(cam.get("id"), str) and
+        not any(key in cam for key in ("width", "height", "intrinsic")) and
+        ((isinstance(cam.get("source"), dict) and isinstance(cam.get("preprocessing"), dict))
+         or cam["id"] in disabled)
+        for cam in cameras)
+
+
 def migrate(runtime, spec):
-    out=dict(runtime)
+    out = migrate_frames(runtime)
+    if current_cameras(out):
+        if "model_calibrations" in out or "camera_undistortions" in out:
+            raise ValueError("Do not mix current and legacy camera representations")
+        return out
+    if any(isinstance(cam, dict) and ("source" in cam or "preprocessing" in cam)
+           for cam in out.get("cameras", [])):
+        raise ValueError("Incomplete or mixed current/legacy camera configuration")
     native=out.pop("model_calibrations", [])
     cameras=out.pop("cameras", [])
     raw=out.pop("camera_undistortions", [])
@@ -71,12 +108,25 @@ def migrate(runtime, spec):
     out["cameras"]=result
     return out
 
-def main():
+def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--runtime",required=True,type=Path);p.add_argument("--output",required=True,type=Path)
-    a=p.parse_args();runtime=read_yaml(a.runtime)
-    model=(a.runtime.resolve().parent/runtime["model_config"]).resolve()
-    out=migrate(runtime,read_yaml(model)["model_spec"]);out["model_config"]=str(model)
-    if out.get("diagnostic_directory"):out["diagnostic_directory"]=str((a.runtime.resolve().parent/out["diagnostic_directory"]).resolve())
-    with a.output.open("x") as f: yaml.safe_dump(out,f,sort_keys=False)
+    a=p.parse_args(argv)
+    try:
+        if a.output.exists() or a.output.is_symlink():
+            raise ValueError("Output already exists: " + str(a.output))
+        runtime = migrate_frames(read_yaml(a.runtime))
+        model = (a.runtime.resolve().parent / runtime["model_config"]).resolve()
+        # Renaming fields in a current runtime does not need legacy model metadata
+        # or access to the model assets. Only old camera layouts use that metadata.
+        spec = None if current_cameras(runtime) else read_yaml(model)["model_spec"]
+        out = migrate(runtime, spec)
+        out["model_config"] = str(model)
+        if out.get("diagnostic_directory"):
+            out["diagnostic_directory"] = str((a.runtime.resolve().parent / out["diagnostic_directory"]).resolve())
+        serialized = yaml.safe_dump(out, sort_keys=False)
+        with a.output.open("x", encoding="utf-8") as f:
+            f.write(serialized)
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+        p.exit(1, f"Error: {exc}\n")
 if __name__=="__main__": main()

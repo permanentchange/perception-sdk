@@ -83,7 +83,9 @@ class BenchmarkTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             prepared = root / "prepared";prepared.mkdir()
-            original = {"model_config": "model.yaml", "score_threshold": .05, "diagnostic_directory": "dump"}
+            original = {"model_config": "model.yaml", "score_threshold": .05, "diagnostic_directory": "dump",
+                        "point_cloud_frame_id": "lidar", "ego_frame_id": "ego",
+                        "T_ego_from_point_cloud": [0, 0, 0, 1, 0, 0, 0]}
             (prepared / "runtime.yaml").write_text(yaml.safe_dump(original))
             (prepared / "jobs.yaml").write_text(yaml.safe_dump([{"id": str(i), "frame": f"{i}.yaml"} for i in range(2)]))
             with patch.object(benchmark_bevfusion_det, "execute", return_value=None) as execute:

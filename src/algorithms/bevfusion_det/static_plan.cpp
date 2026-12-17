@@ -96,7 +96,7 @@ void FusedImageReference(const ImageView& image,const PreprocessPlan& p,const Fu
 StaticCameraPlan BuildStaticCameraPlan(const BEVFusionDetConfig& config,const std::vector<std::string>& slots,const ModelSpec& s) {
     Check(slots.size()==std::size_t(s.views),"Camera slot count/spec mismatch");
     StaticCameraPlan plan;plan.spec=s;plan.cameras.resize(s.views);plan.preprocess.resize(s.views);plan.sampling.resize(s.views);plan.mask.resize(s.views,0.f);
-    const Mat4 lidar_from_ego=Transform(config.T_ego_from_lidar).inverse();
+    const Mat4 point_cloud_from_ego=Transform(config.T_ego_from_point_cloud).inverse();
     for(std::size_t n=0;n<slots.size();++n) {
         const auto& id=slots[n];if(std::find(config.disabled_camera_ids.begin(),config.disabled_camera_ids.end(),id)!=config.disabled_camera_ids.end())continue;
         auto it=std::find_if(config.cameras.begin(),config.cameras.end(),[&](const auto& a){return a.camera_id==id;});
@@ -125,7 +125,7 @@ StaticCameraPlan BuildStaticCameraPlan(const BEVFusionDetConfig& config,const st
                 auto& m=*a.native_calibration;
                 c.K=Eigen::Map<const RowMat>(m.cam2img.data());c.cam2lidar=Eigen::Map<const RowMat>(m.cam2lidar.data());c.lidar2img=Eigen::Map<const RowMat>(m.lidar2img.data());
             }else{
-                c.cam2lidar=lidar_from_ego*Transform(a.T_ego_from_camera);
+                c.cam2lidar=point_cloud_from_ego*Transform(a.T_ego_from_camera);
                 c.K(0,0)=rect.intrinsic[0];c.K(1,1)=rect.intrinsic[1];c.K(0,2)=rect.intrinsic[2];c.K(1,2)=rect.intrinsic[3];
                 c.lidar2img=c.K*c.cam2lidar.inverse();
             }

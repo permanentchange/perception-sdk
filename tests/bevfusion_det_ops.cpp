@@ -32,7 +32,7 @@ int main(){try{
     c.score_threshold=1.0f;CHECK(Decode(pred,c,h).objects.empty());
     c.score_threshold=0.0f;CHECK(Decode(pred,c,h).objects.size()==200);
     pred["height"][0]=4; // Restore original spatial-range test.
-    c.T_ego_from_lidar.translation={100,0,0};auto translated=Decode(pred,c,h);CHECK(translated.objects.size()==199&&translated.objects[0].box.center.x==92);
+    c.T_ego_from_point_cloud.translation={100,0,0};auto translated=Decode(pred,c,h);CHECK(translated.objects.size()==199&&translated.objects[0].box.center.x==92);
     std::array<Camera,5> cams;auto geometry=Geometry(cams);CHECK(MakePoolPlan(geometry,std::vector<float>(5,0)).order.empty());
     std::cout<<"BEVFusionDet voxel, query ties, score threshold, bottom-Z filter and velocity policy passed\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
