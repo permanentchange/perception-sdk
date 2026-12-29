@@ -335,7 +335,7 @@ fi
 printf 'Manual link check: ldd -r %q\n' "$INSTALL_PREFIX/lib/libperception.so"
 
 if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" == ON ]]; then
-    printf 'CenterPoint benchmark: python3 %q DEPLOYMENT.yaml POINTS.pcd --demo %q --profile\n' \
+    printf 'CenterPoint benchmark: python3 %q DEPLOYMENT.yaml --pcd-file POINTS.pcd --demo %q --profile\n' \
         "$SDK_ROOT/tools/centerpoint_voxel/benchmark_centerpoint_voxel.py" "$BUILD_DIR/centerpoint_voxel_demo"
 fi
 if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON ]]; then

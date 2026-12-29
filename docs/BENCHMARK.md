@@ -6,16 +6,48 @@ Benchmark 复用正式算法与已有部署资产。默认预热 10 次、测量
 
 ~~~bash
 python3 -B tools/centerpoint_voxel/benchmark_centerpoint_voxel.py \
-  /path/deployment.yaml /path/pointcloud.pcd \
+  /path/deployment.yaml --pcd-file /path/pointcloud.pcd \
   --demo /path/build/centerpoint_voxel_demo \
   --mode single --warmup 10 --iterations 100
 
-# 已有 Ego 点云按文件夹排序逐帧轮转；可加入 --profile
+# 已有 Ego 点云按文件名排序逐帧轮转；仅扫描当前目录的 .pcd
 python3 -B tools/centerpoint_voxel/benchmark_centerpoint_voxel.py \
-  /path/deployment.yaml /path/pcd_dir --mode sequence --profile
+  /path/deployment.yaml --pcd-dir /path/pcd_dir \
+  --demo /path/build/centerpoint_voxel_demo --mode sequence --profile
+
+# 本地 Recording 导出按 sample_data.json 的纳秒时间戳排序
+python3 -B tools/centerpoint_voxel/benchmark_centerpoint_voxel.py \
+  /path/deployment.yaml --nus-root /path/recording_export \
+  --demo /path/build/centerpoint_voxel_demo --mode sequence --iterations 236
 ~~~
 
-PCD 读取在 Infer 外；`--device-input` 将点云预上传，测量不含 H2D，不能直接与 Host 输入的 Infer 时间等同。BIN 用 `--fields` 声明真实的 Float32 字段顺序。
+`--pcd-file`、`--pcd-dir`、`--nus-root` 必须且只能指定一个；部署 YAML 保留为第一个位置参数。该 Python 入口只接受 PCD。C++ demo 仍支持显式 Float32 字段的 BIN 输入，见 [CenterPoint](CENTERPOINT_VOXEL.md)。
+
+`--nus-root` 读取根目录的 `sample_data.json` 数组，从 `filename` 选择 `.pcd`，跳过图像和 `valid: false` 记录。相对路径以导出根目录解析，绝对路径直接使用；按 `timestamp_ns`（非负 int64 整数或十进制字符串）升序排列，同时间戳保持元数据顺序，多段 Recording 按全局时间排序。空序列、非法时间戳、重复路径或缺失文件会在创建输出目录前报错。此入口针对本地纳秒时间戳的 PCD 导出，不解释官方 nuScenes 的微秒时间戳或 BIN 布局。
+
+示例中的 236 是测量总次数，实际运行应按需要设置；完整测量一遍使用选中帧数。`single` 仅重复排序后的第一帧，`sequence` 按选定顺序轮转。报告保存输入选项及实际执行的绝对路径顺序，已有可视化脚本按测量顺序显示。
+
+PCD 读取在 Infer 外；`--device-input` 将点云预上传，测量不含 H2D，不能直接与 Host 输入的 Infer 时间等同。
+
+CenterPoint 可视化复用已保存的检测结果，默认生成 BEV PNG 和 HTML 浏览页；`--mp4` 额外生成 `centerpoint_voxel.mp4` 并在 HTML 中加入播放器：
+
+~~~bash
+python3 -B tools/centerpoint_voxel/visualize_centerpoint_voxel.py \
+  /path/benchmark_run --range-m 50 --mp4 --rate 1
+~~~
+
+`--rate` 是视频播放速度，默认 `1` 为原速，`2` 为两倍速，`0.5` 为半速，必须为有限正数。MP4 从 `report.json` 的 `options.nus_root` 定位原始 `sample_data.json`，匹配选中点云的整数纳秒时间戳并按采集时间排序；每帧使用第一次测量结果，支持现有 `--frame` 筛选。视频帧间隔为采集时间差除以 `rate`，保留 Recording 间的真实停顿，不以文件名或推理耗时决定播放节奏。最后一帧显示时间采用源序列正时间间隔的中位数除以 `rate`，源序列只有一帧时采用 `0.1 / rate` 秒。
+
+视频导出要求原始元数据仍可访问，并且选中帧的时间戳可匹配且互不重复；不具备这些信息的 PCD 文件/目录 benchmark 不能推测原速时间线。仅在使用 `--mp4` 时需要 PATH 中的 FFmpeg 和 `libx264` 编码器；编码使用 concat 提供图片顺序，通过 `settb`/`setpts` 滤镜设置微秒时间戳，不使用新版 concat 的逐文件 `option` 指令。输出为可变帧率 H.264/yuv420p，采用偶数尺寸补边和 faststart，支持 FFmpeg 4.4 的参数接口。输出目录保留 `video*.ffconcat`、`video*.filter` 和 `ffmpeg*.log`；编码失败保留 PNG、HTML 和日志，清理未完成的视频。不加 `--mp4` 时保持原有输出行为，`--rate` 不改变 PNG 或检测结果。
+
+已有 PNG 可以直接重试编码，无需重新绘图：
+
+~~~bash
+python3 -B tools/centerpoint_voxel/visualize_centerpoint_voxel.py \
+  /path/benchmark_run --mp4 --rate 1 --reuse-images /path/benchmark_run/bev-existing
+~~~
+
+`--reuse-images` 指向已有 BEV 输出目录，必须与 `--mp4` 一起使用，不能与 `--output-dir` 混用。需要沿用原来的 `--frame` 筛选；直接使用保存的 PNG 内容，不重新应用范围、分数阈值或图像尺寸。重试保留旧的编码清单与日志，为新文件添加编号；已有完整 MP4 不覆盖。
 
 ## BEVFusionDet
 

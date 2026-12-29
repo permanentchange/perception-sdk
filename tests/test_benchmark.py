@@ -107,17 +107,17 @@ class BenchmarkTest(unittest.TestCase):
             root = Path(tmp)
             deployment = root / "deployment.yaml";deployment.touch()
             inputs = root / "inputs";inputs.mkdir()
-            for name in ("b.pcd", "a.bin", "ignore.txt"):
+            for name in ("b.pcd", "a.pcd", "ignore.bin", "ignore.txt"):
                 (inputs / name).touch()
             for mode, expected in (("single", 1), ("sequence", 2)):
                 with patch.object(benchmark_centerpoint_voxel, "execute", return_value=None) as execute:
-                    benchmark_centerpoint_voxel.main([str(deployment), str(inputs), "--demo", sys.executable,
+                    benchmark_centerpoint_voxel.main([str(deployment), "--pcd-dir", str(inputs), "--demo", sys.executable,
                         "--output-dir", str(root / "runs"), "--mode", mode, "--device-input"])
                 command = execute.call_args.args[2]
                 self.assertIn("--device-input", command)
                 selected = command[command.index("--device-input")+1:]
                 self.assertEqual(len(selected), expected)
-                self.assertEqual(Path(selected[0]).name, "a.bin")
+                self.assertEqual(Path(selected[0]).name, "a.pcd")
 
 
 if __name__ == "__main__":
