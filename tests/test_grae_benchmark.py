@@ -1,17 +1,18 @@
 """GRAE benchmark replay and report contracts; no model inference on CPU CI."""
-import contextlib
-import csv
-import io
 import json
+import contextlib
+import io
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from types import SimpleNamespace
 from unittest.mock import patch
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from grae_3dmot import benchmark_grae_3dmot as bench
+import tracking_benchmark
+from tracking_data import detection_frames
 import yaml
 
 CLASSES = [{"id": -1, "name": "car"}, {"id": 9, "name": "barrier"}]
@@ -32,22 +33,50 @@ def write_jsonl(path, rows):
     path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
 
-def measurement(i, n, m, ms):
-    stages = [{"name": name, "timer": "cpu", "elapsed_ms": .1}
-              for name in sorted(bench.CPU_REQUIRED)]
-    if n:
-        stages.extend([{"name": "spatial", "timer": "gpu", "elapsed_ms": .2},
-                       {"name": "spatial_runtime", "timer": "cpu", "elapsed_ms": .3}])
-        if m:
-            stages.extend([{"name": "temporal", "timer": "gpu", "elapsed_ms": .4},
-                           {"name": "temporal_runtime", "timer": "cpu", "elapsed_ms": .5}])
-    return {"record_type": "measurement", "iteration": i, "sequence": "s", "frame": str(i),
-            "timestamp_ns": 100 + i, "sequence_id": i, "input_detections": n,
-            "n": n, "m": m, "track_count": 0, "tracks": [], "update_ms": ms,
-            "profile_wall_ms": ms, "stages": stages}
-
 
 class GRAEBenchmarkTest(unittest.TestCase):
+    def test_shared_detector_frames_preserve_gaps_and_empty_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first = dict(frame(0), points=str(root / "a.pcd"), sample_token="a")
+            later = dict(frame(1), points=str(root / "b.pcd"), sample_token="b",
+                         timestamp_ns=first["timestamp_ns"] + 15_700_000_000)
+            later["ego_pose"] = dict(later["ego_pose"], timestamp_ns=later["timestamp_ns"])
+            captures = [first, later]
+            records = [{"record_type": "metadata"},
+                       {"record_type": "measurement", "frame": first["points"],
+                        "detections": first["detections"], "detection_count": 1},
+                       {"record_type": "measurement", "frame": first["points"],
+                        "detections": [], "detection_count": 0},
+                       {"record_type": "measurement", "frame": str(later["timestamp_ns"]),
+                        "detections": [], "detection_count": 0}]
+            write_jsonl(root / "measurements.jsonl", records)
+            result = detection_frames(root, captures, CONFIG)
+            self.assertEqual([r["timestamp_ns"] for r in result], [r["timestamp_ns"] for r in captures])
+            self.assertEqual([len(r["detections"]) for r in result], [1, 0])
+            self.assertEqual({r["sequence"] for r in result}, {"s"})
+
+    def test_report_rejects_incomplete_results_before_completion_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inputs = [frame(0), frame(1)]
+            write_jsonl(root / "replay.jsonl", inputs)
+            rows = [{**r, "record_type": "measurement", "iteration": i, "frame": r["id"],
+                     "input_detections": 1, "detection_count": 1, "track_count": 0, "tracks": [],
+                     "update_ms": 2., "pipeline_ms": 2., "stages": []} for i, r in enumerate(inputs)]
+            args = SimpleNamespace(profile=False, iterations=2, warmup=0, assets={})
+            metadata = {"execution": "shared_sdk", "mode": "benchmark", "algorithm": "GRAE3DMOT",
+                        "profile": False, "iterations": 2, "warmup": 0,
+                        "detector_classes": CLASSES, "supported_class_ids": [-1], "tracker_initialization_ms": 3.}
+            with self.assertRaises(ValueError):
+                tracking_benchmark.write_report(root, args, [], metadata, rows[:1])
+            self.assertFalse((root / "report.json").exists())
+            with patch.object(tracking_benchmark, "collect_environment", return_value={}), contextlib.redirect_stdout(io.StringIO()):
+                report = tracking_benchmark.write_report(root, args, [], metadata, rows)
+            self.assertEqual(report["fps"], 500.)
+            self.assertTrue(report["complete"])
+            self.assertEqual(set(report["workload"]), {"input_detections", "track_count"})
+
     def test_ordered_replay_and_class_table(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "source.jsonl"
@@ -89,48 +118,6 @@ class GRAEBenchmarkTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
                 bench.read_sequence(source, "s", 1, CONFIG)
 
-    def test_actual_axes_report_and_skipped_stages(self):
-        args = SimpleNamespace(objects=None, profile=True, warmup=0, iterations=3,
-                               seed_objects=0, assets={}, replay={})
-        meta = {"algorithm": "GRAE3DMOT", "execution": "real_tracker_object_code",
-                "mode": "sequence", "warmup": 0, "iterations": 3, "profile": True,
-                "seed_objects": 0, "initialization_ms": 2., "gpu": {"name": "fixture"}}
-        rows = [measurement(0, 1, 0, 2.), measurement(1, 1, 1, 4.), measurement(2, 0, 1, 6.)]
-        with tempfile.TemporaryDirectory() as tmp:
-            output = Path(tmp)
-            with patch.object(bench, "collect_environment", return_value={}), contextlib.redirect_stdout(io.StringIO()):
-                report = bench.write_report(output, args, [], meta, rows)
-            self.assertEqual(report["fps"], 250.)
-            self.assertEqual(report["workload"]["n"]["max"], 1)
-            self.assertEqual(report["timings_ms"]["gpu.spatial"]["count"], 2)
-            self.assertEqual(report["timings_ms"]["gpu.temporal"]["count"], 1)
-            self.assertEqual(len(report["by_nm"]), 3)
-            with (output / "measurements.csv").open() as stream:
-                csv_rows = list(csv.DictReader(stream))
-            self.assertEqual(csv_rows[0]["gpu.temporal_ms"], "")
-            self.assertEqual(csv_rows[2]["gpu.spatial_ms"], "")
-            self.assertEqual(csv_rows[1]["m"], "1")
-            with self.assertRaises(ValueError):
-                bench.validate_measurements(args, meta, rows[:2])
-            bad = [dict(row) for row in rows]
-            bad[2]["stages"] = rows[1]["stages"]
-            with self.assertRaisesRegex(ValueError, "Skipped network"):
-                bench.validate_measurements(args, meta, bad)
-            bad = [dict(row) for row in rows]
-            bad[1]["stages"] = []
-            with self.assertRaisesRegex(ValueError, "Missing required"):
-                bench.validate_measurements(args, meta, bad)
-            bad = [dict(row) for row in rows]
-            bad[1]["timestamp_ns"] = bad[0]["timestamp_ns"]
-            with self.assertRaisesRegex(ValueError, "repeated or retimed"):
-                bench.validate_measurements(args, meta, bad)
-            args.profile = False
-            meta["profile"] = False
-            for row in rows:
-                row.pop("profile_wall_ms")
-                row["stages"] = []
-            bench.validate_measurements(args, meta, rows)
-
     def test_cli_replays_or_constructs_without_mutating_assets(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -143,24 +130,26 @@ class GRAEBenchmarkTest(unittest.TestCase):
             original = root / "source.jsonl"
             write_jsonl(original, [frame(i) for i in range(4)])
             source = original.read_bytes()
-            base = [str(deploy), "--benchmark", sys.executable, "--output-dir", str(root / "runs"),
+            base = [str(deploy), "--demo", sys.executable, "--output-dir", str(root / "runs"),
                     "--warmup", "1", "--iterations", "2", "--profile"]
             with patch.object(bench, "execute", return_value=None) as execute:
                 bench.main(base + ["--sequence", str(original)])
                 args, output, command = execute.call_args.args
-                self.assertEqual(command[-3], "--sequence")
-                replay = Path(command[-2])
+                self.assertEqual(command[1], "--benchmark")
+                replay = Path(command[3])
                 self.assertEqual(replay.parent, output)
-                self.assertEqual([json.loads(l) for l in replay.read_text().splitlines()], [frame(i) for i in range(3)])
-                self.assertEqual(args.replay["selected_frames"], 3)
+                saved = [json.loads(l) for l in replay.read_text().splitlines()]
+                self.assertEqual([r["id"] for r in saved], ["0", "1", "2"])
+                self.assertEqual([r["detections"] for r in saved], [frame(i)["detections"] for i in range(3)])
                 self.assertEqual(set(args.assets), {"deployment", "model", "spatial_engine", "temporal_engine",
-                                                     "benchmark", "sequence"})
+                                                     "demo", "sequence"})
                 self.assertEqual(original.read_bytes(), source)
                 bench.main(base + ["--objects", "0", "--seed-objects", "32"])
                 args, output, command = execute.call_args.args
-                self.assertEqual(command[-5:], ["--synthetic", "0", "--seed-objects", "32", "--profile"])
-                self.assertIsNone(args.replay)
-                self.assertFalse((output / "replay.jsonl").exists())
+                self.assertEqual(args.executed_warmup, 2)
+                saved = [json.loads(l) for l in (output / "replay.jsonl").read_text().splitlines()]
+                self.assertEqual([len(r["detections"]) for r in saved], [32, 0, 0, 0])
+                self.assertEqual(command[-5:], ["--warmup", "2", "--iterations", "2", "--profile"])
                 self.assertEqual(yaml.safe_load(deploy.read_text()), CONFIG)
 
 

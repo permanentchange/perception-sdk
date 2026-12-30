@@ -11,7 +11,7 @@ case "${1:-}" in
         printf 'Usage: bash %s [--check-only | --package]\n' "${0##*/}"
         printf 'Override paths/build options using environment variables (see docs/BUILD_AND_RUN.md).\n'
         printf 'PERCEPTION_ENABLE_CENTERPOINT_VOXEL=ON|OFF; PERCEPTION_ENABLE_BEVFUSION_DET=ON|OFF (both default ON).\n'
-        printf 'PERCEPTION_ENABLE_GRAE_3DMOT=ON|OFF (default OFF).\n'
+        printf 'PERCEPTION_ENABLE_GRAE_3DMOT=ON|OFF (default ON).\n'
         printf 'BUILD_TESTING=ON|OFF; PERCEPTION_BUILD_EXAMPLES=ON|OFF (both default ON).\n'
         printf 'At least one real backend is required. Profiling is disabled by default.\n'
         exit 0 ;;
@@ -59,7 +59,7 @@ SPCONV_ROOT="${SPCONV_ROOT:-$SDK_ROOT/third_party/libspconv}"
 SPCONV_LIBRARY="${SPCONV_LIBRARY:-$SPCONV_ROOT/lib/${host_arch}_cuda12.8/libspconv.so}"
 PERCEPTION_ENABLE_CENTERPOINT_VOXEL="${PERCEPTION_ENABLE_CENTERPOINT_VOXEL:-ON}"
 PERCEPTION_ENABLE_BEVFUSION_DET="${PERCEPTION_ENABLE_BEVFUSION_DET:-ON}"
-PERCEPTION_ENABLE_GRAE_3DMOT="${PERCEPTION_ENABLE_GRAE_3DMOT:-OFF}"
+PERCEPTION_ENABLE_GRAE_3DMOT="${PERCEPTION_ENABLE_GRAE_3DMOT:-ON}"
 BUILD_TESTING="${BUILD_TESTING:-ON}"
 PERCEPTION_BUILD_EXAMPLES="${PERCEPTION_BUILD_EXAMPLES:-ON}"
 for option in PERCEPTION_ENABLE_CENTERPOINT_VOXEL PERCEPTION_ENABLE_BEVFUSION_DET \
@@ -343,9 +343,14 @@ if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_BEVFUSION_DET" =
         "$SDK_ROOT/tools/bevfusion_det/benchmark_bevfusion_det.py" "$BUILD_DIR/bevfusion_det_demo"
 fi
 if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_GRAE_3DMOT" == ON ]]; then
-    printf 'GRAE demo: %q DEPLOYMENT.yaml\n' "$BUILD_DIR/grae_3dmot_demo"
-fi
-if [[ "$PERCEPTION_ENABLE_GRAE_3DMOT" == ON && ( "$BUILD_TESTING" == ON || "$PERCEPTION_BUILD_EXAMPLES" == ON ) ]]; then
-    printf 'GRAE benchmark: python3 %q DEPLOYMENT.yaml --benchmark %q --objects 64 --profile\n' \
-        "$SDK_ROOT/tools/grae_3dmot/benchmark_grae_3dmot.py" "$BUILD_DIR/grae_3dmot_benchmark"
+    printf 'GRAE benchmark: python3 %q DEPLOYMENT.yaml --detections-dir DETECTOR_RUN --nus-root RECORDING --demo %q --profile\n' \
+        "$SDK_ROOT/tools/grae_3dmot/benchmark_grae_3dmot.py" "$BUILD_DIR/grae_3dmot_demo"
+    if [[ "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" == ON ]]; then
+        printf 'CenterPoint + GRAE: python3 %q DETECTOR.yaml --tracker-config GRAE.yaml --nus-root RECORDING --demo %q --profile\n' \
+            "$SDK_ROOT/tools/centerpoint_grae/benchmark_centerpoint_grae.py" "$BUILD_DIR/centerpoint_grae_demo"
+    fi
+    if [[ "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON ]]; then
+        printf 'BEVFusionDet + GRAE: python3 %q --prepared-dir PREPARED_DIR --tracker-config GRAE.yaml --nus-root RECORDING --demo %q --profile\n' \
+            "$SDK_ROOT/tools/bevfusion_det_grae/benchmark_bevfusion_det_grae.py" "$BUILD_DIR/bevfusion_det_grae_demo"
+    fi
 fi

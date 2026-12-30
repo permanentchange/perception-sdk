@@ -20,18 +20,6 @@ class InstalledConsumerExampleTest(unittest.TestCase):
                 self.assertIn("CreateBEVFusionDet(", main)
                 self.assertIn("detector->Infer(", main)
 
-    def test_grae_tracker_consumer_uses_shared_public_api(self):
-        cmake = self.read("examples/grae_3dmot/CMakeLists.txt")
-        self.assertIn("COMPONENTS GRAE3DMOT", cmake)
-        self.assertIn("PRIVATE Perception::perception", cmake)
-        for path in ("examples/grae_3dmot/main.cpp", "tests/grae_tracker_api.cpp"):
-            source = self.read(path)
-            self.assertIn("#include <perception/grae_3dmot.hpp>", source)
-            for private in ("src/algorithms", "pipeline.hpp", "runtime.hpp", "NvInfer", "mock://"):
-                self.assertNotIn(private, source)
-        self.assertIn("Perception_GRAE3DMOT_FOUND", self.read("cmake/PerceptionConfig.cmake.in"))
-        self.assertNotIn("TARGET_OBJECTS", cmake)
-
     def test_detector_tracker_composition_uses_public_interfaces(self):
         for backend, factory in (("centerpoint", "CreateCenterPointVoxel"), ("bevfusion_det", "CreateBEVFusionDet")):
             source = self.read(f"examples/{backend}_grae/main.cpp")

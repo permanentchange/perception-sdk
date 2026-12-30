@@ -28,7 +28,7 @@ jobs:
           ctest --output-on-failure
       - name: No-backend isolation and independent installed consumers
         run: |
-          cmake -S . -B build-empty -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
+          cmake -S . -B build-empty -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
           cmake --build build-empty -j2
           for test in bevfusion_det_contract bevfusion_det_ops bevfusion_det_reference bevfusion_det_v2 prepared_frame grae_config grae_features grae_tracking tracking_example_support; do
             ctest --test-dir build-empty -N | grep -E ": $test$"
@@ -112,7 +112,7 @@ jobs:
               -c "$source" -o "$output"
           done
           for kind in mock empty; do
-            for example in minimal_bevfusion_det streaming_bevfusion_det grae_3dmot; do
+            for example in minimal_bevfusion_det streaming_bevfusion_det; do
               log="reject-$example-$kind.log"
               if cmake -S "examples/$example" -B "build-reject-$example-$kind" \
                 -DCMAKE_PREFIX_PATH="$PWD/install-$kind" \
@@ -120,17 +120,14 @@ jobs:
                 cat "$log"
                 exit 1
               fi
-              if [[ "$example" == grae_3dmot ]]; then
-                grep 'does not contain the real GRAE3DMOT backend' "$log"
-              else
-                grep 'does not contain the real BEVFusionDet backend' "$log"
-              fi
+              grep 'does not contain the real BEVFusionDet backend' "$log"
             done
           done
           python3 -B tests/installed_bevfusion_det_consumer.py --help >/dev/null
       - name: Production no-backend build has no developer targets or dependencies
         run: |
           cmake -S . -B build-production -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF \
+            -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF \
             -DBUILD_TESTING=OFF -DPERCEPTION_BUILD_EXAMPLES=OFF \
             -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} \
             -DCMAKE_DISABLE_FIND_PACKAGE_Python3=ON -DCMAKE_DISABLE_FIND_PACKAGE_JPEG=ON \
@@ -148,7 +145,7 @@ jobs:
             if [[ "$kind" == mock ]]; then
               options=(-DPERCEPTION_BUILD_MOCK=ON)
             else
-              options=(-DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF)
+              options=(-DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF)
             fi
             if cmake -S . -B "build-deb-reject-$kind" -DPERCEPTION_ENABLE_DEB=ON "${options[@]}" > "deb-reject-$kind.log" 2>&1; then
               cat "deb-reject-$kind.log"

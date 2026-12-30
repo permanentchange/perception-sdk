@@ -1,81 +1,101 @@
-# 检测器 + GRAE
+# 检测结果与 GRAE 跟踪
 
-应用层通过公共 API 组合 CenterPointVoxel 或 BEVFusionDet 与 GRAE：
+三条离线应用链路并列提供 benchmark 和可视化。Python 准备元数据、执行清单及统计报告，C++ Demo 读取实际输入并通过共享 SDK 公共接口执行，visualize 只消费已保存结果。
 
-~~~text
-传感器帧 → Detector::Infer → DetectionResult
-                                 + FrameContext（EgoPose）
-                                 ↓
-                         ITracker::Update → TrackingResult
-~~~
+| 链路 | Python 目录 | C++ Demo |
+|---|---|---|
+| 已有检测 → GRAE | tools/grae_3dmot | grae_3dmot_demo |
+| PCD → CenterPoint → GRAE | tools/centerpoint_grae | centerpoint_grae_demo |
+| prepared 点云/图像 → BEVFusionDet → GRAE | tools/bevfusion_det_grae | bevfusion_det_grae_demo |
 
-每个实例只创建一次，同实例串行；检测失败不调用 Update，跟踪失败不发布旧结果。检测器和 Tracker 不共享私有实现或状态。序列边界显式 Reset。
+## 数据与类别
 
-## 序列与类别契约
+以下新入口针对本地 Recording 导出：sample.json、sample_data.json、ego_pose.json，使用纳秒 timestamp_ns、PCD 文件、recording_token 和 pose_segment。不是官方 nuScenes 微秒/BIN 输入接口。点云用于可视化时应已位于 Ego；CenterPoint 的输入也要求 Ego。已有检测框已经是 Ego 输出，不再转换。
 
-`centerpoint_grae_demo` 和 `bevfusion_det_grae_demo` 的参数为 detector.yaml grae.yaml sequences.yaml output.jsonl。
+`--pose-mode planar` 为默认且唯一实现，保留原始平移与提取的 yaw，保存原始位姿和近似来源；`full` 明确报未实现。缺失或不匹配的位姿不会用静止假设补齐。只处理一个 Recording、一个 pose segment，时间使用整数并严格递增。长时间断档保留真实 dt，不重置历史；跨 Recording/pose segment 要分别运行，不做自动分段。
 
-- CenterPoint 点云须已经位于 Ego，CLI 显式 `--assume-ego`。BEVFusionDet 使用 [部署模型与 prepared 输入](BEVFUSION_DET.md)，资产必须满足当前模型契约。
-- 每帧提供真实且严格递增的 int64 纳秒时间戳，Detection 与 Context Header 一致；同序列参考系固定，序列边界 Reset。
-- 默认要求有效 EgoPose；仅测试时显式 `--static-ego` 才使用静止假设，报告标明来源，不覆盖已提供的位姿。
-- 创建 Tracker 前以 detector->object_classes() 提供实际输入类别表；GRAE 默认精确名称匹配，也可在自身部署配置中显式设置 class_mapping（须覆盖实际输入名称）。通过 supported_class_ids() 查询支持类别。应用负责提供真实类别语义；不自动猜测别名，不改写检测模型 manifest。多对一映射及输出 ID 语义见 [GRAE 类别适配](GRAE_3DMOT.md#输入类别适配)。
-- 可选 `--score-threshold VALUE` 覆盖检测器公共最终阈值，范围 [0,1]；不改变模型过滤、NMS 或匹配规则。容量超限不截断。
+纯 GRAE 从部署 YAML 的 object_classes 和 class_mapping 读取人工确认的输入类别。已有检测结果的框格式一致，frame 可为点云绝对路径或采集时间戳，由统一数据集索引关联，不按检测算法分支。重复测量取首次结果，空检测帧保留。
 
-示例序列清单（相对路径以清单目录解析）：
+联合 Demo 创建检测器后通过 object_classes() 取得实际输入类别表，再按 GRAE 部署的 class_mapping 映射。映射名称必须覆盖该实际类别表，值为 car/pedestrian/bicycle/bus/motorcycle/trailer/truck 或 null；不猜测 bi、tri、sight 等业务语义。不同模型的 ID 不保证同义。配置语义见 [GRAE](GRAE_3DMOT.md#输入类别适配)。
 
-~~~yaml
-sequences:
-  - id: drive_a
-    reference_frame_id: odom
-    frames:
-      - id: lidar_a
-        timestamp_ns: 1700000000123456789
-        sequence_id: 0
-        pcd: points/a.pcd
-        ego_pose:
-          translation: [1, 2, 0]
-          rotation: [1, 0, 0, 0]
-      - id: lidar_b
-        timestamp_ns: 1700000000623456789
-        pcd: points/b.pcd
-        ego_pose:
-          translation: [1.1, 2, 0]
-          rotation: [1, 0, 0, 0]
-~~~
+## 准备模型与构建
 
-BEV 序列在 sequence 项中添加 `jobs: prepared/jobs.yaml`，frames 不含 pcd；ID、数量、顺序、时间必须与 prepared 帧一致。pose 为 T_reference_from_ego，m、wxyz。静止测试可省略 ego_pose；未知字段、重复字段和非法时序拒绝。
+两个 GRAE Engine 和 model.yaml 可供三条链路共用；业务类别映射按检测来源分别配置。Engine 必须匹配目标平台与 TensorRT，不能用文件存在代替加载成功。
 
-## 数据准备与运行
+model.yaml 示例（路径替换为已有 Engine，Profile 必须匹配实际资产）：
 
-`tools/grae_3dmot/prepare_grae_tracking_sequence.py` 用于特定本地 nuScenes 风格元数据：沿 scene/sample 链选取场景内真实时间戳与 PCD，BEV 复用传感器准备工具。不支持直接使用官方微秒时间戳或原始 LiDAR BIN；仅在确认本地 ns 元数据时使用 `--timestamps-are-ns`。工具生成静止假设序列、smoke.json 与来源记录；移动场景需要应用提供真实位姿和清单。该工具的 BEV 分支仅支持 Xtreme1 风格 samples/camera_image_N 和 camera_config 文件，不直接读取本地 Recording 的 CAM_* 布局。对于 Recording，先用 `tools/bevfusion_det/prepare_bevfusion_det_nus.py` 生成 prepared，再由应用按上述格式生成对应序列清单及真实 EgoPose；不会自动从 ego_pose.json 生成跟踪输入。
+```yaml
+schema_version: 1
+kind: grae_3dmot
+spatial_engine: /path/to/engines/grae_spatial.engine
+temporal_engine: /path/to/engines/grae_temporal.engine
+profiles:
+  N: {min: 1, opt: 64, max: 128}
+  M: {min: 1, opt: 48, max: 256}
+feature_dimension: 128
+classes: [car, pedestrian, bicycle, bus, motorcycle, trailer, truck]
+```
 
-以 CenterPoint 为例（BEV 改用 --backend bevfusion_det 和 --model-config 指向部署 model.yaml）：
+部署 YAML 使用 model_config、device_id、ego_frame_id、实际 object_classes 和人工确认的 class_mapping，参考 models/grae_3dmot/deployment.example.yaml。null 表示主动排除，不能把待确认类别自动当成支持类。检测分数保持原值；GRAE 的建轨和关联门槛属于算法规则，低分框不保证产生轨迹。
 
-~~~bash
-python3 -B tools/grae_3dmot/prepare_grae_tracking_sequence.py \
-  --backend centerpoint --dataset-root /path/to/dataset \
-  --metadata-dir /path/to/metadata --scene scene_id --count 3 \
-  --timestamps-are-ns --detector-config /path/to/deployment.yaml \
-  --tracker-config /path/to/grae.yaml --output-dir /path/to/new_sequence
-~~~
+按 [构建说明](BUILD_AND_RUN.md) 在独立目录配置：Examples=ON、GRAE=ON；纯跟踪不启用检测器，两条联合链路分别再启用所需检测器。构建目标为对应的 `*_demo`，仅链接共享 SDK，不直接链接后端对象代码。
 
-在 [构建指南](BUILD_AND_RUN.md) 基础上启用对应检测器、PERCEPTION_ENABLE_GRAE_3DMOT 与 PERCEPTION_BUILD_EXAMPLES。在实际构建目录运行：
+## Benchmark 入口
 
-~~~bash
+```bash
 BUILD_DIR=/path/to/build
-"$BUILD_DIR/centerpoint_grae_demo" \
-  /path/to/deployment.yaml /path/to/grae.yaml \
-  /path/to/sequences.yaml /path/to/new_tracks.jsonl --assume-ego
+NUS_ROOT=/path/to/recording_export
 
-"$BUILD_DIR/bevfusion_det_grae_demo" \
-  /path/to/runtime.yaml /path/to/grae.yaml \
-  /path/to/sequences.yaml /path/to/new_tracks.jsonl
-~~~
+# 对两种检测结果分别执行；两份映射配置可不同
+python3 tools/grae_3dmot/benchmark_grae_3dmot.py /path/to/grae.yaml \
+  --detections-dir /path/to/detector_benchmark --nus-root "$NUS_ROOT" \
+  --demo "$BUILD_DIR/grae_3dmot_demo" --profile
 
-仅无实测位姿的烟测加 --static-ego。每个序列一次 Infer/Update，不提供 warmup/repeat。输出不覆盖已有文件。可选 CTest 配置 PERCEPTION_CENTERPOINT_GRAE_SMOKE_CONFIG / PERCEPTION_BEVFUSION_DET_GRAE_SMOKE_CONFIG 指向生成的 smoke.json。未配置或无 GPU 时 SKIP；配置缺失、加载或推理失败均 FAIL。真实链路需包含非空首帧与历史帧，不以空检测冒充验证。
+python3 tools/centerpoint_grae/benchmark_centerpoint_grae.py /path/to/centerpoint.yaml \
+  --tracker-config /path/to/centerpoint_grae.yaml --nus-root "$NUS_ROOT" \
+  --demo "$BUILD_DIR/centerpoint_grae_demo" --profile
 
-## 输出与验证
+python3 tools/bevfusion_det_grae/benchmark_bevfusion_det_grae.py \
+  --prepared-dir /path/to/bevfusion_prepared \
+  --tracker-config /path/to/bevfusion_grae.yaml --nus-root "$NUS_ROOT" \
+  --demo "$BUILD_DIR/bevfusion_det_grae_demo" --profile
+```
 
-JSONL 首行 metadata 记录类别、配置、位姿来源与阈值；frame 记录时间、Header、EgoPose、detections 和 tracks，框为 [cx,cy,cz,length,width,height,yaw]，未知速度为 null。错误返回非零并在已创建的结果文件追加 error 记录，不写失败帧成功结果；历史成功帧可能保留。
+Python 统一使用 `--demo`，没有旧参数别名。每个入口默认在对应 test_outputs/算法名/benchmark 下生成唯一运行目录；`--output-dir` 指定父目录。新 Recording 模式默认全部唯一帧、warmup=0，非零 warmup 拒绝；`--iterations N` 仅选择前 N 帧，超过可用数量报错，不循环。联合入口的 `--score-threshold` 只覆盖检测器最终过滤。BEV 可用 `--model-config` 替换 prepared 模型。
 
-真实移动场景、MOT 指标及联合链路验收见 [验证状态](VALIDATION.md)；静止自车假设仅供功能烟测。
+读取和转换保持应用层职责：CenterPoint 使用原始 Ego PCD；BEV 复用现成 prepared runtime/jobs/frame，不重新转换传感器数据。两条链路从数据集对齐位姿，内部准备 sequences.yaml。已有检测入口不重新执行检测器。
+
+输出 measurements.jsonl/CSV、report.json、replay.jsonl、配置和 runtime.log。报告只在完整成功后生成。检测失败不 Update，跟踪失败不发布旧结果；非零退出并保留失败输出与日志。计时和公共 Profile 口径见 [Benchmark](BENCHMARK.md#grae-3dmot)。
+
+## 可视化
+
+```bash
+python3 tools/grae_3dmot/visualize_grae_3dmot.py /path/to/grae_run \
+  --range-m 50 --trail-seconds 2 --mp4 --rate 1
+python3 tools/centerpoint_grae/visualize_centerpoint_grae.py /path/to/centerpoint_grae_run \
+  --range-m 50 --show-detections --mp4
+python3 tools/bevfusion_det_grae/visualize_bevfusion_det_grae.py /path/to/bevfusion_grae_run \
+  --range-m 50 --show-detections --mp4
+```
+
+默认新建 bev-* 目录，输出 PNG 和 HTML；不执行检测或跟踪。颜色按 ID 稳定分配，显示朝向、类别、分数和已知速度，灰框为可选原始检测。历史中心先进入固定参考系，再变换到当前 Ego；默认最近 2 秒，0 关闭。数据驱动模式引用已有 Ego PCD，不复制传感器文件；无点云的 synthetic/replay 可绘制纯框。
+
+`--frame ID` 可重复指定，筛选只影响显示，不丢弃构建历史所需的之前帧。`--score-threshold` 仅是显示过滤。`--image-size` 和 `--output-dir` 控制新图像输出。
+
+MP4 需要 FFmpeg/libx264，采用兼容 FFmpeg 4.4 的编码方式。按采集时间及真实间隔播放，保留长断档；rate=1 原速、2 两倍速、0.5 半速。最后一帧采用测量序列正间隔中位数，单帧时 0.1 秒。`--reuse-images DIR` 可复用已有 PNG 重试，只与 --mp4 配合，不与 --output-dir 混用；沿用原 --frame 筛选，直接使用原有渲染内容。编码失败保留 PNG、HTML、清单和日志，不覆盖完整视频。
+
+GRAE 内部只做跟踪所需的 XY 恒速预测和有限漏检补偿，不是未来多步轨迹预测模型；本工具不增加未来轨迹输出，也不从分数猜测公共接口未提供的 observed/predicted 标记。
+
+## 直接使用 C++ Demo
+
+三个 Demo 均显式选择 --batch 或 --benchmark。batch 支持流式读取联合传感器帧；benchmark 在循环前加载所选输入，循环后写结果。下面是联合 batch 示例：
+
+```bash
+"$BUILD_DIR/centerpoint_grae_demo" --batch detector.yaml grae.yaml sequences.yaml new_tracks.jsonl --assume-ego
+"$BUILD_DIR/bevfusion_det_grae_demo" --batch runtime.yaml grae.yaml sequences.yaml new_tracks.jsonl
+"$BUILD_DIR/grae_3dmot_demo" --batch grae.yaml replay.jsonl new_tracks.jsonl
+```
+
+联合 sequences.yaml 格式仍为 sequences 数组，sequence 项含 id、reference_frame_id、frames；每帧含 id、timestamp_ns、可选 sequence_id、ego_pose.translation/rotation。CenterPoint 帧还含 pcd；BEV sequence 项含 jobs，并要求 ID/数量/顺序与 prepared jobs 相同。batch 可处理显式声明的独立序列并在边界 Reset；新 Python Recording 入口只生成一个连续序列。只有旧的显式静止烟测才使用 C++ --static-ego，不能覆盖已有位姿。
+
+旧 prepare_grae_tracking_sequence.py 只服务旧 Xtreme1 风格静止烟测，不用于上述 Recording 输入。真实移动自车、MOT 指标、独立安装库验收和当前验证状态见 [VALIDATION](VALIDATION.md)。

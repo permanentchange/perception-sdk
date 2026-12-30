@@ -34,16 +34,30 @@
 |---|---|
 | `grae_3dmot/prepare_grae_tracking_sequence.py` | 从本地纳秒时间戳的 nuScenes 风格元数据准备连续检测跟踪序列；BEV 输入复用其 V2 准备器；见 [检测跟踪](../docs/DETECTION_TRACKING.md) |
 | `grae_3dmot/benchmark_grae_3dmot.py` | 真实序列或构造输入的 Update 计时；见 [Benchmark](../docs/BENCHMARK.md#grae-3dmot) |
-| `grae_3dmot/grae_3dmot_benchmark.cpp` | 对应 C++ Benchmark 目标，观察实际 N/M |
+| `grae_3dmot/visualize_grae_3dmot.py` | 已保存的跟踪结果、固定参考系历史轨迹、PNG/HTML/MP4 |
 | `grae_3dmot/grae_3dmot_module_probe.cpp`、`grae_3dmot/grae_3dmot_tracking_probe.cpp` | 同一 C++ 模块诊断程序的实现，构建为 `grae_3dmot_module_probe` |
 
-GRAE 部署使用已有 Engine 与配置，见 [GRAE](../docs/GRAE_3DMOT.md)。
+GRAE 部署使用已有 Engine 与配置，见 [GRAE](../docs/GRAE_3DMOT.md)。三个 Demo 统一链接共享 SDK，显式 batch/benchmark 模式；Python 只用 --demo 指定执行文件，不获取私有 N/M。原三帧程序和独立 consumer 工程已替换为文件输入 Demo。
+
+## 检测 + 跟踪：`centerpoint_grae/`、`bevfusion_det_grae/`
+
+| 文件 | 用途 |
+|---|---|
+| `centerpoint_grae/benchmark_centerpoint_grae.py` | Ego PCD Recording → 真实 CenterPoint Infer → GRAE Update |
+| `centerpoint_grae/visualize_centerpoint_grae.py` | 消费联合 benchmark，显示跟踪、可选检测及历史轨迹/MP4 |
+| `bevfusion_det_grae/benchmark_bevfusion_det_grae.py` | 现有 prepared 传感器输入 + Recording 位姿 → BEVFusionDet Infer → GRAE Update |
+| `bevfusion_det_grae/visualize_bevfusion_det_grae.py` | 消费联合 benchmark，显示跟踪、可选检测及历史轨迹/MP4 |
+
+完整输入、类别映射、planar 姿态及使用步骤见 [检测跟踪](../docs/DETECTION_TRACKING.md)。
 
 ## 公共工具
 
 | 文件或目录 | 用途 |
 |---|---|
-| `benchmark_common.py` | 三种算法共享的 Benchmark 参数及报告辅助，不是独立 CLI |
+| `benchmark_common.py` | 检测及跟踪工具共享的进程执行、环境和基本统计辅助，不是独立 CLI |
+| `tracking_data.py` | 本地 Recording 时间/位姿索引、统一检测结果和显式输入适配 |
+| `tracking_benchmark.py` | 跟踪应用共享的参数、资产记录、报告和联合入口编排 |
+| `tracking_visualization.py` | 已保存跟踪结果的点云读取、历史轨迹渲染与视频编码 |
 | `compare_detections.py` | 已保存检测结果的逐帧关联和几何/分数误差分析，不执行模型，不是 mAP/MOT 指标 |
 | `install_common.sh` | 根目录两种平台安装入口的共享实现 |
 | `perception_version.cpp` | 正式安装的 `perception-sdk-version --version` |

@@ -1,7 +1,9 @@
 // [EXAMPLE ONLY / APP INTEGRATION] Manifest validation and result publishing.
 #include "support.hpp"
 #include "../result_json.hpp"
+#include "../benchmark.hpp"
 #include <yaml-cpp/yaml.h>
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <set>
@@ -58,12 +60,21 @@ void Classes(std::ostream& out,const ClassTable& classes,const std::vector<std::
 void Require(const Status& status,const char* operation) {
     if (!status.ok()) throw std::runtime_error(std::string(operation)+": code="+std::to_string(static_cast<int>(status.code))+" "+status.message);
 }
-Options ParseOptions(int argc,char** argv,bool centerpoint) {
+void SelectMode(int& argc,char**& argv) {
+    Check(argc>1 && (std::string(argv[1])=="--batch" || std::string(argv[1])=="--benchmark"),
+          "Select --batch or --benchmark before configuration paths");
+    --argc;++argv;
+}
+Options ParseOptions(int argc,char** argv,bool centerpoint,int start) {
     Options result;std::set<std::string> seen;
-    for (int i=5;i<argc;++i) {
+    result.benchmark=std::string(argv[0])=="--benchmark";
+    for (int i=start;i<argc;++i) {
         const std::string arg=argv[i];Check(seen.insert(arg).second,"Duplicate option: "+arg);
         if (arg=="--static-ego") result.static_ego=true;
         else if (arg=="--assume-ego" && centerpoint) result.assume_ego=true;
+        else if (arg=="--profile") result.profile=true;
+        else if (arg=="--warmup" && i+1<argc) result.warmup=perception::example::BenchmarkCount(argv[++i],0);
+        else if (arg=="--iterations" && i+1<argc) result.iterations=perception::example::BenchmarkCount(argv[++i],1);
         else if (arg=="--score-threshold" && i+1<argc) {
             const std::string text=argv[++i];std::size_t used=0;
             const float value=std::stof(text,&used);
@@ -71,6 +82,36 @@ Options ParseOptions(int argc,char** argv,bool centerpoint) {
         } else throw std::runtime_error("Unknown/incomplete option: "+arg);
     }
     Check(!centerpoint || result.assume_ego,"PCD must already be in detector Ego coordinates; acknowledge --assume-ego");
+    Check(result.benchmark || result.warmup==0,"Batch does not discard warmup frames");
+    return result;
+}
+Measurement MeasureCalls(ITracker& tracker,const FrameContext& context,DetectionResult& detections,
+                         TrackingResult& tracks,bool profile,
+                         const std::function<Status(DetectionResult&)>& infer) {
+    using namespace perception::example;
+    Measurement result;
+    const auto pipeline=BenchmarkClock::now();
+    if (infer) {
+        const auto begin=BenchmarkClock::now();
+        const auto status=infer(detections);result.infer_ms=Elapsed(begin);
+        Require(status,"Infer");
+        if (profile) {
+            result.detector_profile=GetLastInferenceProfile();
+            Check(result.detector_profile.success && result.detector_profile.complete && !result.detector_profile.algorithm.empty(),
+                  "Incomplete detector profile");
+        }
+    }
+    CheckHeader(detections.header,context.header);
+    const auto begin=BenchmarkClock::now();
+    const auto status=tracker.Update(detections,context,tracks);result.update_ms=Elapsed(begin);
+    result.pipeline_ms=Elapsed(pipeline);
+    Require(status,"Update");
+    CheckHeader(tracks.header,context.header);
+    if (profile) {
+        result.tracker_profile=GetLastInferenceProfile();
+        Check(result.tracker_profile.algorithm=="GRAE3DMOT" && result.tracker_profile.success && result.tracker_profile.complete,
+              "Incomplete tracker profile");
+    }
     return result;
 }
 std::vector<Sequence> LoadSequences(const fs::path& path,const std::string& ego,bool centerpoint,bool static_ego) {
@@ -120,10 +161,10 @@ void CheckHeader(const FrameHeader& actual,const FrameHeader& expected) {
 Jsonl::Jsonl(const fs::path& path) {
     Check(!fs::exists(path),"Refusing to overwrite tracking output: "+path.string());
     out_.open(path);Check(out_.good(),"Cannot create tracking JSONL output");
-    out_.imbue(std::locale::classic());out_<<std::setprecision(9);
+    out_.imbue(std::locale::classic());out_<<std::setprecision(17);
 }
 void Jsonl::Metadata(const std::string& backend,const ClassTable& classes,const std::vector<std::int32_t>& supported,
-                     const Options& options,float threshold,const std::string& detector_config,const std::string& tracker_config) {
+                     const Options& options,float threshold,const std::string& detector_config,const std::string& tracker_config,const RunInfo* info) {
     out_<<"{\"record_type\":\"metadata\",\"backend\":"<<Quote(backend)
         <<",\"detector_config\":"<<Quote(detector_config)<<",\"tracker_config\":"<<Quote(tracker_config)
         <<",\"pose_source\":"<<Quote(options.static_ego ? "explicit_static_ego_assumption" : "manifest")
@@ -132,18 +173,35 @@ void Jsonl::Metadata(const std::string& backend,const ClassTable& classes,const 
     out_<<",\"detector_classes\":";Classes(out_,classes,supported,false);
     out_<<",\"supported_class_ids\":[";
     for (std::size_t i=0;i<supported.size();++i) {if (i) out_<<',';out_<<supported[i];}
-    out_<<"],\"unsupported_classes\":";Classes(out_,classes,supported,true);out_<<"}\n";out_.flush();
+    out_<<"],\"unsupported_classes\":";Classes(out_,classes,supported,true);
+    if (info) {
+        out_<<",\"algorithm\":"<<Quote(info->algorithm)<<",\"execution\":\"shared_sdk\",\"mode\":"
+            <<Quote(options.benchmark?"benchmark":"batch")<<",\"profile\":"<<(options.profile?"true":"false")
+            <<",\"detector_initialization_ms\":"<<info->detector_initialization_ms
+            <<",\"tracker_initialization_ms\":"<<info->tracker_initialization_ms
+            <<",\"initialization_ms\":"<<info->detector_initialization_ms+info->tracker_initialization_ms
+            <<",\"warmup\":"<<info->warmup<<",\"iterations\":"<<info->iterations
+            <<",\"sdk_build\":"<<Quote(GetBuildInfo())<<",\"gpu\":";
+        perception::example::WriteGpu(out_,info->device);
+    }
+    out_<<"}\n";out_.flush();
     Check(out_.good(),"Failed to write tracking metadata");
     std::cerr<<"backend="<<backend<<" pose_source="<<(options.static_ego ? "STATIC EGO ASSUMPTION (not measured)" : "manifest")<<'\n';
     for (const auto& c:classes) std::cerr<<"class_id="<<c.id<<" name="<<c.name<<" supported="<<(std::find(supported.begin(),supported.end(),c.id)!=supported.end())<<'\n';
 }
-void Jsonl::Result(const Sequence& sequence,const Frame& frame,const DetectionResult& detections,const TrackingResult& tracks,bool static_ego) {
+void Jsonl::Result(const Sequence& sequence,const Frame& frame,const DetectionResult& detections,const TrackingResult& tracks,bool static_ego,
+                   const Measurement* measurement,bool benchmark) {
     CheckHeader(detections.header,frame.context.header);CheckHeader(tracks.header,frame.context.header);
     for (const auto& d:detections.objects) ObjectValid(d);
     std::set<std::uint64_t> ids;
     for (const auto& t:tracks.objects) {ObjectValid(t);Check(t.track_id!=0 && ids.insert(t.track_id).second,"Invalid/duplicate Track ID");}
+    if (measurement) {
+        const auto& m=*measurement;
+        Check(std::isfinite(m.infer_ms) && m.infer_ms>=0 && std::isfinite(m.update_ms) && m.update_ms>=0 &&
+              std::isfinite(m.pipeline_ms) && m.pipeline_ms>=0,"Invalid measured time");
+    }
     const auto& h=tracks.header;const auto& p=*frame.context.ego_pose;const auto& t=p.T_reference_from_ego;
-    out_<<"{\"record_type\":\"frame\",\"sequence\":"<<Quote(sequence.id)<<",\"id\":"<<Quote(frame.id)
+    out_<<"{\"record_type\":"<<Quote(benchmark?"measurement":"frame")<<",\"sequence\":"<<Quote(sequence.id)<<",\"id\":"<<Quote(frame.id)
         <<",\"timestamp_ns\":"<<h.timestamp_ns<<",\"sequence_id\":"<<h.sequence_id<<",\"frame_id\":"<<Quote(h.frame_id)
         <<",\"pose_source\":"<<Quote(static_ego ? "explicit_static_ego_assumption" : "manifest")
         <<",\"ego_pose\":{\"reference_frame_id\":"<<Quote(p.reference_frame_id)<<",\"timestamp_ns\":"<<p.timestamp_ns
@@ -160,7 +218,26 @@ void Jsonl::Result(const Sequence& sequence,const Frame& frame,const DetectionRe
         if (object.velocity) out_<<'['<<object.velocity->x<<','<<object.velocity->y<<']';else out_<<"null";
         out_<<'}';
     }
-    out_<<"]}\n";out_.flush();Check(out_.good(),"Failed to write tracking frame");
+    out_<<']';
+    if (measurement) {
+        const auto& m=*measurement;
+        out_<<",\"frame\":"<<Quote(frame.id)<<",\"iteration\":"<<m.iteration
+            <<",\"input_points\":"<<m.input_points<<",\"input_detections\":"<<detections.objects.size()
+            <<",\"infer_ms\":"<<m.infer_ms<<",\"update_ms\":"<<m.update_ms<<",\"pipeline_ms\":"<<m.pipeline_ms;
+        if (!m.detector_profile.algorithm.empty()) out_<<",\"detector_profile_wall_ms\":"<<m.detector_profile.wall_ms;
+        if (!m.tracker_profile.algorithm.empty()) out_<<",\"tracker_profile_wall_ms\":"<<m.tracker_profile.wall_ms;
+        out_<<",\"stages\":[";bool first_stage=true;
+        auto stages=[&](const InferenceProfile& profile,const char* component) {
+            for (const auto& stage:profile.stages) {
+                if (!first_stage) out_<<',';
+                first_stage=false;
+                out_<<"{\"component\":"<<Quote(component)<<",\"name\":"<<Quote(stage.name)
+                    <<",\"timer\":"<<Quote(stage.timer)<<",\"elapsed_ms\":"<<stage.elapsed_ms<<'}';
+            }
+        };
+        stages(m.detector_profile,"detector");stages(m.tracker_profile,"tracker");out_<<']';
+    }
+    out_<<"}\n";out_.flush();Check(out_.good(),"Failed to write tracking frame");
     std::cout<<"sequence="<<sequence.id<<" frame="<<frame.id<<" detections="<<detections.objects.size()<<" tracks="<<tracks.objects.size()<<'\n';
 }
 void Jsonl::Error(const std::string& sequence,const std::string& frame,const std::string& operation,const std::string& message) {

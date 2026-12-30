@@ -13,6 +13,7 @@ SDK 0.4.0。只把实际执行的项目记为 PASS/FAIL；SKIP 与 NOT RUN 均�
 | BEVFusionDet 原图像预处理（历史基线） | `e8ef8ef` x86_64：OpenCV 对照、Host/HostPinned GPU ROI Remap 和预处理 Tensor 比较通过；维护者报告修复后 32 PASS、2 SKIP | 工作树 dirty；仅覆盖相应测试输入 |
 | 稀疏容量计划 | 主机穷举差分、边界/回退、ASan/UBSan PASS | 主机测试不代替真实 CUDA 动态容量拒绝/恢复测试 |
 | 普通安装与组件隔离 | CPU 安装/ELF/CPack 夹具 PASS；x86_64 BEVFusionDet V2 历史普通安装独立消费者通过（[0c5e080b](https://github.com/permanentchange/perception-sdk/commit/0c5e080b51aa6ffcd4bdf5489d3b241d2c618cd3)） | 当前真实 DEB/apt 安装及全部后端组合未验收 |
+| GRAE 共享 SDK Demo、三套 benchmark/可视化 | NOT RUN：应用执行模式、元数据适配、报告及视频输出已更新 | 尚未编译、运行测试、执行真实推理或视频编码；不继承历史私有 benchmark 的验证结论 |
 | 检测 + GRAE | CenterPoint 静止自车三帧链路历史烟测通过 | 当前 V2 联合链路、真实移动自车/MOT：NOT RUN |
 
 参考平台：RTX 4090 SM89 CUDA 12.8.61 / TensorRT 10.3.0.26；Orin SM87 CUDA 12.6.68 / TensorRT 10.3.0.30。完整原始日志及对应测试结果保留于测试机和 Git 版本记录。

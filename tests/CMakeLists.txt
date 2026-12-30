@@ -27,7 +27,6 @@ perception_cpp(example_json_test)
 add_test(NAME example_json COMMAND example_json_test)
 # These programs use only SDK public interfaces. Compilation is not GPU inference.
 add_library(public_examples_compile OBJECT
-    ${PROJECT_SOURCE_DIR}/examples/grae_3dmot/main.cpp
     ${PROJECT_SOURCE_DIR}/examples/centerpoint_grae/main.cpp
     ${PROJECT_SOURCE_DIR}/examples/bevfusion_det_grae/main.cpp)
 perception_cpp(public_examples_compile)
@@ -118,12 +117,12 @@ if(PERCEPTION_ENABLE_CONFIG_TESTS)
         endif()
         add_executable(tracking_example_support_test tracking_example_support.cpp ${PROJECT_SOURCE_DIR}/examples/detection_tracking_support/support.cpp)
         perception_cpp(tracking_example_support_test)
-        target_link_libraries(tracking_example_support_test PRIVATE ${yaml_target})
+        target_link_libraries(tracking_example_support_test PRIVATE Perception::perception ${yaml_target})
         add_test(NAME tracking_example_support COMMAND tracking_example_support_test)
-        # Compile the real benchmark driver on CPU CI (no device query macro).
-        add_library(grae_benchmark_compile OBJECT ${PROJECT_SOURCE_DIR}/tools/grae_3dmot/grae_3dmot_benchmark.cpp)
-        perception_cpp(grae_benchmark_compile)
-        target_link_libraries(grae_benchmark_compile PRIVATE ${yaml_target})
+        # Compile the shared-SDK application driver on CPU CI; no GPU calls.
+        add_library(grae_demo_compile OBJECT ${PROJECT_SOURCE_DIR}/examples/grae_3dmot/main.cpp)
+        perception_cpp(grae_demo_compile)
+        target_link_libraries(grae_demo_compile PRIVATE ${yaml_target})
         add_executable(grae_config_test grae_config.cpp
             ${PROJECT_SOURCE_DIR}/src/algorithms/grae_3dmot/config.cpp $<TARGET_OBJECTS:grae_3dmot_cpu> $<TARGET_OBJECTS:perception_profiling>)
         perception_cpp(grae_config_test)

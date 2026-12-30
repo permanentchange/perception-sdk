@@ -82,7 +82,7 @@ python3 -B tests/installed_bevfusion_det_consumer.py \
 
 这属于 **解包后的独立消费者验收**，不等同于 `sudo apt install` 的系统安装验收，也不证明精度/mAP 或长时间稳定性。
 
-GRAE-only 包也应在隔离解包目录验证实际 ELF 和组件，再使用 [GRAE 独立消费者](../examples/grae_3dmot/README.md) 运行目标 Engine；不以 CPU 合成 ELF 夹具替代真实安装推理。
+GRAE-only 包也应在隔离解包目录验证实际 ELF 和组件，再以独立链接该安装包的应用通过公共 ITracker 加载目标 Engine 并执行连续 Update。源码树 Demo 或 CPU 合成 ELF 夹具均不替代真实安装消费者推理。
 
 ## 发布检查
 

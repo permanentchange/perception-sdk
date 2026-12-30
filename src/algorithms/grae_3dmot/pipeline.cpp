@@ -3,7 +3,6 @@
 #include "profiling.hpp"
 
 namespace perception::grae {
-thread_local BenchmarkDimensions* benchmark_dimensions=nullptr;
 Status Pipeline::Create(const GRAETrackerConfig& config,std::unique_ptr<Pipeline>& output) {
     try {
         Require(!config.ego_frame_id.empty(),"Empty GRAE Ego frame",ErrorCode::InvalidConfig);
@@ -33,10 +32,6 @@ Status Pipeline::Update(const DetectionResult& detections,const FrameContext& co
     Output inference;status=runtime_->Cascade(plan.input.features.spatial,plan.input.features.history,inference);
     if (!status.ok()) return status;
     status=manager_.Apply(plan,inference,output,before_commit);
-    if (status.ok() && benchmark_dimensions) {
-        benchmark_dimensions->n=plan.input.features.spatial.n;
-        benchmark_dimensions->m=plan.input.features.history.m;
-    }
     return status;
 }
 Status Pipeline::Reset() {

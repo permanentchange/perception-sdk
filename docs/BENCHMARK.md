@@ -82,47 +82,38 @@ GPU 容量路径复用 VFE 元数据同步，不另行下载坐标；gpu.sparse_
 
 ## GRAE-3DMOT
 
-启用真实 GRAE 后端，且 `BUILD_TESTING` 或 `PERCEPTION_BUILD_EXAMPLES` 至少一项为 ON 时，构建 `grae_3dmot_benchmark`。该私有开发工具直接链接正式 GRAE/Profiling 对象代码，通过公共 `ITracker::Update` 执行并观察内部实际 N/M；不链接检测器，不新增公开诊断接口，不随 SDK 安装。安装后消费者仍可用公共 Profiling API。模型准备见 [GRAE](GRAE_3DMOT.md)。
+三套入口分别测量已有检测 → Update、CenterPoint Infer → Update、BEVFusionDet Infer → Update，使用对应 `*_demo`。Demo 均链接共享 SDK，通过公共接口执行；构建需要启用对应真实后端及 PERCEPTION_BUILD_EXAMPLES，不直接链接算法对象代码。输入、部署和完整调用见 [检测与跟踪](DETECTION_TRACKING.md)。
 
-~~~bash
-DEPLOY=/path/to/deployment.yaml
-BENCH=/path/to/build/grae_3dmot_benchmark
+```bash
+DEPLOY=/path/to/grae.yaml
+DEMO=/path/to/build/grae_3dmot_demo
+python3 tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
+  --detections-dir /path/to/detector_run --nus-root /path/to/recording \
+  --demo "$DEMO" --profile
 
-# 构造固定目标数量的连续序列（真实 TensorRT，非 Mock）
-python3 -B tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
-  --benchmark "$BENCH" --objects 64 --warmup 10 --iterations 100
+# 构造固定检测数的连续输入，仍执行真实 SDK
+python3 tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
+  --demo "$DEMO" --objects 64 --warmup 10 --iterations 100
+python3 tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
+  --demo "$DEMO" --objects 0 --seed-objects 32 --warmup 0 --iterations 15 --profile
 
-# 相同输入的阶段分析，独立输出目录
-python3 -B tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
-  --benchmark "$BENCH" --objects 64 --warmup 10 --iterations 100 --profile
+# 外部 DetectionResult/EgoPose JSONL，消费真实前缀预热，不轮转
+python3 tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
+  --demo "$DEMO" --sequence /path/to/replay.jsonl --sequence-id drive_a \
+  --warmup 10 --iterations 100
+```
 
-# 单帧建立历史后，测量 N=0 时仍有历史的空检测路径
-python3 -B tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
-  --benchmark "$BENCH" --objects 0 --seed-objects 32 --warmup 0 --iterations 15 --profile
-~~~
+--objects/--seed-objects 范围 0..128，实际 Engine 容量更小则失败而不截断。Synthetic 使用静止 Ego、固定目标、100ms 递增时间戳及配置中的首个支持类，Python 生成显式输入，再通过普通 Update 建立状态。种子和预热推进历史但不计入测量。已有 sequence 模式默认 warmup=10、iterations=100；新的 Recording 模式默认 warmup=0、全部唯一帧，不按时间断档重置，--iterations 只截取前缀。--pose-mode 只实现 planar。
 
-`--objects` 与 `--seed-objects` 范围 0..128（实际 Engine Profile 可更小）。构造序列采用静止 Ego、固定目标和递增 100ms 时间戳，使用配置中的第一个支持类；种子只通过正常 Update 建立历史，不注入或强制历史数量。种子和预热均推进同一实例状态但不计入测量，M 由算法实际状态决定。超出实际容量直接失败，不截断。
+replay 每行 frame 含 sequence、id、timestamp_ns、sequence_id、frame_id、ego_pose（reference_frame_id、timestamp_ns、translation xyz、rotation wxyz）及 detections（class_id、score、box、可选 velocity）。可选首行 metadata 声明 object_classes/detector_classes，存在时核对类别表；只选择一个连续序列，不使用原 tracks 作为历史。公共 Profile 不暴露实际 N/M，常规报告不再输出这些内部维度或按它们分组，也不以输入/输出数量替代。
 
-真实序列可直接使用 [联合示例](DETECTION_TRACKING.md) 的 JSONL，或者外部系统提供相同 frame 契约的 JSONL：
+报告 schema_version=2，保存 measurements.jsonl/CSV、replay.jsonl、配置、SHA256、命令、环境和日志。帧中同时保存 detections/tracks 和匹配 EgoPose。`input_detections`、`track_count` 是公开数量。阶段名称使用 tracker.cpu.*、tracker.gpu.*；联合链路另有 detector.*，未执行阶段不填零。
 
-~~~bash
-python3 -B tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
-  --benchmark "$BENCH" --sequence /path/to/detections.jsonl \
-  --sequence-id scene_0 --warmup 10 --iterations 100 --profile
-~~~
+纯 GRAE FPS=1000/mean(update_ms)，联合 FPS=1000/mean(pipeline_ms)。infer_ms/update_ms 分别仅圈对应的公共调用，包含 SDK 所需同步和传输，排除配置、预加载、初始化、Profile 快照复制、结果序列化和报告写入。pipeline_ms 是 Infer 到 Update 完成的真实串行 wall，包含二者之间的 Header 校验；开启 Profile 时还包含中间 detector Profile 快照复制。初始化单独记录。Profile 会带来观测开销，主要性能比较使用 OFF 数据；不要把 pipeline FPS 当作含文件读取/解码的传感器端到端吞吐率。
 
-每行 frame 使用 `record_type: "frame"`、sequence、id、timestamp_ns、sequence_id、frame_id、ego_pose（reference_frame_id、timestamp_ns、translation xyz、rotation wxyz）及 detections（class_id、score、box [cx,cy,cz,l,w,h,yaw]、可选 velocity xy）。可选首行 metadata 声明 object_classes（联合示例为 detector_classes）；存在时核对输入类别表。只选择一个连续序列，不重排、跨序列匹配、重复播放、改写时间或补造 EgoPose；帧数至少为 warmup+iterations。真实位姿来源按输入记录，静止假设不视为实测。Benchmark 不执行检测器，也不使用原 JSONL 的 tracks 作为历史。
+Profile 快照在各次调用后分别获取，必须 success 且 complete；只使用实际执行的阶段。GRAE 阶段包括 geometry、prediction、features、runtime_validation、spatial_runtime/temporal_runtime、association、track_update、output_geometry；GPU spatial/temporal 是 enqueue 前后 Event 区间，不含显式传输。GPU/CPU 区间可以重叠，不能求和替代完整调用。
 
-| GRAE Profile stage | 含义 |
-|---|---|
-| cpu.geometry | 输入验证、类别过滤与参考系转换 |
-| cpu.prediction / cpu.features | 历史预测、首帧过滤和特征构建 |
-| cpu.runtime_validation | TensorRT 输入检查 |
-| cpu.spatial_runtime / cpu.temporal_runtime | 整个模块调用，含 Shape、缓冲、传输、提交和既有同步 |
-| gpu.spatial / gpu.temporal | 各网络 enqueueV3 前后 CUDA Event；不含显式 H2D/D2H |
-| cpu.association / cpu.track_update / cpu.output_geometry | 关联、候选状态更新/提交和公共结果转换 |
-
-每帧记录实际 N（首帧及类别过滤后的特征数量）、M（关联前历史数量，包括未输出的保留轨迹）、原始检测/输出轨迹数量。N=0 跳过两网络，M=0 仅可能执行 Spatial，未执行的阶段不填 0。报告按实际 (N,M) 分组统计 Update。生成 `report.json`、`measurements.csv`、带跟踪结果的 `measurements.jsonl`、runtime.log（真实输入还保存选定 replay.jsonl）；记录 GPU、构建信息及配置、Engine、输入和工具的 SHA256。此为开发工具的同对象代码测量，不替代独立安装库消费者的性能或生产验收。
+这些是源码应用通过共享 SDK 的性能结果，不等同于独立安装包消费者验收；验证边界见 [VALIDATION](VALIDATION.md)。
 
 ## 报告含义
 

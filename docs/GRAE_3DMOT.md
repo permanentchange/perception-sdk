@@ -110,7 +110,7 @@ cmake -S . -B build/grae -DCMAKE_BUILD_TYPE=Release \
   -DPERCEPTION_GRAE_MODEL_CONFIG="$GRAE_MODEL" \
   -DPERCEPTION_GRAE_REFERENCE_DIR="$GRAE_REF"
 cmake --build build/grae -j8
-build/grae/grae_3dmot_demo "$GRAE_DEPLOY"
+build/grae/grae_3dmot_demo --batch "$GRAE_DEPLOY" /path/to/replay.jsonl /path/to/new_results.jsonl
 ~~~
 
 实际配置目标平台的 CUDA/TensorRT 路径；Orin 可用显式 CMake include/library 路径或平台脚本。

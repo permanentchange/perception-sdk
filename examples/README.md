@@ -24,7 +24,7 @@
 | [minimal_centerpoint](minimal_centerpoint/README.md) | 已安装真实 SDK：单帧点云输入与 Detection 输出 | 第一次集成 CenterPointVoxel |
 | [bevfusion_det](bevfusion_det/main.cpp) | 离线 batch/benchmark/单帧 Demo | 离线测试、性能测量，不是最小应用 API |
 | [centerpoint_voxel](centerpoint_voxel/main.cpp) | 真实模型输入验证、PCD batch、benchmark | 离线诊断、性能测量 |
-| [grae_3dmot](grae_3dmot/README.md) | 正式公共 ITracker、连续帧 Update、Ego 输出与 Reset；真实 TensorRT | 第一次集成 GRAE，构造输入仅用于演示 |
+| [grae_3dmot](grae_3dmot/README.md) | 共享 SDK 的文件输入跟踪 Demo，支持 batch/benchmark | 重放已有检测与实际 EgoPose，不读取后端私有状态 |
 | [centerpoint_grae](../docs/DETECTION_TRACKING.md) | 真实 PCD 序列 → CenterPoint → 正式 GRAETracker → JSONL | 公共接口组合；位姿缺失时必须显式启用静止模式 |
 | [bevfusion_det_grae](../docs/DETECTION_TRACKING.md) | 复用 prepared 点云、图像、jobs，真实 Infer → Update | LiDAR+Camera 连续跟踪；不直接调用私有 Pipeline |
 | [consumer](consumer/CMakeLists.txt) | 安装包/Mock/no-backend 合约检测，按已安装包的 GRAE 能力选择工厂断言 | CMake 包验证，不是传感器接入样例 |

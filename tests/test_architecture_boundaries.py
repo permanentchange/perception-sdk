@@ -129,6 +129,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 command = ["cmake", "-S", str(ROOT), "-B", str(build),
                            "-DBUILD_TESTING=OFF", "-DPERCEPTION_BUILD_EXAMPLES=OFF",
                            "-DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF",
+                           "-DPERCEPTION_ENABLE_BEVFUSION_DET=OFF", "-DPERCEPTION_ENABLE_GRAE_3DMOT=OFF",
                            "-DPERCEPTION_BUILD_MOCK=" + ("ON" if mock else "OFF")]
                 for package in ("CUDAToolkit", "Protobuf", "Python3", "JPEG", "Eigen3", "yaml-cpp"):
                     command.append(f"-DCMAKE_DISABLE_FIND_PACKAGE_{package}=ON")

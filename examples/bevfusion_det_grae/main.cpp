@@ -1,60 +1,100 @@
-// [SDK API] Detector and tracker communicate only via DetectionResult/FrameContext.
-// [EXAMPLE ONLY] Reuse the existing prepared BIN/JPEG, FrameBundle and jobs readers.
-// [APP INTEGRATION] Provide measured EgoPose or explicitly request static-Ego smoke mode.
+// [SDK API] Public detector and tracker instances communicate via FrameContext/DetectionResult.
+// [EXAMPLE ONLY] Prepared sensor IO, sequence replay and timing live in this application.
+// [APP INTEGRATION] Supply synchronized inputs, measured poses and business class mapping.
 #include <perception/bevfusion_det.hpp>
 #include <perception/grae_3dmot.hpp>
+#include "../benchmark.hpp"
 #include "../bevfusion_det_support/prepared_frame.hpp"
 #include "../detection_tracking_support/support.hpp"
 #include <iostream>
 
 int main(int argc,char** argv) {
-    if (argc<5) {
-        std::cerr<<"Usage: bevfusion_det_grae_demo detector.yaml grae.yaml sequences.yaml output.jsonl [--static-ego] [--score-threshold value]\n";return 2;
+    if (argc<6) {
+        std::cerr<<"Usage: bevfusion_det_grae_demo (--batch|--benchmark) detector.yaml grae.yaml sequences.yaml output.jsonl "
+                   "[--static-ego] [--iterations N] [--profile] [--score-threshold VALUE]\n";return 2;
     }
-    using namespace perception;using namespace tracking_example;
+    using namespace perception;using namespace tracking_example;using namespace perception::example;
     std::unique_ptr<Jsonl> output;std::string sequence_id,frame_id,operation="configuration";
     try {
+        SelectMode(argc,argv);
         const auto options=ParseOptions(argc,argv,false);
+        if (options.warmup) throw std::runtime_error("Sensor tracking requires --warmup 0");
         BEVFusionDetConfig config;Require(LoadBEVFusionDetConfig(argv[1],config),"Load detector config");
         if (options.score_threshold) config.score_threshold=*options.score_threshold;
+        if (options.benchmark) config.diagnostic_directory.clear();
         GRAETrackerConfig tracker_config;Require(LoadGRAETrackerConfig(argv[2],tracker_config),"Load tracker config");
-        if (config.ego_frame_id!=tracker_config.ego_frame_id) throw std::runtime_error("Detector and tracker Ego frame configuration differs");
-        const auto sequences=LoadSequences(argv[3],config.ego_frame_id,false,options.static_ego);
-        // Validate every job/metadata correspondence before initializing models.
+        if (config.ego_frame_id!=tracker_config.ego_frame_id) throw std::runtime_error("Detector/tracker Ego frame differs");
+        auto sequences=LoadSequences(argv[3],config.ego_frame_id,false,options.static_ego);
+        if (options.benchmark && sequences.size()!=1) throw std::runtime_error("Benchmark requires one continuous sequence");
         std::vector<std::vector<std::pair<std::string,std::filesystem::path>>> jobs;
         for (const auto& sequence:sequences) {
             jobs.push_back(bevfusion_example::LoadPreparedJobs(sequence.jobs));
-            if (jobs.back().size()!=sequence.frames.size()) throw std::runtime_error("Jobs/metadata frame count differs");
+            if (jobs.back().size()!=sequence.frames.size()) throw std::runtime_error("Jobs/metadata count differs");
             for (std::size_t i=0;i<sequence.frames.size();++i)
                 if (jobs.back()[i].first!=sequence.frames[i].id) throw std::runtime_error("Jobs/metadata ID or order differs");
         }
+        if (options.iterations) {
+            if (sequences.size()!=1 || static_cast<std::size_t>(options.iterations)>sequences.front().frames.size())
+                throw std::runtime_error("--iterations exceeds one continuous sequence");
+            sequences.front().frames.resize(options.iterations);jobs.front().resize(options.iterations);
+        }
+        auto read=[&](std::size_t s,std::size_t i) {
+            auto owned=bevfusion_example::LoadPreparedFrame(jobs[s][i].second,config);
+            if (owned.timestamp_ns!=sequences[s].frames[i].context.header.timestamp_ns)
+                throw std::runtime_error("Prepared sensor timestamp differs from sequence");
+            return owned;
+        };
+        std::vector<bevfusion_example::OwnedFrame> loaded;
+        std::vector<FrameBundle> views;
+        if (options.benchmark) {
+            loaded.reserve(sequences.front().frames.size());
+            for (std::size_t i=0;i<sequences.front().frames.size();++i) loaded.push_back(read(0,i));
+            views.reserve(loaded.size());
+            for (std::size_t i=0;i<loaded.size();++i) {
+                auto bundle=loaded[i].View(config,sequences.front().frames[i].context.header.sequence_id);
+                bundle.context=sequences.front().frames[i].context;views.push_back(std::move(bundle));
+            }
+        }
         output=std::make_unique<Jsonl>(argv[4]);
-        std::unique_ptr<IBEVFusionDet> detector;
+        RunInfo info;info.algorithm="BEVFusionDetGRAE";info.device=config.device_id;
+        for (const auto& sequence:sequences) info.iterations+=sequence.frames.size();
+        std::unique_ptr<IBEVFusionDet> detector;auto start=BenchmarkClock::now();
         operation="CreateBEVFusionDet";Require(CreateBEVFusionDet(config,detector),operation.c_str());
+        info.detector_initialization_ms=Elapsed(start);
         tracker_config.object_classes=detector->object_classes();
-        std::unique_ptr<ITracker> tracker;
+        std::unique_ptr<ITracker> tracker;start=BenchmarkClock::now();
         operation="CreateGRAETracker";Require(CreateGRAETracker(tracker_config,tracker),operation.c_str());
+        info.tracker_initialization_ms=Elapsed(start);
         output->Metadata("BEVFusionDet",detector->object_classes(),tracker->supported_class_ids(),options,
-                         config.score_threshold,argv[1],argv[2]);
+                         config.score_threshold,argv[1],argv[2],&info);
+        ProfileScope profiling(options.profile);
+        struct Row {std::size_t sequence,frame;DetectionResult detections;TrackingResult tracks;Measurement measurement;};
+        std::vector<Row> rows;if (options.benchmark) rows.reserve(info.iterations);
+        std::size_t iteration=0;
         for (std::size_t s=0;s<sequences.size();++s) {
-            const auto& sequence=sequences[s];sequence_id=sequence.id;frame_id.clear();
-            operation="Reset";Require(tracker->Reset(),operation.c_str());
+            const auto& sequence=sequences[s];sequence_id=sequence.id;
+            if (s) {operation="Reset";Require(tracker->Reset(),operation.c_str());}
             for (std::size_t i=0;i<sequence.frames.size();++i) {
                 const auto& frame=sequence.frames[i];frame_id=frame.id;operation="LoadPreparedFrame";
-                const auto owned=bevfusion_example::LoadPreparedFrame(jobs[s][i].second,config);
-                if (owned.timestamp_ns!=frame.context.header.timestamp_ns) throw std::runtime_error("Prepared sensor timestamp differs from sequence metadata");
-                auto bundle=owned.View(config,frame.context.header.sequence_id);
-                bundle.context=frame.context; // same verified timestamp/Ego header, plus required pose
-                DetectionResult detections;TrackingResult tracks;
-                operation="Infer";Require(detector->Infer(bundle,detections),operation.c_str());
-                CheckHeader(detections.header,frame.context.header);
-                operation="Update";Require(tracker->Update(detections,bundle.context,tracks),operation.c_str());
-                operation="WriteResult";output->Result(sequence,frame,detections,tracks,options.static_ego);
+                bevfusion_example::OwnedFrame owned;FrameBundle bundle;
+                if (options.benchmark) bundle=views[i];
+                else {owned=read(s,i);bundle=owned.View(config,frame.context.header.sequence_id);bundle.context=frame.context;}
+                Row row;row.sequence=s;row.frame=i;operation="Infer/Update";
+                row.measurement=MeasureCalls(*tracker,frame.context,row.detections,row.tracks,options.profile,
+                                            [&](DetectionResult& result){return detector->Infer(bundle,result);});
+                row.measurement.iteration=iteration++;row.measurement.input_points=bundle.point_cloud.point_count;
+                if (options.benchmark) rows.push_back(std::move(row));
+                else {operation="WriteResult";output->Result(sequence,frame,row.detections,row.tracks,options.static_ego,&row.measurement);}
             }
+        }
+        for (const auto& row:rows) {
+            const auto& sequence=sequences[row.sequence];const auto& frame=sequence.frames[row.frame];
+            sequence_id=sequence.id;frame_id=frame.id;operation="WriteResult";
+            output->Result(sequence,frame,row.detections,row.tracks,options.static_ego,&row.measurement,true);
         }
         return 0;
     } catch (const std::exception& error) {
         if (output) output->Error(sequence_id,frame_id,operation,error.what());
-        std::cerr<<"FAIL "<<operation<<" sequence="<<sequence_id<<" frame="<<frame_id<<": "<<error.what()<<'\n';return 1;
+        std::cerr<<"FAIL "<<operation<<" frame="<<frame_id<<": "<<error.what()<<'\n';return 1;
     }
 }

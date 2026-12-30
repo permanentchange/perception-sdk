@@ -82,7 +82,7 @@ def main():
         raise RuntimeError(f"cudaGetDeviceCount failed: {status}")
     directory = Path(tempfile.mkdtemp(prefix="tracking-smoke-", dir=args.executable.resolve().parent))
     output = directory / "tracks.jsonl"
-    command = [str(args.executable.resolve()), job["detector_config"], job["tracker_config"], job["sequence"], str(output), *job.get("options", [])]
+    command = [str(args.executable.resolve()), "--batch", job["detector_config"], job["tracker_config"], job["sequence"], str(output), *job.get("options", [])]
     result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     (directory / "run.log").write_text(result.stdout)
     if result.returncode:
