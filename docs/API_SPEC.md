@@ -12,27 +12,34 @@ Status ITracker::Update(const DetectionResult&, const FrameContext&, TrackingRes
 Status ITracker::Reset();
 ```
 
-不强制纯LiDAR和联合感知共享输入或基类。实例通过具体工厂创建：
-- CreateCenterPointVoxel(CenterPointVoxelConfig, unique_ptr<ILidarDetector>&)
-- CreateBEVFusionDet(BEVFusionDetConfig, unique_ptr<IBEVFusionDet>&)
-- CreateBEVFusion(BEVFusionConfig, unique_ptr<IBEVFusion>&)
-- CreateGRAETracker(GRAETrackerConfig, unique_ptr<ITracker>&)
+各算法通过独立工厂创建，配置以 const 引用传入：
 
-实际签名均为const配置引用。创建失败保留原有指针，成功后实例可执行；RAII销毁。公共头文件仅依赖标准库。普通查询和调用也由调用方串行，同实例不支持并发调用/销毁。
+```cpp
+Status CreateCenterPointVoxel(const CenterPointVoxelConfig&, std::unique_ptr<ILidarDetector>&);
+Status CreateBEVFusionDet(const BEVFusionDetConfig&, std::unique_ptr<IBEVFusionDet>&);
+Status CreateBEVFusion(const BEVFusionConfig&, std::unique_ptr<IBEVFusion>&);
+Status CreateGRAETracker(const GRAETrackerConfig&, std::unique_ptr<ITracker>&);
+```
+
+上述符号位于 `perception` 命名空间。创建失败保留原有指针，成功后实例可执行；用 unique_ptr 管理生命周期。公共头文件仅依赖标准库。普通查询和调用也由调用方串行，同实例不支持并发调用或销毁。
 
 ## 2. 配置与元数据
 
-各算法 Load*Config 接口把 YAML 加载为各自强类型配置，失败不覆盖原配置。CenterPoint、BEVFusionDet 与 GRAE 有真实加载器，正式 BEVFusion 加载器返回 NotSupported；Mock 加载器不解析 YAML。
+`Load*Config` 读取算法自己的部署 YAML，填充强类型配置；失败保留原配置。模型 manifest 和部署配置是不同文件：manifest 描述模型与 Engine，部署配置描述设备、坐标、标定及业务类别。
 
-CenterPointVoxelConfig公开model_config_path、device_id、ego_frame_id、optional score_threshold。路径指向算法manifest，部署YAML中的相对路径相对于部署YAML，直接构造相对路径相对于进程工作目录；manifest资产相对于manifest目录。score_threshold仅覆盖最终分数阈值，不覆盖解码和逐类阈值。不支持的旧manifest需显式转换，不能猜字段。
+| 配置 | 部署 YAML 中的模型路径键 | 部署参数 |
+|---|---|---|
+| `CenterPointVoxelConfig` | `model_config_path` | `device_id`、`ego_frame_id`、可选最终 `score_threshold` |
+| `BEVFusionDetConfig` | `model_config` | 点云/Ego 坐标关系、每路相机 source/标定/preprocessing、禁用槽、时间容差、最终阈值与可选诊断目录 |
+| `GRAETrackerConfig` | `model_config` | `device_id`、`ego_frame_id`、必填 `object_classes`、可选 `class_mapping` |
 
-BEVFusionDetConfig 持有 model_config_path、device_id、point_cloud_frame_id、ego_frame_id、T_ego_from_point_cloud、每路相机独立的 source、标定和 preprocessing（可选逻辑矫正、Crop、Resize、Normalize）、禁用相机 ID、max_time_delta_ns、score_threshold（默认 0.3，仅最终过滤）及可选诊断目录。部署 YAML 的 model_config 指向 BEVFusionDet 部署 manifest；相机槽、类别、Query、图外参数均由模型声明，Engine 端口由运行时核对。仅接受符合 [BEVFusionDet 契约](BEVFUSION_DET.md) 的输入。
+三个 C++ 配置结构中的模型路径成员均名为 `model_config_path`。YAML 相对路径以所属 YAML 目录解析；直接构造 C++ 配置中的相对路径以进程工作目录解析，模型资产相对 manifest 目录解析。不能把模型 manifest 当作部署 YAML 传给加载器。
 
-point_cloud_frame_id 匹配点云 Header，ego_frame_id 匹配 Context 和公共输出 Header；两者是坐标名称，不触发数据转换。T_ego_from_point_cloud 用于输入点云坐标到 Ego 的实际几何变换。公共成员及 YAML 已统一使用这组名称；旧坐标字段仅支持显式离线迁移，加载失败保留原配置。消费者需更新旧成员访问并使用匹配的头文件与库重新编译，迁移说明见 [BEVFusionDet](BEVFUSION_DET.md#3-runtime-配置和输入)。
+BEVFusionDet 的 `point_cloud_frame_id` 匹配点云 Header，`ego_frame_id` 匹配 Context 和输出 Header；名称不转换坐标。`T_ego_from_point_cloud` 表示输入点云到 Ego 的实际平移与 Yaw 变换，用于相机几何和检测输出，不预先变换模型输入。模型槽位、类别和几何由 V2 manifest 声明。完整配置见 [BEVFusionDet](BEVFUSION_DET.md#3-runtime-配置和输入)。
 
-BEVFusionConfig 另有固定 cameras 与 occupancy_memory_type；GRAETrackerConfig 持有输入 Object 类别表及可选 class_mapping，属于 GRAE 专属部署参数，见 [GRAE](GRAE_3DMOT.md)。模型固有输入输出、权重、预处理、网格及模型固有类别规则在模型 manifest；设备、安装标定、输出位置、已明确支持的阈值属于部署参数。按真实需求增加强类型字段，不设计动态配置字典。
+CenterPoint 的可选分数覆盖仅作用于 NMS 后的最终输出；BEVFusionDet 的 `score_threshold` 默认 0.3，也只作用于最终过滤。GRAE 输入类别表和显式映射见 [GRAE](GRAE_3DMOT.md#输入类别适配)。预留的 BEVFusion 配置另有固定 cameras 和 occupancy_memory_type，其正式加载器返回 NotSupported。
 
-SDK 0.4.0 的共享库 SOVERSION 为 1。使用 GRAETrackerConfig（含 class_mapping）或 BEVFusionDetConfig（统一相机预处理配置）等公开结构的消费者必须用匹配版本的头文件与共享库重新编译链接。不得混用不同版本 ABI。
+SDK 0.4.0 的共享库 SOVERSION 为 1。消费者必须使用匹配版本的公共头文件与共享库编译链接。
 
 各执行接口提供object_classes()。BEVFusionDet 另提供 required_camera_ids()，BEVFusion 另提供 occupancy_classes()/required_camera_ids()，Tracker 提供 supported_class_ids()。const引用在实例生命期内稳定；销毁后需要使用则自行拷贝。相机按ID匹配，不按输入vector位置猜槽位。
 
@@ -81,7 +88,7 @@ message供诊断，程序不解析文本。具体执行中发生致命设备错�
 
 Mock与真实后端互斥，安装目录分离。Mock需显式PERCEPTION_BUILD_MOCK和消费者PERCEPTION_ACCEPT_MOCK；生产工厂没有自动Mockfallback。真实消费者按 [构建指南](BUILD_AND_RUN.md) 请求对应组件（CenterPointVoxel、BEVFusionDet 或 GRAE3DMOT）。真实组件请求拒绝 Mock/no-backend 包。该组件是构建能力声明，不替代动态依赖及模型加载检查。
 
-三个真实后端可单独或组合构建；未启用的工厂返回 NotSupported。GRAE 默认关闭；非 Mock 构建中三个真实后端均关闭时为 no-backend，不提供 CPU 推理后端。平台、精度和安装验收见 [验证记录](VALIDATION.md)。
+三个真实后端可单独或组合构建；未启用的工厂返回 NotSupported。非 Mock 新构建默认启用三个真实后端；非 Mock 构建中三个真实后端均关闭时为 no-backend，不提供 CPU 推理后端。平台、精度和安装验收见 [验证记录](VALIDATION.md)。
 
 MockCenterPoint接受mock://centerpoint_voxel，非空XYZ点云返回固定car；MockFusion固定输出人工Detection+2×3×4 OCC；MockTracker仅按同类同中心生成测试ID。测试类别不是正式模型类别，不验证模型精度或实际自车坐标转换。
 
@@ -98,7 +105,7 @@ if (!status.ok()) return status;
 
 ```
 
-数据输入由上游准备，不需要暴露 CUDA/TensorRT 头文件给调用者。BEVFusionDet 以 `CreateBEVFusionDet(config, detector)` 创建，`Infer(FrameBundle, DetectionResult)` 返回，接受模型声明的相机槽、标定与数据布局。完整调用见 [BEVFusionDet](BEVFUSION_DET.md)、[BEVFusionDet 最小示例](../examples/minimal_bevfusion_det/README.md)、[BEVFusionDet 持续推理示例](../examples/streaming_bevfusion_det/README.md)、[CenterPoint 使用指南](CENTERPOINT_VOXEL.md) 与 [最小 C++ 示例](../examples/minimal_centerpoint/README.md)。
+数据输入由上游准备，不需要暴露 CUDA/TensorRT 头文件给调用者。PCD/JPEG/PNG 文件读取、`--nus-root`、输入清单、Benchmark、可视化和检测跟踪组合均属于源码应用工具，不是 SDK 接口。BEVFusionDet 以 `CreateBEVFusionDet(config, detector)` 创建，`Infer(FrameBundle, DetectionResult)` 返回，接受模型声明的相机槽、标定与数据布局。完整调用见 [BEVFusionDet](BEVFUSION_DET.md)、[BEVFusionDet 最小示例](../examples/minimal_bevfusion_det/README.md)、[BEVFusionDet 持续推理示例](../examples/streaming_bevfusion_det/README.md)、[CenterPoint 使用指南](CENTERPOINT_VOXEL.md) 与 [最小 C++ 示例](../examples/minimal_centerpoint/README.md)。
 
 ## 8. 版本查询
 

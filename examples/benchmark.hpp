@@ -43,12 +43,12 @@ inline void WriteGpu(std::ostream& out,int device) {
 }
 struct BenchmarkFrame {std::string id;std::size_t points;};
 // All input loading and device-input uploads must finish before entering here.
-// Calls cycle over frames. Warmup is a total call count, not a per-frame count.
+// The CLI selects a sequence prefix or one repeated frame; warmup is a total call count.
 // Keep every measured result in memory, and serialize only after the hot loop.
 // This also provides output evidence for offline profiling equivalence checks.
 template<class Infer>
 int RunBenchmark(const std::string& output,const std::string& algorithm,double init_ms,int device,
-                 int warmup,int iterations,bool profile,const std::vector<BenchmarkFrame>& frames,Infer infer) {
+                 int warmup,int iterations,bool profile,const std::vector<BenchmarkFrame>& frames,const ClassTable& classes,Infer infer) {
     if(frames.empty())throw std::invalid_argument("No benchmark frames");
     if(std::filesystem::exists(output))throw std::runtime_error("Refusing to overwrite benchmark output");
     struct Reset {~Reset(){SetInferenceProfilingEnabled(false);}} reset;
@@ -73,10 +73,14 @@ int RunBenchmark(const std::string& output,const std::string& algorithm,double i
     out<<std::setprecision(12)<<"{\"record_type\":\"metadata\",\"algorithm\":"<<Quote(algorithm)
        <<",\"initialization_ms\":"<<init_ms<<",\"warmup\":"<<warmup<<",\"iterations\":"<<iterations
        <<",\"profile\":"<<(profile?"true":"false")<<",\"sdk_build\":"<<Quote(GetBuildInfo())<<",\"gpu\":";
-    WriteGpu(out,device);out<<"}\n";
+    WriteGpu(out,device);out<<",\"classes\":[";bool first_class=true;
+    for(const auto& c:classes){if(!first_class)out<<',';first_class=false;out<<"{\"id\":"<<c.id<<",\"name\":"<<Quote(c.name)<<'}';}
+    out<<"]}\n";
     for(std::size_t i=0;i<rows.size();++i) {
         const auto& r=rows[i];const auto& f=frames[r.frame];
         out<<"{\"record_type\":\"measurement\",\"iteration\":"<<i<<",\"frame\":"<<Quote(f.id)
+           <<",\"timestamp_ns\":"<<r.result.header.timestamp_ns<<",\"sequence_id\":"<<r.result.header.sequence_id
+           <<",\"frame_id\":"<<Quote(r.result.header.frame_id)
            <<",\"input_points\":"<<f.points<<",\"detection_count\":"<<r.result.objects.size()<<",\"infer_ms\":"<<r.ms;
         if(profile) out<<",\"profile_wall_ms\":"<<r.profile.wall_ms;
         out<<",\"stages\":[";bool first=true;

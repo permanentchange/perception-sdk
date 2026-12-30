@@ -6,7 +6,7 @@
 |---|---|---|
 | 已有检测 → GRAE | tools/grae_3dmot | grae_3dmot_demo |
 | PCD → CenterPoint → GRAE | tools/centerpoint_grae | centerpoint_grae_demo |
-| prepared 点云/图像 → BEVFusionDet → GRAE | tools/bevfusion_det_grae | bevfusion_det_grae_demo |
+| 原始点云/图像 → BEVFusionDet → GRAE | tools/bevfusion_det_grae | bevfusion_det_grae_demo |
 
 ## 数据与类别
 
@@ -16,7 +16,7 @@
 
 纯 GRAE 从部署 YAML 的 object_classes 和 class_mapping 读取人工确认的输入类别。已有检测结果的框格式一致，frame 可为点云绝对路径或采集时间戳，由统一数据集索引关联，不按检测算法分支。重复测量取首次结果，空检测帧保留。
 
-联合 Demo 创建检测器后通过 object_classes() 取得实际输入类别表，再按 GRAE 部署的 class_mapping 映射。映射名称必须覆盖该实际类别表，值为 car/pedestrian/bicycle/bus/motorcycle/trailer/truck 或 null；不猜测 bi、tri、sight 等业务语义。不同模型的 ID 不保证同义。配置语义见 [GRAE](GRAE_3DMOT.md#输入类别适配)。
+GRAE 部署的 object_classes 必须匹配实际检测器的 ID 和名称。联合 Demo 创建检测器后通过 object_classes() 确认实际类别，再按部署的 class_mapping 映射。映射名称必须覆盖该实际类别表，值为 car/pedestrian/bicycle/bus/motorcycle/trailer/truck 或 null；不猜测 bi、tri、sight 等业务语义。不同模型的 ID 不保证同义。配置语义见 [GRAE](GRAE_3DMOT.md#输入类别适配)。
 
 ## 准备模型与构建
 
@@ -56,14 +56,14 @@ python3 tools/centerpoint_grae/benchmark_centerpoint_grae.py /path/to/centerpoin
   --demo "$BUILD_DIR/centerpoint_grae_demo" --profile
 
 python3 tools/bevfusion_det_grae/benchmark_bevfusion_det_grae.py \
-  --prepared-dir /path/to/bevfusion_prepared \
+  --runtime /path/to/bevfusion_runtime.yaml \
   --tracker-config /path/to/bevfusion_grae.yaml --nus-root "$NUS_ROOT" \
   --demo "$BUILD_DIR/bevfusion_det_grae_demo" --profile
 ```
 
-Python 统一使用 `--demo`，没有旧参数别名。每个入口默认在对应 test_outputs/算法名/benchmark 下生成唯一运行目录；`--output-dir` 指定父目录。新 Recording 模式默认全部唯一帧、warmup=0，非零 warmup 拒绝；`--iterations N` 仅选择前 N 帧，超过可用数量报错，不循环。联合入口的 `--score-threshold` 只覆盖检测器最终过滤。BEV 可用 `--model-config` 替换 prepared 模型。
+Python 统一使用 `--demo`，没有旧参数别名。每个入口默认在对应 test_outputs/算法名/benchmark 下生成唯一运行目录；`--output-dir` 指定父目录。Recording 模式默认全部唯一帧、warmup=0，非零 warmup 拒绝；`--iterations N` 仅选择前 N 帧，超过可用数量报错，不循环。联合入口的 `--score-threshold` 只覆盖检测器最终过滤。BEV 可用 `--model-config` 替换 runtime 指向的模型。
 
-读取和转换保持应用层职责：CenterPoint 使用原始 Ego PCD；BEV 复用现成 prepared runtime/jobs/frame，不重新转换传感器数据。两条链路从数据集对齐位姿，内部准备 sequences.yaml。已有检测入口不重新执行检测器。
+读取和转换保持应用层职责：CenterPoint 使用原始 Ego PCD；BEV 使用已确认的 runtime 并直接读取原始 PCD/JPEG/PNG。两条链路从数据集对齐位姿，运行目录保存 inputs.yaml、sequences.yaml；BEV 的 jobs/frame 描述仅引用原始文件，不生成 BIN 或媒体副本。已有检测入口不重新执行检测器。
 
 输出 measurements.jsonl/CSV、report.json、replay.jsonl、配置和 runtime.log。报告只在完整成功后生成。检测失败不 Update，跟踪失败不发布旧结果；非零退出并保留失败输出与日志。计时和公共 Profile 口径见 [Benchmark](BENCHMARK.md#grae-3dmot)。
 
@@ -96,6 +96,6 @@ GRAE 内部只做跟踪所需的 XY 恒速预测和有限漏检补偿，不是�
 "$BUILD_DIR/grae_3dmot_demo" --batch grae.yaml replay.jsonl new_tracks.jsonl
 ```
 
-联合 sequences.yaml 格式仍为 sequences 数组，sequence 项含 id、reference_frame_id、frames；每帧含 id、timestamp_ns、可选 sequence_id、ego_pose.translation/rotation。CenterPoint 帧还含 pcd；BEV sequence 项含 jobs，并要求 ID/数量/顺序与 prepared jobs 相同。batch 可处理显式声明的独立序列并在边界 Reset；新 Python Recording 入口只生成一个连续序列。只有旧的显式静止烟测才使用 C++ --static-ego，不能覆盖已有位姿。
+联合 sequences.yaml 格式仍为 sequences 数组，sequence 项含 id、reference_frame_id、frames；每帧含 id、timestamp_ns、可选 sequence_id、ego_pose.translation/rotation。CenterPoint 帧还含 pcd；BEV sequence 项含 jobs，并要求 ID/数量/顺序与传感器 jobs 相同。batch 可处理显式声明的独立序列并在边界 Reset；新 Python Recording 入口只生成一个连续序列。只有旧的显式静止烟测才使用 C++ --static-ego，不能覆盖已有位姿。
 
-旧 prepare_grae_tracking_sequence.py 只服务旧 Xtreme1 风格静止烟测，不用于上述 Recording 输入。真实移动自车、MOT 指标、独立安装库验收和当前验证状态见 [VALIDATION](VALIDATION.md)。
+真实移动自车、MOT 指标、独立安装库验收和当前验证状态见 [VALIDATION](VALIDATION.md)。

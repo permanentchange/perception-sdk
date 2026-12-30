@@ -1,4 +1,4 @@
-#include "../examples/centerpoint_voxel/pcd_reader.hpp"
+#include "../examples/pcd_reader.hpp"
 #include <iostream>
 
 using perception::example::ReadPcd;

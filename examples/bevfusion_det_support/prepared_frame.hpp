@@ -1,5 +1,5 @@
 #pragma once
-// [EXAMPLE ONLY] Prepared YAML/BIN/JPEG input adapter, not installed SDK API.
+// [EXAMPLE ONLY] Raw-file YAML/PCD/BIN/JPEG input adapter, not installed SDK API.
 // [SDK API] Types named perception:: come from <perception/...> headers.
 // See examples/README.md for the exact API versus example boundary.
 #include <perception/bevfusion_det.hpp>
@@ -20,10 +20,11 @@ struct CameraFrame {
     std::vector<std::uint8_t> rgb;
 };
 
-// [EXAMPLE ONLY] Storage owner for prepared sensor bytes; NOT an SDK type.
+// [EXAMPLE ONLY] Storage owner for sensor bytes; NOT an SDK type.
 // Keep the owner alive and unchanged until Infer returns.
 struct OwnedFrame {
     std::int64_t timestamp_ns{0};
+    std::uint64_t sequence_id{0};
     std::int64_t lidar_timestamp_ns{0};
     std::vector<float> xyzih;
     std::vector<CameraFrame> cameras;

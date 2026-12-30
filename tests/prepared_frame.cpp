@@ -37,6 +37,8 @@ int main() {
         {std::ofstream file(fixture.root/"points.bin",std::ios::binary);file.write(reinterpret_cast<const char*>(point),sizeof(point));Check(file.good());}
         BEVFusionDetConfig config;config.ego_frame_id="vehicle";config.point_cloud_frame_id="lidar";
         config.disabled_camera_ids={"disabled"};
+        BEVFusionDetCameraConfig camera;camera.camera_id="camera_image_0";camera.source.width=2;camera.source.height=1;
+        config.cameras.push_back(camera);
         const auto path=fixture.root/"frame.yaml";
         const auto write=[&](bool separate) {
             std::ofstream file(path);
@@ -63,7 +65,15 @@ int main() {
         {std::ofstream jobs(fixture.root/"jobs.yaml");jobs<<"- {id: a, frame: frame.yaml, phase: test, warmup: 1, repeat: 2}\n";}
         const auto jobs=LoadPreparedJobs(fixture.root/"jobs.yaml");
         Check(jobs.size()==1 && jobs[0].first=="a" && jobs[0].second==path);
-        std::cout<<"PASS shared prepared reader: independent/legacy times, disabled cameras, relative paths and borrowed storage\n";
+        {std::ofstream pcd(fixture.root/"points.pcd");pcd<<"VERSION 0.7\nFIELDS x y z intensity has_intensity ring\nSIZE 4 4 4 4 1 2\nTYPE F F F F U U\nWIDTH 3\nHEIGHT 1\nPOINTS 3\nDATA ascii\n1 2 3 4 1 7\nnan nan nan 0 0 8\n5 6 7 8 1 9\n";}
+        {std::ofstream file(path);file<<"timestamp_ns: 1700000000000000100\nsequence_id: 23\npoints: points.pcd\nimages: []\n";}
+        const auto raw=LoadPreparedFrame(path,config);
+        Check(raw.xyzih==std::vector<float>({1,2,3,4,1,5,6,7,8,1})&&raw.sequence_id==23);
+        for(const auto* attributes:{"nan 1","4 2"}) {
+            {std::ofstream pcd(fixture.root/"points.pcd");pcd<<"FIELDS x y z intensity has_intensity\nSIZE 4 4 4 4 1\nTYPE F F F F U\nWIDTH 1\nHEIGHT 1\nPOINTS 1\nDATA ascii\n1 2 3 "<<attributes<<"\n";}
+            bool rejected=false;try{(void)LoadPreparedFrame(path,config);}catch(const std::runtime_error&){rejected=true;}Check(rejected);
+        }
+        std::cout<<"PASS shared raw-file reader: independent/legacy times, disabled cameras, relative paths and borrowed storage\n";
         return 0;
     } catch (const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

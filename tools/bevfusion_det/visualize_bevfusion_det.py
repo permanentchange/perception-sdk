@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-"""
-BEVFusionDet inference and BEV visualization.
+"""Render saved BEVFusionDet results as BEV PNG/HTML and capture-timed MP4.
 
-Supported input directories:
-    1. Prepared dataset: runtime.yaml + jobs.yaml
-    2. Benchmark result: runtime.yaml + jobs.yaml + measurements.jsonl
-    3. Batch result: runtime.yaml + jobs.yaml + detections.jsonl
-
-Existing detection results are reused by default.
+Reads runtime.yaml plus inputs.yaml (or legacy jobs/frame descriptors), and saved
+measurements.jsonl/detections.jsonl. Never runs inference. --rate defaults to 1.
 """
 
 import argparse
+from html import escape
+from fractions import Fraction
 import json
 import math
-import os
+import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -33,6 +31,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from bevfusion_det.bevfusion_det_contract import read_yaml, validate_runtime_frames
+from point_cloud_io import read_pcd
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -43,50 +42,26 @@ DEFAULT_RANGE_M = 20.0
 DEFAULT_IMAGE_SIZE = 1200
 
 
-def write_yaml(path, data):
-    with Path(path).open("w", encoding="utf-8") as f:
-        yaml.safe_dump(data, f, sort_keys=False)
-
-
 def resolve_path(base, path):
     path = Path(path)
     return (base / path).resolve() if not path.is_absolute() else path
 
 
-def find_executable(explicit=None):
-    """Find the BEVFusionDet C++ inference executable."""
-
-    if explicit is not None:
-        candidates = [Path(explicit).expanduser()]
-
-        executable = shutil.which(str(explicit))
-        if executable:
-            candidates.append(Path(executable))
-    else:
-        candidates = [
-            REPO_ROOT / "build/release" / EXECUTABLE_NAME,
-            REPO_ROOT / "build" / EXECUTABLE_NAME,
-            REPO_ROOT / "build/orin" / EXECUTABLE_NAME,
-            REPO_ROOT / "build/x86_64" / EXECUTABLE_NAME,
-        ]
-
-        executable = shutil.which(EXECUTABLE_NAME)
-        if executable:
-            candidates.append(Path(executable))
-
-    for candidate in candidates:
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return candidate.resolve()
-
-    raise FileNotFoundError(
-        f"Cannot find {EXECUTABLE_NAME}. "
-        "Build the SDK or specify --executable."
-    )
-
-
 def load_jobs(input_dir):
     """Resolve frame and point-cloud paths."""
 
+    if (input_dir / "inputs.yaml").is_file():
+        rows = read_yaml(input_dir / "inputs.yaml")
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("Expected nonempty inputs.yaml")
+        frames = {}
+        for row in rows:
+            key = str(row["id"])
+            if key in frames:
+                raise ValueError(f"Duplicate input ID: {key}")
+            frames[key] = {"frame": input_dir / "inputs.yaml", "points": resolve_path(input_dir, row["points"]),
+                           "timestamp_ns": row["timestamp_ns"]}
+        return frames
     jobs = read_yaml(input_dir / "jobs.yaml")
 
     if not isinstance(jobs, list) or not jobs:
@@ -104,12 +79,10 @@ def load_jobs(input_dir):
         frame = read_yaml(frame_path)
         points_path = resolve_path(frame_path.parent, frame["points"])
 
-        if not points_path.is_file():
-            raise FileNotFoundError(points_path)
-
         frames[frame_id] = {
             "frame": frame_path,
             "points": points_path,
+            "timestamp_ns": frame.get("timestamp_ns"),
         }
 
     return frames
@@ -182,12 +155,13 @@ def draw_bev(
 ):
     """Render a prepared XYZIH point cloud and Ego-frame boxes."""
 
-    raw = np.fromfile(points_path, dtype="<f4")
-
-    if raw.size % 5 != 0:
-        raise ValueError(f"Invalid XYZIH file: {points_path}")
-
-    points = raw.reshape(-1, 5)[:, :3].astype(np.float64)
+    if Path(points_path).suffix.lower() == ".pcd":
+        points = read_pcd(Path(points_path), validate_attributes=True)[:, :3].astype(np.float64)
+    else:
+        raw = np.fromfile(points_path, dtype="<f4")
+        if raw.size % 5 != 0:
+            raise ValueError(f"Invalid XYZIH file: {points_path}")
+        points = raw.reshape(-1, 5)[:, :3].astype(np.float64)
 
     # Remove invalid XYZ before coordinate transformation.
     points = points[np.isfinite(points).all(axis=1)]
@@ -415,294 +389,202 @@ def make_output_dir(input_dir, requested):
     )
 
 
-def run_inference(
-    executable,
-    config,
-    frames,
-    selected,
-    output_dir,
-):
-    """Run one inference per selected frame."""
-
-    config = dict(config)
-
-    # Visualization does not need expensive tensor diagnostics.
-    config.pop("diagnostic_directory", None)
-
-    runtime_path = output_dir / "runtime.yaml"
-    jobs_path = output_dir / "jobs.yaml"
-    results_path = output_dir / "detections.jsonl"
-
-    jobs = [
-        {
-            "id": frame_id,
-            "phase": "visualization",
-            "frame": str(frames[frame_id]["frame"]),
-        }
-        for frame_id in selected
-    ]
-
-    write_yaml(runtime_path, config)
-    write_yaml(jobs_path, jobs)
-
-    command = [
-        str(executable),
-        "--batch",
-        str(runtime_path),
-        str(jobs_path),
-        str(results_path),
-    ]
-
-    print(f"Executable: {executable}", flush=True)
-    print(f"Running inference on {len(jobs)} frames", flush=True)
-
-    subprocess.run(command, check=True)
-
-    return results_path
+def video_timeline(frames, selected, rate):
+    """Use capture times, preserving gaps and quantizing relative times only."""
+    timestamps = {}
+    for frame_id, frame in frames.items():
+        stamp = frame["timestamp_ns"]
+        if isinstance(stamp, str) and re.fullmatch(r"[0-9]+", stamp):
+            stamp = int(stamp)
+        if type(stamp) is not int or not 0 <= stamp <= 2**63 - 1:
+            raise ValueError(f"--mp4 requires integer timestamp_ns in frame YAML: {frame['frame']}")
+        timestamps[frame_id] = stamp
+    ordered = sorted(selected, key=lambda key: timestamps[key])
+    stamps = [timestamps[key] for key in ordered]
+    if not stamps:
+        raise ValueError("No frames with results selected for --mp4")
+    if any(b <= a for a, b in zip(stamps, stamps[1:])):
+        raise ValueError("--mp4 requires distinct capture timestamps for selected frames")
+    # Estimate the final hold from the source sequence rather than a sparse
+    # --frame selection. A single source frame is held for 0.1 seconds at 1x.
+    source_stamps = sorted(set(timestamps.values()))
+    intervals = [Fraction(b - a) for a, b in zip(source_stamps, source_stamps[1:])]
+    last_hold_ns = statistics.median(intervals) if intervals else Fraction(100_000_000)
+    speed = Fraction(str(rate))
+    boundaries = [round(Fraction(stamp - stamps[0], 1000) / speed) for stamp in stamps]
+    boundaries.append(round((Fraction(stamps[-1] - stamps[0]) + last_hold_ns) / (1000 * speed)))
+    durations_us = [b - a for a, b in zip(boundaries, boundaries[1:])]
+    if any(duration <= 0 for duration in durations_us):
+        raise ValueError("--rate is too high to preserve all frames at microsecond video precision")
+    if boundaries[-1] > 2**63 - 1:
+        raise ValueError("--rate is too low: video duration exceeds the FFmpeg time range")
+    return ordered, durations_us
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="BEVFusionDet inference and BEV visualization."
-    )
+def timestamp_expression(timestamps, begin=0, end=None):
+    """Build a balanced FFmpeg expression for capture-derived timestamps."""
+    if end is None:
+        end = len(timestamps)
+    if end - begin == 1:
+        return str(timestamps[begin])
+    middle = (begin + end) // 2
+    return (f"if(lt(N,{middle}),{timestamp_expression(timestamps, begin, middle)},"
+            f"{timestamp_expression(timestamps, middle, end)})")
 
-    parser.add_argument(
-        "input_dir",
-        type=Path,
-        help="Prepared dataset or existing benchmark/result directory.",
-    )
 
-    parser.add_argument(
-        "--output-dir",
-        type=Path,
-        help="Output directory; defaults to a new directory under input_dir.",
-    )
+def encode_mp4(ffmpeg, output, filenames, durations_us):
+    """Encode existing PNGs with microsecond PTS, compatible with FFmpeg 4.4."""
+    if not filenames or len(filenames) != len(durations_us):
+        raise ValueError("Expected one video duration for each PNG")
+    target = output / "bevfusion_det.mp4"
+    partial = output / "bevfusion_det.partial.mp4"
+    if target.exists() or partial.exists():
+        raise FileExistsError(f"Refusing to overwrite video in {output}")
 
-    parser.add_argument(
-        "--executable",
-        type=Path,
-        help="Optional C++ inference executable; normally auto-detected.",
-    )
+    # Feed images via concat without unsupported per-file `option` lines.
+    # setpts supplies exact timing instead of the PNG demuxer's 25 Hz clock.
+    entries = ["ffconcat version 1.0"]
+    timestamps = [0]
+    for filename, duration in zip(filenames, durations_us):
+        if not re.fullmatch(r"[A-Za-z0-9_.%~-]+", filename):
+            raise ValueError(f"Expected generated PNG filename: {filename}")
+        if type(duration) is not int or duration <= 0:
+            raise ValueError("Expected positive integer video duration in microseconds")
+        entries.append(f"file '{filename}'")
+        timestamps.append(timestamps[-1] + duration)
+    # Repeat the final image to mark the end of its hold.
+    entries.append(f"file '{filenames[-1]}'")
+    manifest = output / "video.ffconcat"
+    attempt = 0
+    while manifest.exists() or manifest.with_suffix(".filter").exists():
+        attempt += 1
+        manifest = output / f"video-{attempt:04d}.ffconcat"
+    with manifest.open("x", encoding="utf-8") as stream:
+        stream.write("\n".join(entries) + "\n")
+    filter_path = manifest.with_suffix(".filter")
+    with filter_path.open("x", encoding="utf-8") as stream:
+        stream.write("settb=expr=1/1000000,setpts='" + timestamp_expression(timestamps)
+                     + "',pad=ceil(iw/2)*2:ceil(ih/2)*2\n")
+    log_path = output / "ffmpeg.log"
+    attempt = 0
+    while log_path.exists():
+        attempt += 1
+        log_path = output / f"ffmpeg-{attempt:04d}.log"
+    command = [ffmpeg, "-hide_banner", "-nostdin", "-n", "-f", "concat", "-safe", "0",
+               "-i", manifest.name, "-map", "0:v:0", "-an",
+               "-filter_script:v", filter_path.name, "-c:v", "libx264",
+               "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+               "-r", "30", "-vsync", "vfr", "-enc_time_base", "1:1000000",
+               "-video_track_timescale", "1000000", "-movflags", "+faststart", partial.name]
+    print(f"FFmpeg log: {log_path}", flush=True)
+    try:
+        with log_path.open("x", encoding="utf-8") as log:
+            log.write(json.dumps(command, ensure_ascii=True) + "\n")
+            log.flush()
+            completed = subprocess.run(command, cwd=output, stdout=log, stderr=subprocess.STDOUT)
+        if completed.returncode:
+            tail = "\n".join(log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-15:])
+            raise RuntimeError(f"FFmpeg failed ({completed.returncode}); see {log_path}\n{tail}")
+        if not partial.is_file() or partial.stat().st_size == 0:
+            raise RuntimeError(f"FFmpeg produced no video; see {log_path}")
+        partial.rename(target)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    return target
 
-    parser.add_argument(
-        "--model-config",
-        type=Path,
-        help="Override model configuration when running inference.",
-    )
 
-    parser.add_argument(
-        "--score-threshold",
-        type=float,
-        help="Detection score threshold; default from runtime.yaml.",
-    )
-
-    parser.add_argument(
-        "--range-m",
-        type=float,
-        default=DEFAULT_RANGE_M,
-        help="BEV half-range in meters.",
-    )
-
-    parser.add_argument(
-        "--image-size",
-        type=int,
-        default=DEFAULT_IMAGE_SIZE,
-        help="BEV image width and height in pixels.",
-    )
-
-    parser.add_argument(
-        "--frame",
-        action="append",
-        help="Select a frame ID; repeat to select multiple frames.",
-    )
-
-    parser.add_argument(
-        "--rerun",
-        action="store_true",
-        help="Force inference instead of reusing existing results.",
-    )
-
-    args = parser.parse_args()
-
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Visualize saved BEVFusionDet detections; never runs inference.")
+    parser.add_argument("input_dir", type=Path, help="Saved benchmark or batch run directory")
+    parser.add_argument("--output-dir", type=Path, help="New output directory; default: input_dir/bev-...")
+    parser.add_argument("--score-threshold", type=float, help="Additional display filter; default from saved runtime")
+    parser.add_argument("--range-m", type=float, default=DEFAULT_RANGE_M)
+    parser.add_argument("--image-size", type=int, default=DEFAULT_IMAGE_SIZE)
+    parser.add_argument("--frame", action="append", help="Select saved frame ID; repeatable")
+    parser.add_argument("--mp4", action="store_true", help="Export capture-timed bevfusion_det.mp4")
+    parser.add_argument("--rate", type=float, default=1., help="Playback speed: 1=original, 2=double, 0.5=half")
+    parser.add_argument("--reuse-images", type=Path, help="Encode existing PNGs; requires --mp4")
+    args = parser.parse_args(argv)
     if not math.isfinite(args.range_m) or args.range_m <= 0:
-        parser.error("--range-m must be positive and finite.")
-
-    if args.image_size <= 0:
-        parser.error("--image-size must be positive.")
-
-    input_dir = args.input_dir.resolve()
-
-    if not input_dir.is_dir():
-        raise FileNotFoundError(input_dir)
-
+        parser.error("--range-m must be positive and finite")
+    if not 128 <= args.image_size <= 8192:
+        parser.error("--image-size must be in [128,8192]")
+    if not math.isfinite(args.rate) or args.rate <= 0:
+        parser.error("--rate must be positive and finite")
+    if args.reuse_images is not None and (not args.mp4 or args.output_dir is not None or args.score_threshold is not None):
+        parser.error("--reuse-images requires --mp4 and uses existing rendering; omit --output-dir/--score-threshold")
+    input_dir = args.input_dir.expanduser().resolve()
     config = read_yaml(input_dir / "runtime.yaml")
     validate_runtime_frames(config)
     frames = load_jobs(input_dir)
-
-    saved_threshold = float(
-        config.get("score_threshold", 0.3)
-    )
-
-    threshold = (
-        saved_threshold
-        if args.score_threshold is None
-        else args.score_threshold
-    )
-
+    saved_threshold = float(config.get("score_threshold", .3))
+    threshold = saved_threshold if args.score_threshold is None else args.score_threshold
     if not math.isfinite(threshold) or not 0 <= threshold <= 1:
-        parser.error("--score-threshold must be in [0, 1].")
-
-    selected = list(frames)
-
-    if args.frame:
-        unknown = set(args.frame) - set(frames)
-
-        if unknown:
-            raise ValueError(f"Unknown frame IDs: {unknown}")
-
-        requested = set(args.frame)
-
-        selected = [
-            frame_id
-            for frame_id in selected
-            if frame_id in requested
-        ]
-
-    model_path = (
-        args.model_config.resolve()
-        if args.model_config is not None
-        else resolve_path(input_dir, config["model_config"])
-    )
-
-    config["model_config"] = str(model_path)
-
-    existing_results = None
-
-    for name in ("measurements.jsonl", "detections.jsonl"):
-        candidate = input_dir / name
-
-        if candidate.is_file():
-            existing_results = candidate
-            break
-
-    reuse_results = existing_results is not None and not args.rerun
-
-    if reuse_results:
-        if args.model_config is not None:
-            parser.error(
-                "--model-config requires --rerun when results already exist."
-            )
-
-        if threshold < saved_threshold:
-            parser.error(
-                "Cannot recover detections below the saved threshold. "
-                "Use --rerun."
-            )
-
-    output_dir = make_output_dir(
-        input_dir,
-        args.output_dir,
-    )
-
-    print(f"Output: {output_dir}", flush=True)
-
-    if reuse_results:
-        print(f"Reusing results: {existing_results}")
-        results_path = existing_results
-
-    else:
-        executable = find_executable(args.executable)
-
-        config["score_threshold"] = threshold
-
-        results_path = run_inference(
-            executable,
-            config,
-            frames,
-            selected,
-            output_dir,
-        )
-
+        parser.error("--score-threshold must be finite and in [0,1]")
+    if threshold < saved_threshold:
+        parser.error("Saved results cannot recover detections below the inference threshold")
+    results_path = next((input_dir / name for name in ("measurements.jsonl", "detections.jsonl")
+                         if (input_dir / name).is_file()), None)
+    if results_path is None:
+        parser.error("No saved detection results; run benchmark_bevfusion_det.py first")
     metadata, results = load_results(results_path)
-
-    if metadata.get("classes"):
-        class_table = metadata["classes"]
-    else:
-        model = read_yaml(model_path)
-        class_table = model["classes"]
-
-    classes = {
-        int(item["id"]): item["name"]
-        for item in class_table
-    }
-
-    rendered = 0
-    skipped = 0
-
-    for frame_id in selected:
-        if frame_id not in results:
-            if args.frame:
-                raise ValueError(
-                    f"No saved result for requested frame {frame_id}. "
-                    "Use --rerun."
-                )
-
-            skipped += 1
-            continue
-
-        result = results[frame_id]
-
-        detections = [
-            detection
-            for detection in result["detections"]
-            if float(detection["score"]) >= threshold
-        ]
-
-        title = (
-            f"{frame_id} | "
-            f"{len(detections)} detections | "
-            f"{result['elapsed_ms']:.2f} ms | "
-            f"score >= {threshold:g}"
-        )
-
-        # Encode arbitrary IDs so they cannot create unintended paths.
-        filename = quote(frame_id, safe="") + ".bev.png"
-        target = output_dir / filename
-
-        draw_bev(
-            frames[frame_id]["points"],
-            detections,
-            classes,
-            config["T_ego_from_point_cloud"],
-            args.range_m,
-            title,
-            target,
-            args.image_size,
-        )
-
-        rendered += 1
-
-        print(f"[{rendered}] {target.name}")
-
-    if rendered == 0:
-        raise RuntimeError("No BEV images generated.")
-
-    print()
-    print(f"Generated: {rendered} BEV images")
-    print(f"Skipped:   {skipped} frames without results")
-    print(f"Output:    {output_dir}")
+    selected = list(frames)
+    if args.frame:
+        if set(args.frame) - set(frames):
+            parser.error("Unknown saved frame ID")
+        selected = [key for key in selected if key in args.frame]
+    missing = [key for key in selected if key not in results]
+    if missing and args.frame:
+        raise ValueError(f"No saved result for requested frame: {missing[0]}")
+    selected = [key for key in selected if key in results]
+    if not selected:
+        raise ValueError("No selected saved detections")
+    if args.mp4:
+        ffmpeg = shutil.which("ffmpeg")
+        if ffmpeg is None:
+            parser.error("--mp4 requires FFmpeg with libx264")
+        selected, durations_us = video_timeline(frames, selected, args.rate)
+    if args.reuse_images is not None:
+        output = args.reuse_images.expanduser().resolve(strict=True)
+        filenames = [quote(key, safe="") + ".bev.png" for key in selected]
+        for filename in filenames:
+            if not (output / filename).is_file():
+                raise FileNotFoundError(output / filename)
+        print(f"Video: {encode_mp4(ffmpeg, output, filenames, durations_us)}")
+        return
+    classes = metadata.get("classes")
+    if not classes:
+        classes = read_yaml(resolve_path(input_dir, config["model_config"]))["classes"]
+    classes = {int(row["id"]): row["name"] for row in classes}
+    output = make_output_dir(input_dir, args.output_dir)
+    filenames = []
+    for key in selected:
+        row = results[key]
+        detections = [item for item in row["detections"] if float(item["score"]) >= threshold]
+        filename = quote(key, safe="") + ".bev.png"
+        title = f"{key} | {len(detections)} detections | {row['elapsed_ms']:.2f} ms | score >= {threshold:g}"
+        draw_bev(frames[key]["points"], detections, classes, config["T_ego_from_point_cloud"],
+                 args.range_m, title, output / filename, args.image_size)
+        filenames.append(filename)
+        print(f"[{len(filenames)}/{len(selected)}] {filename}", flush=True)
+    gallery = [f'<figure><a href="{name}"><img loading="lazy" src="{name}"></a>'
+               f'<figcaption>{escape(key)}</figcaption></figure>' for key, name in zip(selected, filenames)]
+    page = ('<!doctype html><html lang="en"><meta charset="utf-8"><title>BEVFusionDet BEV</title>'
+            '<style>body{background:#161616;color:#eee;font-family:system-ui;margin:24px}'
+            'main{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px}'
+            'img{width:100%}figcaption{overflow-wrap:anywhere}figure{margin:0}</style>'
+            '<h1>BEVFusionDet BEV</h1><main>' + "\n".join(gallery) + '</main></html>')
+    (output / "index.html").write_text(page, encoding="utf-8")
+    print(f"Generated {len(filenames)} BEV images. Gallery: {output / 'index.html'}")
+    print(f"Skipped: {len(missing)} frames without saved results")
+    if args.mp4:
+        print("Encoding MP4...", flush=True)
+        print(f"Video: {encode_mp4(ffmpeg, output, filenames, durations_us)}")
 
 
 if __name__ == "__main__":
     try:
         main()
-
-    except (
-        OSError,
-        ValueError,
-        KeyError,
-        RuntimeError,
-        subprocess.CalledProcessError,
-        yaml.YAMLError,
-    ) as exc:
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, yaml.YAMLError) as exc:
         raise SystemExit(f"Error: {exc}")

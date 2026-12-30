@@ -79,7 +79,7 @@ class BenchmarkTest(unittest.TestCase):
             self.assertNotEqual(first, second)
             self.assertEqual((first / "keep").read_text(), "keep")
 
-    def test_bev_cli_reuses_prepared_and_disables_dumps(self):
+    def test_bev_cli_reads_recording_and_disables_dumps(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             prepared = root / "prepared";prepared.mkdir()
@@ -87,9 +87,15 @@ class BenchmarkTest(unittest.TestCase):
                         "point_cloud_frame_id": "lidar", "ego_frame_id": "ego",
                         "T_ego_from_point_cloud": [0, 0, 0, 1, 0, 0, 0]}
             (prepared / "runtime.yaml").write_text(yaml.safe_dump(original))
-            (prepared / "jobs.yaml").write_text(yaml.safe_dump([{"id": str(i), "frame": f"{i}.yaml"} for i in range(2)]))
-            with patch.object(benchmark_bevfusion_det, "execute", return_value=None) as execute:
-                benchmark_bevfusion_det.main(["--prepared-dir", str(prepared), "--demo", sys.executable,
+            runtime = dict(original)
+            runtime.pop("diagnostic_directory")
+            runtime["model_config"] = str(prepared / "model.yaml")
+            frames = [{"id": str(i), "timestamp_ns": i, "lidar_timestamp_ns": i,
+                       "sequence_id": i, "points": str(root / f"{i}.pcd"), "images": []} for i in range(2)]
+            with patch.object(benchmark_bevfusion_det, "execute", return_value=None) as execute, \
+                 patch.object(benchmark_bevfusion_det, "recording_inputs", return_value=(runtime, frames)):
+                benchmark_bevfusion_det.main(["--runtime", str(prepared / "runtime.yaml"),
+                    "--nus-root", str(root), "--demo", sys.executable, "--score-threshold", ".3",
                     "--output-dir", str(root / "runs"), "--mode", "sequence", "--profile"])
             args, output, cmd = execute.call_args.args
             runtime = yaml.safe_load((output / "runtime.yaml").read_text())
@@ -100,7 +106,7 @@ class BenchmarkTest(unittest.TestCase):
             jobs = yaml.safe_load((output / "jobs.yaml").read_text())
             self.assertEqual(len(jobs), 2)
             self.assertTrue(all(Path(j["frame"]).is_absolute() for j in jobs))
-            self.assertEqual(cmd[-3:], ["10", "100", "--profile"])
+            self.assertEqual(cmd[-3:], ["10", "2", "--profile"])
 
     def test_centerpoint_cli_single_sequence_device(self):
         with tempfile.TemporaryDirectory() as tmp:

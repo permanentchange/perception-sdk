@@ -1,5 +1,5 @@
 // [SDK API] BEVFusionDet is called through <perception/bevfusion_det.hpp>.
-// [EXAMPLE ONLY] Prepared-frame readers, Check, Batch, Benchmark and JSON/YAML
+// [EXAMPLE ONLY] Raw-file readers, Check, Batch, Benchmark and JSON/YAML
 // output are offline test utilities, NOT installed SDK methods.
 // [APP INTEGRATION] Replace disk input/output with live sensor/publisher code.
 // Frame YAML contains raw files, not network tensors.
@@ -44,8 +44,8 @@ int Benchmark(int argc,char** argv) {
         frames.push_back({job["id"].as<std::string>(),loaded.back().xyzih.size()/5});
     }
     std::vector<FrameBundle> views;views.reserve(loaded.size());
-    for (const auto& owned:loaded) views.push_back(owned.View(config,0));
-    return RunBenchmark(argv[4],"BEVFusionDet",init,config.device_id,warmup,iterations,profile,frames,
+    for (const auto& owned:loaded) views.push_back(owned.View(config,owned.sequence_id));
+    return RunBenchmark(argv[4],"BEVFusionDet",init,config.device_id,warmup,iterations,profile,frames,detector->object_classes(),
                         [&](std::size_t i,DetectionResult& r){return detector->Infer(views[i],r);});
 }
 // [EXAMPLE ONLY] Disk jobs.yaml batch runner, not an SDK batch method.
@@ -71,7 +71,7 @@ int Batch(const char* config_path,const char* jobs_path,const char* output_path)
         OwnedFrame loaded;
         try{loaded=LoadPreparedFrame((root/job["frame"].as<std::string>()).string(),config);}
         catch(const std::exception& e){++failures;out<<"{\"record_type\":\"inference\",\"id\":"<<Quote(id)<<",\"phase\":"<<Quote(phase)<<",\"success\":false,\"failure_stage\":\"input_read\",\"error\":"<<Quote(e.what())<<"}\n";continue;}
-        const auto frame=loaded.View(config,0);
+        const auto frame=loaded.View(config,loaded.sequence_id);
         for(int i=-warmup;i<repeat;++i) {
             DetectionResult result;const auto begin=std::chrono::steady_clock::now();auto status=detector->Infer(frame,result);
             const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
@@ -100,7 +100,7 @@ int main(int argc,char** argv) {
         using namespace perception;
         if(fs::exists(argv[3]))throw std::runtime_error("Refusing to overwrite result");
         BEVFusionDetConfig config;Check(LoadBEVFusionDetConfig(argv[1],config));std::unique_ptr<IBEVFusionDet> detector;Check(CreateBEVFusionDet(config,detector));
-        auto loaded=LoadPreparedFrame(argv[2],config);const auto frame=loaded.View(config,0);
+        auto loaded=LoadPreparedFrame(argv[2],config);const auto frame=loaded.View(config,loaded.sequence_id);
         const int repeat=argc==5?std::stoi(argv[4]):1;if(repeat<1||repeat>100)throw std::runtime_error("Repeat count must be in [1,100]");
         DetectionResult result;std::vector<double> timing;
         for(int k=0;k<repeat;++k){auto start=std::chrono::steady_clock::now();Check(detector->Infer(frame,result));timing.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());}

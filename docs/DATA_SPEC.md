@@ -32,7 +32,7 @@ XYZ 必需且为 Float32/m。Intensity、Time、Ring、has_intensity 等由模�
 
 stride>0，字段不越界；即使点数为0也提供有效布局。非空缓冲区至少覆盖 `point_count*point_stride`，乘法检查溢出。超出模型接受点数默认拒绝，不能静默截断。非有限值如何处理属于算法明确的预处理策略。
 
-CenterPoint 根据 manifest 的模型字段顺序打包，只有显式声明 default 的缺失非XYZ字段才允许补值。连续 Float32且无需坐标转换时使用直接路径；其他支持布局在CPU/GPU各自重排。原始文件读取和PCD/BIN转换属于工具，不属于核心API。
+CenterPoint 根据 manifest 的模型字段顺序打包，只有显式声明 default 的缺失非XYZ字段才允许补值。连续 Float32且无需坐标转换时使用直接路径；其他支持布局在CPU/GPU各自重排。原始文件读取和PCD/BIN整理属于应用工具，不属于核心API；直接读取 Recording 不改变 SDK 的字段、坐标、同步和缓冲区要求。
 
 ## 4. 图像、标定与上下文
 

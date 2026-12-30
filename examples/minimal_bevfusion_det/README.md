@@ -1,8 +1,8 @@
 # 最小 BEVFusionDet 真实推理消费者
 
-独立 CMake 工程，**只从已安装的 Perception SDK v0.3.0 使用公开 API**。
+独立 CMake 工程，**只从已安装的 Perception SDK v0.4.0 使用公开 API**。
 一个进程创建一个检测器，读取一帧符合 V2 模型契约的已准备点云和 RGB 图像，调用一次同步 Infer，打印全部 3D 检测。
-此示例使用相邻的 `../bevfusion_det_support/` 作为**仅供示例使用**的 YAML/JPEG/PNG 文件读取器；复制到外部工程时应一并复制该目录，SDK 不读取原始传感器文件；部署 YAML 加载器仍属于公共 API。
+此示例使用相邻的 `../bevfusion_det_support/` 和 `../pcd_reader.hpp` 作为**仅供示例使用**的 YAML/JPEG/PNG 文件读取器；复制到外部工程时应保留这两个辅助路径，SDK 不读取原始传感器文件；部署 YAML 加载器仍属于公共 API。
 
 ## 代码边界：哪些来自 SDK？
 
@@ -35,13 +35,12 @@ ldd build/minimal-bevfusion-consumer/minimal_bevfusion_det | grep libperception
 
 ## 运行一帧
 
-准备脚本 `tools/bevfusion_det/prepare_bevfusion_det_xtreme1.py` 生成 `runtime.yaml` 和带原始文件路径的 `*.frame.yaml`。
-`runtime.yaml` 中的 `model_config` 须指向目标设备可用的 V2 部署 manifest（FP32/FP16）。
+使用 [Recording benchmark](../../docs/BENCHMARK.md) 运行目录中的 runtime 和帧描述；它们直接引用原始 PCD/JPEG/PNG，没有额外的数据转换步骤。也可按 [输入描述](../bevfusion_det_support/README.md#文件描述) 手工提供单帧。
 
 ~~~bash
-PREPARED=/absolute/path/to/prepared
+RUN=/absolute/path/to/benchmark_run
 ./build/minimal-bevfusion-consumer/minimal_bevfusion_det \
-    "$PREPARED/runtime.yaml" "$PREPARED/<frame_id>.frame.yaml"
+    "$RUN/runtime.yaml" "$RUN/frames/000000.frame.yaml"
 ~~~
 
 输出一行帧摘要及所有检测的 class_id、score、中心、尺寸、yaw 与可选速度。

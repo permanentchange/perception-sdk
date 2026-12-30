@@ -1,7 +1,7 @@
 #pragma once
 // [EXAMPLE ONLY] PCD reader, NOT included in the installed SDK.
 // Output is always interleaved Float32 XYZIH.
-// Deliberately limited to the supported model's five scalar fields.
+// Optional extra scalar fields may be skipped by file adapters; SDK semantics stay outside this reader.
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -12,6 +12,8 @@
 #include <locale>
 #include <map>
 #include <sstream>
+#include <set>
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -25,7 +27,7 @@ inline std::uint64_t unsigned_number(const std::string& text) {
     if(used!=text.size()) throw std::runtime_error("invalid unsigned integer");
     return n;
 }
-inline std::vector<float> ReadPcd(std::istream& input) {
+inline std::vector<float> ReadPcd(std::istream& input,bool allow_extra_fields=false) {
     static_assert(sizeof(float)==4 && std::numeric_limits<float>::is_iec559);
     constexpr std::uint64_t point_limit=2000000; // tool allocation guard; model has its own cap
     std::map<std::string,std::vector<std::string>> header;
@@ -59,17 +61,24 @@ inline std::vector<float> ReadPcd(std::istream& input) {
         throw std::runtime_error("PCD dimensions/count exceed tool limits or disagree");
     const auto& fields=get("FIELDS"); const auto& sizes=get("SIZE"); const auto& types=get("TYPE");
     const auto count=header.count("COUNT")?get("COUNT"):std::vector<std::string>(fields.size(),"1");
-    if(fields.size()<3 || fields.size()>5 || sizes.size()!=fields.size() ||
+    if(fields.size()<3 || fields.size()>(allow_extra_fields?32u:5u) || sizes.size()!=fields.size() ||
        types.size()!=fields.size() || count.size()!=fields.size())
         throw std::runtime_error("unsupported PCD field layout");
     const std::array<std::string,5> names{"x","y","z","intensity","has_intensity"};
     std::array<bool,5> present{};
     struct Field {std::size_t target,offset,size;};
     std::vector<Field> layout;
-    std::size_t stride=0;
+    std::size_t stride=0;std::set<std::string> seen;
     for(std::size_t i=0;i<fields.size();++i) {
         const auto it=std::find(names.begin(),names.end(),fields[i]);
-        if(it==names.end()) throw std::runtime_error("unsupported PCD field: "+fields[i]);
+        if(!seen.insert(fields[i]).second)throw std::runtime_error("duplicate PCD field");
+        if(it==names.end()) {
+            const bool supported=(types[i]=="F"&&(sizes[i]=="4"||sizes[i]=="8")) ||
+                ((types[i]=="U"||types[i]=="I")&&(sizes[i]=="1"||sizes[i]=="2"||sizes[i]=="4"));
+            if(!allow_extra_fields||!supported||count[i]!="1")throw std::runtime_error("unsupported PCD field: "+fields[i]);
+            const auto size=static_cast<std::size_t>(unsigned_number(sizes[i]));
+            layout.push_back({names.size(),stride,size});stride+=size;continue;
+        }
         const auto k=static_cast<std::size_t>(it-names.begin());
         if(present[k] || count[i]!="1") throw std::runtime_error("duplicate/non-scalar PCD field");
         const bool f32=types[i]=="F" && sizes[i]=="4";
@@ -82,7 +91,8 @@ inline std::vector<float> ReadPcd(std::istream& input) {
     if(!present[0] || !present[1] || !present[2] || (present[4] && !present[3]))
         throw std::runtime_error("PCD requires XYZ; has_intensity requires intensity");
     std::vector<float> points(static_cast<std::size_t>(n)*5);
-    std::array<unsigned char,20> record{};
+    std::array<unsigned char,256> record{};
+    if(stride>record.size())throw std::runtime_error("PCD point stride exceeds tool limit");
     for(std::size_t i=0;i<static_cast<std::size_t>(n);++i) {
         auto* dst=points.data()+i*5;
         dst[4]=present[3]?1.0f:0.0f;
@@ -93,6 +103,11 @@ inline std::vector<float> ReadPcd(std::istream& input) {
             if(format=="ascii") {
                 std::string token;
                 if(!(input>>token)) throw std::runtime_error("truncated ascii PCD");
+                if(field.target==names.size()) {
+                    char* end=nullptr;(void)std::strtod(token.c_str(),&end);
+                    if(end==token.c_str()||*end!='\0')throw std::runtime_error("invalid extra PCD scalar");
+                    continue;
+                }
                 if(field.size==1) {
                     const auto v=unsigned_number(token);
                     if(v>255) throw std::runtime_error("PCD UInt8 out of range");
@@ -102,7 +117,8 @@ inline std::vector<float> ReadPcd(std::istream& input) {
                     value=std::strtof(token.c_str(),&end);
                     if(end==token.c_str() || *end!='\0') throw std::runtime_error("invalid PCD float");
                 }
-            } else if(field.size==1) value=static_cast<float>(record[field.offset]);
+            } else if(field.target==names.size())continue;
+            else if(field.size==1) value=static_cast<float>(record[field.offset]);
             else {
                 std::uint32_t bits=0;
                 for(unsigned k=0;k<4;++k) bits|=std::uint32_t(record[field.offset+k])<<(8*k);

@@ -17,7 +17,7 @@ bash install_orin.sh --check-only
 bash install_orin.sh --package
 ~~~
 
-默认包含 CenterPointVoxel 和 BEVFusionDet；三个独立开关与 [构建指南](BUILD_AND_RUN.md) 一致。以下示例构建 GRAE-only 的生产 DEB：
+默认包含 CenterPointVoxel、BEVFusionDet 和 GRAE-3DMOT；三个独立开关与 [构建指南](BUILD_AND_RUN.md) 一致。以下示例构建 GRAE-only 的生产 DEB：
 
 ~~~bash
 PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF PERCEPTION_ENABLE_BEVFUSION_DET=OFF \
@@ -59,16 +59,17 @@ CPack 在 staging 中校验实际 ELF，禁止带路径的 DT_NEEDED、非预期
 
 ## 独立已安装消费者验收（BEVFusionDet）
 
-在目标 GPU 上准备 BEVFusionDet 模型资产（FP32 或 FP16）与对应 prepared 帧。以下测试直接读取目标架构 DEB，使用 `dpkg-deb -x` 解包至隔离目录，**不需要 sudo，不覆盖 /usr，也不链接源码树构建产物**。
+在目标 GPU 上准备 BEVFusionDet 模型资产（FP32 或 FP16）与对应原始传感器文件及 benchmark 运行目录。以下测试直接读取目标架构 DEB，使用 `dpkg-deb -x` 解包至隔离目录，**不需要 sudo，不覆盖 /usr，也不链接源码树构建产物**。
+此验收脚本的 `--prepared-dir` 参数接收保存 runtime/jobs/frame 描述的运行目录，不执行数据准备。
 它从包内 `PerceptionConfig.cmake` 构建两个独立工程，使用 `ldd` 验证加载包内 `libperception`，然后真实推理一帧和按序循环两遍。
 
 ~~~bash
 DEB=/absolute/path/to/perception-sdk_0.4.0-1_target_arch.deb
-PREPARED=/absolute/path/to/prepared
+RUN=/absolute/path/to/bevfusion_benchmark_run
 MODEL=/absolute/path/to/v2/model.yaml
 python3 -B tests/installed_bevfusion_det_consumer.py \
   --deb "$DEB" \
-  --prepared-dir "$PREPARED" \
+  --prepared-dir "$RUN" \
   --model-config "$MODEL" \
   --work-dir "$PWD/test_outputs/bevfusion_det/installed-consumer-new"
 ~~~

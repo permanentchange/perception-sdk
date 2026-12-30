@@ -23,9 +23,9 @@ def count(value):
 
 def add_arguments(parser, algorithm):
     parser.add_argument("--warmup", type=count, default=10, help="Total warmup calls (default: 10)")
-    parser.add_argument("--iterations", type=count, default=100, help="Total measured calls (default: 100)")
-    parser.add_argument("--mode", choices=("single", "sequence"), default="single",
-                        help="Repeat first selected frame or cycle over all selected frames")
+    parser.add_argument("--iterations", type=count, default=None, help="Measured calls: sequence defaults to all frames, single to 100")
+    parser.add_argument("--mode", choices=("single", "sequence"), default=None,
+                        help="single repeats the first frame; sequence visits each selected frame once")
     parser.add_argument("--profile", action="store_true", help="Enable CPU/CUDA Event stage timing")
     parser.add_argument("--output-dir", type=Path, default=Path(f"test_outputs/{algorithm}/benchmark"),
                         help="Parent for a new unique run directory; defaults under current working directory")
@@ -105,7 +105,6 @@ def write_report(output, args, command, metadata, rows):
                   "CUDA Event intervals measure stream elapsed time, including possible scheduling/host-submission gaps; not kernel-only time.",
                   "FPS = 1000 / mean Infer wall ms for serial calls; initialization is one Create call, excluding config parsing.",
                   "Std is population std; percentiles use linear interpolation at (count-1)*p; absent stages are not zero-filled."]}
-    (output / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     fields = ["iteration", "frame", "input_points", "detection_count", "infer_ms"]
     if args.profile:
         fields += ["profile_wall_ms"]
@@ -117,6 +116,9 @@ def write_report(output, args, command, metadata, rows):
             flat = {k: row[k] for k in fields if k in row}
             flat.update({s["timer"] + "." + s["name"] + "_ms": s["elapsed_ms"] for s in row["stages"]})
             writer.writerow(flat)
+    pending = output / "report.partial.json"
+    pending.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    pending.rename(output / "report.json")
     print(f"{metadata['algorithm']} | init {metadata['initialization_ms']:.3f} ms | "
           f"{len(rows)} calls | {report['fps']:.2f} FPS | GPU {metadata['gpu'].get('name', 'unknown')}")
     print(f"{'Timer / stage (ms)':48} {'Count':>7} {'Mean':>10} {'Std':>10} {'Min':>10} {'Max':>10} {'P50':>10} {'P95':>10} {'P99':>10}")

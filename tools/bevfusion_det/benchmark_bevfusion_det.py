@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Benchmark BEVFusionDet using existing prepared Xtreme1 runtime.yaml/jobs.yaml."""
+"""Benchmark BEVFusionDet directly from original Recording PCD/JPEG/PNG files."""
 import argparse
 import math
 from pathlib import Path
@@ -10,42 +10,35 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from benchmark_common import add_arguments, execute, prepare_run
-from bevfusion_det.bevfusion_det_contract import read_yaml, validate_runtime_frames
+from recording_data import select_detection_frames, write_inputs
+from bevfusion_det.recording import add_arguments as add_recording_arguments, recording_inputs, write_jobs
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prepared-dir", type=Path, default=Path("test_outputs/bevfusion_det/prepared"))
-    parser.add_argument("--score-threshold", type=float, default=.3)
-    parser.add_argument("--model-config", type=Path, help="Override prepared model config")
-    parser.add_argument("--frame", action="append", help="Select prepared frame ID; repeat to select multiple IDs")
+    add_recording_arguments(parser)
+    parser.add_argument("--nus-root", type=Path, required=True, help="Local ns Recording export")
+    parser.add_argument("--score-threshold", type=float, help="Override runtime final score threshold")
+    parser.add_argument("--frame", action="append", help="Select capture timestamp ID; repeatable")
     add_arguments(parser, "bevfusion_det")
     args = parser.parse_args(argv)
-    if not math.isfinite(args.score_threshold) or not 0 <= args.score_threshold <= 1:
+    if args.score_threshold is not None and (not math.isfinite(args.score_threshold) or not 0 <= args.score_threshold <= 1):
         parser.error("--score-threshold must be finite and in [0,1]")
-    prepared = args.prepared_dir.resolve()
-    config = read_yaml(prepared / "runtime.yaml")
-    validate_runtime_frames(config)
-    jobs = yaml.safe_load((prepared / "jobs.yaml").read_text())
-    if not isinstance(jobs, list) or not jobs:
-        parser.error("Expected nonempty prepared jobs sequence")
-    ids = [str(j["id"]) for j in jobs]
-    if len(ids) != len(set(ids)):
-        parser.error("Duplicate prepared frame IDs")
+    args.nus_root = args.nus_root.expanduser().resolve()
+    args.runtime = args.runtime.expanduser().resolve()
+    config, frames = recording_inputs(args.nus_root, args.runtime, args.model_config, args.slot_map, args.sensor_map)
     if args.frame:
-        if set(args.frame) - set(ids):
-            parser.error("--frame contains an unknown prepared frame ID")
-        jobs = [j for j in jobs if str(j["id"]) in args.frame]
-    if args.mode == "single":
-        jobs = jobs[:1]
-    jobs = [{"id": str(j["id"]), "frame": str((prepared / j["frame"]).resolve())} for j in jobs]
-    config["model_config"] = str(args.model_config.resolve() if args.model_config else (prepared / config["model_config"]).resolve())
-    config["score_threshold"] = args.score_threshold
-    config.pop("diagnostic_directory", None)
+        if set(args.frame) - {row["id"] for row in frames}:
+            parser.error("--frame contains an unknown capture ID")
+        frames = [row for row in frames if row["id"] in args.frame]
+    frames = select_detection_frames(args, frames)
+    if args.score_threshold is not None:
+        config["score_threshold"] = args.score_threshold
     output = prepare_run(args, parser)
-    runtime, manifest = output / "runtime.yaml", output / "jobs.yaml"
-    runtime.write_text(yaml.safe_dump(config, sort_keys=False))
-    manifest.write_text(yaml.safe_dump(jobs, sort_keys=False))
+    runtime = output / "runtime.yaml"
+    runtime.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    write_inputs(output, frames)
+    manifest = write_jobs(output, frames)
     command = [str(args.demo), "--benchmark", str(runtime), str(manifest), str(output / "measurements.jsonl"),
                str(args.warmup), str(args.iterations)]
     if args.profile:

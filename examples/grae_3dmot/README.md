@@ -2,7 +2,7 @@
 
 [SDK API] `grae_3dmot_demo` 链接共享 `Perception::perception`，通过公共配置加载器、工厂、`ITracker::Update` 和 Profiling API 执行真实跟踪。它不执行检测，也不读取后端私有状态。
 
-[EXAMPLE ONLY] JSONL 读取、序列校验、拥有式输入存储、计时和结果输出属于应用代码，不是公共 SDK API。原来的内置三帧程序和独立 consumer 工程已由此文件输入 Demo 替代。
+[EXAMPLE ONLY] JSONL 读取、序列校验、拥有式输入存储、计时和结果输出属于应用代码，不是公共 SDK API。文件输入与输出均属于此应用的职责。
 
 启用真实 GRAE 和 `PERCEPTION_BUILD_EXAMPLES=ON` 后构建 `grae_3dmot_demo`。GRAE-only 不要求启用任意检测器。
 

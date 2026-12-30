@@ -4,8 +4,10 @@
 // [APP INTEGRATION] Replace offline IO with real sensor/output adapters.
 #include <perception/centerpoint_voxel.hpp>
 #include "../benchmark.hpp"
-#include "pcd_reader.hpp"
+#include "../pcd_reader.hpp"
 #include <algorithm>
+#include <cctype>
+#include <yaml-cpp/yaml.h>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -112,17 +114,19 @@ int diagnose_inputs(ILidarDetector& detector,const PointCloudView& host,const Po
 // --benchmark deployment fields output warmup iterations [options] frame...
 int benchmark(int argc,char** argv) {
     using namespace perception::example;
-    if(argc<8)throw std::invalid_argument("--benchmark deployment.yaml fields output.jsonl warmup iterations [--profile] [--device-input] frame...");
+    if(argc<8)throw std::invalid_argument("--benchmark deployment.yaml fields output.jsonl warmup iterations [--profile] [--device-input] [--inputs inputs.yaml] frame...");
     const int warmup=BenchmarkCount(argv[5],0),iterations=BenchmarkCount(argv[6],1);
-    bool profile=false,device_input=false;std::vector<std::string> paths;
+    bool profile=false,device_input=false;std::vector<std::string> paths;YAML::Node inputs(YAML::NodeType::Undefined);
     for(int i=7;i<argc;++i) {
         const std::string arg=argv[i];
         if(arg=="--profile")profile=true;
         else if(arg=="--device-input")device_input=true;
+        else if(arg=="--inputs"&&i+1<argc)inputs=YAML::LoadFile(argv[++i]);
         else if(arg.rfind("--",0)==0)throw std::invalid_argument("Unknown benchmark option: "+arg);
         else paths.push_back(arg);
     }
     if(paths.empty())throw std::invalid_argument("No input paths");
+    if(inputs&&(!inputs.IsSequence()||inputs.size()!=paths.size()))throw std::invalid_argument("Input metadata count mismatch");
     std::vector<PointField> fields;std::istringstream names(argv[3]);std::string name;std::set<std::string> unique;
     while(std::getline(names,name,',')) {
         if(name.empty()||!unique.insert(name).second)throw std::invalid_argument("Empty/duplicate field");
@@ -138,7 +142,9 @@ int benchmark(int argc,char** argv) {
     for(std::size_t i=0;i<paths.size();++i) {
         std::ifstream in(paths[i],std::ios::binary);if(!in)throw std::runtime_error("Cannot read points: "+paths[i]);
         auto layout=fields;auto& points=storage[i];
-        if(std::filesystem::path(paths[i]).extension()==".pcd") {
+        auto extension=std::filesystem::path(paths[i]).extension().string();
+        std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return std::tolower(c);});
+        if(extension==".pcd") {
             points=ReadPcd(in);layout.clear();
             for(const auto* n:{"x","y","z","intensity","has_intensity"})layout.push_back({n,ScalarType::Float32,layout.size()*4});
         } else {
@@ -148,13 +154,19 @@ int benchmark(int argc,char** argv) {
             if(bytes>0&&!in.read(reinterpret_cast<char*>(points.data()),bytes))throw std::runtime_error("Truncated BIN");
         }
         PointCloudView cloud{{points.data(),points.size()*4},points.size()/layout.size(),layout.size()*4,layout,{0,0,config.ego_frame_id}};
+        if(inputs) {
+            const auto row=inputs[i];
+            if(row["points"].as<std::string>()!=paths[i])throw std::invalid_argument("Input metadata path mismatch");
+            cloud.header.timestamp_ns=row["timestamp_ns"].as<std::int64_t>();
+            cloud.header.sequence_id=row["sequence_id"].as<std::uint64_t>();
+        }
         if(device_input) {
             auto d=std::make_unique<DeviceInput>();d->Upload(points,config.device_id);
             cloud.buffer={d->p,points.size()*4,MemoryType::CudaDevice,config.device_id};devices.push_back(std::move(d));
         }
         frames.push_back({paths[i],cloud.point_count});clouds.push_back(std::move(cloud));
     }
-    return RunBenchmark(argv[4],"CenterPointVoxel",init,config.device_id,warmup,iterations,profile,frames,
+    return RunBenchmark(argv[4],"CenterPointVoxel",init,config.device_id,warmup,iterations,profile,frames,detector->object_classes(),
                         [&](std::size_t i,DetectionResult& r){return detector->Infer(clouds[i],r);});
 }
 int number(const char* text,int minimum,int maximum){std::size_t used=0;const auto n=std::stoll(text,&used);if(used!=std::string(text).size()||n<minimum||n>maximum)throw std::invalid_argument("invalid iteration count");return static_cast<int>(n);}

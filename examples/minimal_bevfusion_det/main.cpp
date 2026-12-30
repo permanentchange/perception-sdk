@@ -31,12 +31,12 @@ int main(int argc, char** argv) {
         for (const auto& cls : detector->object_classes())
             std::cerr << "class_id=" << cls.id << " name=" << cls.name << '\n';
 
-        // [EXAMPLE ONLY / APP INTEGRATION] Read prepared BIN/JPEG/PNG from disk.
+        // [EXAMPLE ONLY / APP INTEGRATION] Read raw PCD/JPEG/PNG or frozen BIN from disk.
         // Production should provide already synchronized sensor buffers.
         const auto owned = bevfusion_example::LoadPreparedFrame(argv[2], config);
         // [EXAMPLE ONLY] OwnedFrame::View is our adapter, NOT an SDK method.
         // [SDK API] The returned FrameBundle is a public borrowed-input type.
-        const auto frame = owned.View(config, 0);
+        const auto frame = owned.View(config, owned.sequence_id);
         // [SDK API] DetectionResult owns the successful inference output.
         perception::DetectionResult result;
         // [SDK API] This is the real synchronous inference call.

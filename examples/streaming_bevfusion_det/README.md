@@ -1,7 +1,7 @@
 # BEVFusionDet 持续推理 / Stream Lifecycle
 
 这个示例与 `minimal_bevfusion_det` 一样只链接**已安装**的 Perception SDK。
-区别是一次创建检测器后，从 `jobs.yaml` 依次读取多帧，反复调用 `Infer`，并展示正常停止和 GPU 实例损坏后的恢复边界。使用相邻的 `../bevfusion_det_support/` 示例专属 YAML/JPEG/PNG 输入模块；不是实时相机驱动或 ROS 节点。
+区别是一次创建检测器后，从 `jobs.yaml` 依次读取多帧，反复调用 `Infer`，并展示正常停止和 GPU 实例损坏后的恢复边界。使用相邻的 `../bevfusion_det_support/` 示例专属 YAML/PCD/JPEG/PNG 输入模块和 `../pcd_reader.hpp`；不是实时相机驱动或 ROS 节点。
 
 ## 代码边界：SDK 与流式示例
 
@@ -25,10 +25,12 @@ cmake -S examples/streaming_bevfusion_det -B build/streaming-bevfusion-consumer 
   -DCMAKE_BUILD_TYPE=Release -DPerception_DIR="$PERCEPTION_DIR"
 cmake --build build/streaming-bevfusion-consumer -j4
 
-PREPARED=/absolute/path/to/prepared
+RUN=/absolute/path/to/benchmark_run
 ./build/streaming-bevfusion-consumer/streaming_bevfusion_det \
-  "$PREPARED/runtime.yaml" "$PREPARED/jobs.yaml" --cycles 2
+  "$RUN/runtime.yaml" "$RUN/jobs.yaml" --cycles 2
 ~~~
+
+输入描述来自 [Recording benchmark](../../docs/BENCHMARK.md) 运行目录，直接引用原始传感器文件。
 
 不指定 `--cycles` 时每个 job 推理一次；`--cycles 0` 反复轮转，按 Ctrl-C/Ctrl-TERM 后在两帧之间停止。
 这只演示流式**生命周期**；重复文件输入不会产生新的实际传感器采样或实时同步。生产应用应把 `LoadPreparedFrame` 换成真正的多传感器时间同步队列，并处理摄像头丢帧、背压、设备故障和进程重启。

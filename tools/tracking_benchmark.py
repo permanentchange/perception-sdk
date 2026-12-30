@@ -10,7 +10,7 @@ from pathlib import Path
 import yaml
 
 from benchmark_common import REPO, collect_environment, count, execute, prepare_run, stats
-from tracking_data import (class_table, integer, prepared_frames, read_jsonl, read_yaml,
+from tracking_data import (class_table, integer, read_jsonl, read_yaml,
                            recording_frames, resolve_path, select_prefix, validate_continuous,
                            validate_object, write_jsonl)
 
@@ -178,8 +178,8 @@ def joint_main(backend, argv=None):
         parser.add_argument("deployment", type=Path, help="CenterPoint deployment YAML; input PCD must be Ego")
         algorithm = "centerpoint_grae"
     else:
-        parser.add_argument("--prepared-dir", type=Path, required=True, help="Existing runtime.yaml/jobs.yaml")
-        parser.add_argument("--model-config", type=Path, help="Override prepared BEVFusion model manifest")
+        from bevfusion_det.recording import add_arguments as add_recording_arguments
+        add_recording_arguments(parser)
         algorithm = "bevfusion_det_grae"
     parser.add_argument("--tracker-config", type=Path, required=True)
     parser.add_argument("--score-threshold", type=float, help="Override detector final score threshold")
@@ -193,6 +193,8 @@ def joint_main(backend, argv=None):
     args.nus_root = args.nus_root.expanduser().resolve()
     args.tracker_config = args.tracker_config.expanduser().resolve()
     tracker = read_yaml(args.tracker_config)
+    if not isinstance(tracker, dict) or "object_classes" not in tracker or "model_config" not in tracker:
+        parser.error("--tracker-config requires a GRAE deployment YAML (model_config, ego_frame_id, object_classes), not its model manifest")
     class_table(tracker["object_classes"])
     ego = tracker["ego_frame_id"]
     frames = recording_frames(args.nus_root, ego)
@@ -200,10 +202,20 @@ def joint_main(backend, argv=None):
         args.deployment = args.deployment.expanduser().resolve()
         detector_path = args.deployment
     else:
-        args.prepared_dir = args.prepared_dir.expanduser().resolve()
-        detector_path = args.prepared_dir / "runtime.yaml"
-        frames = prepared_frames(args.prepared_dir, frames)
+        from bevfusion_det.recording import recording_inputs
+        detector_path = args.runtime.expanduser().resolve()
     detector = read_yaml(detector_path)
+    if backend != "centerpoint":
+        detector, sensors = recording_inputs(args.nus_root, detector_path, args.model_config, args.slot_map, args.sensor_map)
+        index = {row["sample_token"]: row for row in sensors}
+        merged = []
+        for frame in frames:
+            row = index[frame["sample_token"]]
+            if row["timestamp_ns"] != frame["timestamp_ns"] or row["lidar_timestamp_ns"] != frame["timestamp_ns"]:
+                parser.error("Tracking requires matching Context, LiDAR and EgoPose timestamps")
+            merged.append({**frame, **{key: row[key] for key in (
+                "images", "lidar_timestamp_ns", "point_cloud_frame_id", "T_ego_from_point_cloud")}})
+        frames = merged
     if detector["ego_frame_id"] != ego:
         parser.error("Detector and tracker ego_frame_id differ")
     frames = select_prefix(frames, args.iterations)
@@ -230,10 +242,11 @@ def joint_main(backend, argv=None):
         manifest_frames.append(item)
     sequence = {"id": frames[0]["sequence"], "reference_frame_id": frames[0]["ego_pose"]["reference_frame_id"],
                 "frames": manifest_frames}
+    from recording_data import write_inputs
+    write_inputs(output, frames)
     if backend != "centerpoint":
-        jobs_path = output / "jobs.yaml"
-        jobs_path.write_text(yaml.safe_dump([{"id": f["id"], "frame": f["prepared_frame"]} for f in frames]), encoding="utf-8")
-        sequence["jobs"] = str(jobs_path)
+        from bevfusion_det.recording import write_jobs
+        sequence["jobs"] = str(write_jobs(output, frames))
     manifest = output / "sequences.yaml"
     manifest.write_text(yaml.safe_dump({"sequences": [sequence]}, sort_keys=False), encoding="utf-8")
     write_jsonl(output / "replay.jsonl", frames)

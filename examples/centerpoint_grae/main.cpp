@@ -4,7 +4,7 @@
 #include <perception/centerpoint_voxel.hpp>
 #include <perception/grae_3dmot.hpp>
 #include "../benchmark.hpp"
-#include "../centerpoint_voxel/pcd_reader.hpp"
+#include "../pcd_reader.hpp"
 #include "../detection_tracking_support/support.hpp"
 #include <iostream>
 

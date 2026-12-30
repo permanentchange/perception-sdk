@@ -69,4 +69,4 @@ cameras: []
 # diagnostic_directory: diagnostics
 
 # Dataset tools generate runtime.yaml/frame YAMLs/job lists, see docs/BEVFUSION_DET.md.
-# prepare_bevfusion_det_nus.py consumes this type of runtime for local Recording data.
+# benchmark_bevfusion_det.py --runtime THIS_FILE --nus-root RECORDING reads original sensor files.

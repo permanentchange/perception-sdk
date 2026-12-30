@@ -23,11 +23,16 @@ import shutil
 import statistics
 import subprocess
 import tempfile
+import sys
 
 import numpy as np
 from PIL import Image, ImageDraw
 import yaml
 
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from point_cloud_io import read_pcd as read_pcd_fields
 
 DEFAULT_FIELDS = "x,y,z,intensity,has_intensity"
 POINT_LIMIT = 2_000_000
@@ -40,80 +45,13 @@ def resolve_path(base, value):
 
 
 def read_pcd(path):
-    """Read XYZ using the scalar layouts accepted by centerpoint_voxel_demo."""
-    with path.open("rb") as stream:
-        header = {}
-        for _ in range(64):
-            raw = stream.readline(4098)
-            if not raw or len(raw) > 4096:
-                raise ValueError(f"Invalid or incomplete PCD header: {path}")
-            tokens = raw.decode("ascii").split()
-            if not tokens or tokens[0].startswith("#"):
-                continue
-            key, *values = tokens
-            if key in header:
-                raise ValueError(f"Duplicate PCD header {key}: {path}")
-            header[key] = values
-            if key == "DATA":
-                break
-
-        def one(key):
-            values = header.get(key, [])
-            if len(values) != 1:
-                raise ValueError(f"Invalid PCD {key}: {path}")
-            return values[0]
-
-        count = int(one("POINTS"))
-        width, height = int(one("WIDTH")), int(one("HEIGHT"))
-        if not (0 <= count <= POINT_LIMIT and width >= 0 and height > 0
-                and width * height == count):
-            raise ValueError(f"Invalid PCD dimensions or point count: {path}")
-        names = header.get("FIELDS", [])
-        sizes, types = header.get("SIZE", []), header.get("TYPE", [])
-        counts = header.get("COUNT", ["1"] * len(names))
-        if (not 3 <= len(names) <= 5 or len(set(names)) != len(names)
-                or len(sizes) != len(names) or len(types) != len(names)
-                or len(counts) != len(names) or any(n != "1" for n in counts)
-                or not {"x", "y", "z"}.issubset(names)
-                or not set(names).issubset(DEFAULT_FIELDS.split(","))
-                or ("has_intensity" in names and "intensity" not in names)):
-            raise ValueError(f"Unsupported PCD field layout: {path}")
-        layout = []
-        for name, size, kind in zip(names, sizes, types):
-            if kind == "F" and size == "4":
-                scalar = "<f4"
-            elif name in ("intensity", "has_intensity") and kind == "U" and size == "1":
-                scalar = "u1"
-            else:
-                raise ValueError(f"Unsupported PCD scalar for {name}: {path}")
-            layout.append((name, scalar))
-
-        encoding = one("DATA")
-        if encoding == "binary":
-            dtype = np.dtype(layout)
-            expected = count * dtype.itemsize
-            data = stream.read(expected + 1)
-            if len(data) != expected:
-                raise ValueError(f"PCD binary payload length disagrees with header: {path}")
-            records = np.frombuffer(data, dtype=dtype, count=count)
-            return np.column_stack([records[name] for name in ("x", "y", "z")])
-        if encoding == "ascii":
-            # Bound the tool's input allocation independently of the declared count.
-            payload = stream.read(200_000_001)
-            if len(payload) > 200_000_000:
-                raise ValueError(f"PCD ASCII payload exceeds tool limit: {path}")
-            tokens = payload.split()
-            if len(tokens) != count * len(names):
-                raise ValueError(f"PCD ASCII payload length disagrees with header: {path}")
-            values = np.asarray(tokens, dtype=np.float32).reshape(count, len(names))
-            return values[:, [names.index(name) for name in ("x", "y", "z")]]
-        raise ValueError(f"Unsupported PCD DATA {encoding!r}; expected ascii or binary: {path}")
+    return read_pcd_fields(Path(path))[:, :3]
 
 
 def read_points(path, fields):
-    if path.suffix == ".pcd":
+    if path.suffix.lower() == ".pcd":
         points = read_pcd(path)
-    elif path.suffix == ".bin":
+    elif path.suffix.lower() == ".bin":
         size = path.stat().st_size
         stride = len(fields) * 4
         if size > 200_000_000 or size % stride:
@@ -168,10 +106,19 @@ def video_timeline(root, options, frame_ids, rate):
     else:
         from benchmark_centerpoint_voxel import load_nus_inputs
 
+    manifest = root / "inputs.yaml"
+    if manifest.is_file():
+        rows = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+        source_frames = [(row["timestamp_ns"], resolve_path(root, row["points"]).resolve()) for row in rows]
+        if options.get("nus_root") is None:
+            raise ValueError("--mp4 requires capture timestamps from a --nus-root benchmark")
+    else:
+        source_frames = None
     source = options.get("nus_root")
     if not isinstance(source, str) or not source:
         raise ValueError("--mp4 requires report.json with nus_root from a --nus-root benchmark")
-    source_frames = load_nus_inputs(resolve_path(root, source))
+    if source_frames is None:
+        source_frames = load_nus_inputs(resolve_path(root, source))
     timestamps = {}
     for stamp, path in source_frames:
         if path in timestamps:
@@ -404,8 +351,8 @@ def main(argv=None):
             deployment = Path(command[2])
         elif options.get("deployment"):
             deployment = Path(options["deployment"])
-    classes = {}
-    if deployment is not None:
+    classes = {int(row["id"]): row["name"] for row in report.get("metadata", {}).get("classes", [])}
+    if args.deployment is not None or (not classes and deployment is not None):
         deployment = deployment.expanduser().resolve()
         if deployment.is_file():
             classes = load_classes(deployment)
@@ -413,7 +360,7 @@ def main(argv=None):
             raise FileNotFoundError(deployment)
         else:
             print(f"Class configuration unavailable: {deployment}; using numeric class IDs.")
-    else:
+    elif not classes:
         print("No deployment configuration recorded; using numeric class IDs (--deployment supplies names).")
 
     selected = set(frames)

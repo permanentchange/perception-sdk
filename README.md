@@ -7,7 +7,7 @@ C++17 原生感知推理库，支持 Ubuntu 22.04 / NVIDIA GPU（x86_64、Jetson
 | CenterPointVoxel | 点云 | Detection | CUDA / TensorRT / libspconv |
 | BEVFusionDet | 点云 + 模型声明的多路 RGB 图像 | Detection | CUDA / TensorRT 10.3+ / libspconv；仅 V2 模型契约 |
 | BEVFusion | 联合传感器 | Detection + Occupancy | 预留接口，返回 NotSupported |
-| GRAE-3DMOT | Detection + FrameContext | Tracking | 正式 ITracker；TensorRT 10.3+，默认关闭 |
+| GRAE-3DMOT | Detection + FrameContext | Tracking | 正式 ITracker；TensorRT 10.3+ |
 
 BEVFusionDet 为 **Detection-only**，不伪造 OCC 或速度；三个真实后端可分别构建或一起构建。对外 API 不依赖 CUDA、TensorRT 头文件；同步 `Infer` / `Update`、同实例串行调用，成功结果拥有自己的存储。
 
@@ -25,7 +25,7 @@ bash install_orin.sh --check-only
 bash install_orin.sh
 ~~~
 
-两个平台脚本均支持三个真实后端的任意非空组合，默认启用 CenterPointVoxel、BEVFusionDet，GRAE 默认关闭。仅安装 GRAE 的示例：
+两个平台脚本均支持三个真实后端的任意非空组合，默认启用 CenterPointVoxel、BEVFusionDet 和 GRAE。仅安装 GRAE 的示例：
 
 ~~~bash
 PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF PERCEPTION_ENABLE_BEVFUSION_DET=OFF \
@@ -49,6 +49,7 @@ perception-sdk-version --version
 - [BEVFusionDet](docs/BEVFUSION_DET.md)：V2 模型资产、相机槽与标定、输入约束及真实数据烟测。
 - [GRAE-3DMOT](docs/GRAE_3DMOT.md)：Tracker 模型、关联、状态管理与使用方法。
 - [检测器 + GRAE 完整链路](docs/DETECTION_TRACKING.md)：CenterPointVoxel / BEVFusionDet 的真实传感器序列、公共 API 连续跟踪和 JSONL 输出，明确记录位姿来源。
+- [原始 Recording 检测与可视化](docs/BENCHMARK.md)：直接使用 `--nus-root`，不需要单独准备传感器文件。
 - [全部工具导航](tools/README.md)：部署、开发诊断、参考验证和数据集专用入口及依赖。
 - [TensorRT 离线工具](docs/TENSORRT_TOOLS.md)：在目标 GPU 构建、检查和验证 Engine。
 - [Profiling / Benchmark](docs/BENCHMARK.md)：测量完整 `Infer` / `Update`，生成 JSON/CSV 报告。

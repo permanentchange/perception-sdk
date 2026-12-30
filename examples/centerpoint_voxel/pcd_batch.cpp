@@ -2,7 +2,7 @@
 // [EXAMPLE ONLY] Filesystem PCD iteration, ReadPcd, timing, JSON logging.
 // [APP INTEGRATION] Replace file source and logger in a real application.
 #include <perception/centerpoint_voxel.hpp>
-#include "pcd_reader.hpp"
+#include "../pcd_reader.hpp"
 #include <chrono>
 #include <cmath>
 #include <filesystem>

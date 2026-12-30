@@ -1,58 +1,9 @@
 """Offline frame/pose adapters shared by tracking applications, not SDK code."""
-import json
 import math
-import os
 from pathlib import Path
 
-import yaml
-
-
-def unique_keys(items):
-    result = {}
-    for key, value in items:
-        if key in result:
-            raise ValueError(f"Duplicate JSON key: {key}")
-        result[key] = value
-    return result
-
-
-def reject_constant(value):
-    raise ValueError(f"Non-finite JSON value: {value}")
-
-
-def read_json(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"),
-                      object_pairs_hook=unique_keys, parse_constant=reject_constant)
-
-
-def read_jsonl(path):
-    with Path(path).open(encoding="utf-8") as stream:
-        return [json.loads(line, object_pairs_hook=unique_keys, parse_constant=reject_constant)
-                for line in stream if line.strip()]
-
-
-def write_jsonl(path, rows):
-    with Path(path).open("x", encoding="utf-8") as stream:
-        for row in rows:
-            stream.write(json.dumps(row, ensure_ascii=True, allow_nan=False) + "\n")
-
-
-def read_yaml(path):
-    with Path(path).open(encoding="utf-8") as stream:
-        return yaml.safe_load(stream)
-
-
-def resolve_path(base, value):
-    # Preserve the YAML owner's lexical directory when resolving relative assets.
-    return Path(os.path.abspath(Path(base) / Path(value).expanduser()))
-
-
-def integer(value, low=0, high=2**63 - 1, name="timestamp_ns"):
-    if isinstance(value, str) and value.isascii() and value.isdecimal():
-        value = int(value)
-    if type(value) is not int or not low <= value <= high:
-        raise ValueError(f"Invalid {name}: {value!r}")
-    return value
+from recording_data import (read_json, read_jsonl, write_jsonl, read_yaml, resolve_path,
+                            integer, table, lidar_frames)
 
 
 def class_table(entries):
@@ -87,19 +38,6 @@ def planar_pose(pose, stamp, reference):
             "translation": list(translation), "rotation": [math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)]}
 
 
-def table(root, name):
-    rows = read_json(root / (name + ".json"))
-    if not isinstance(rows, list):
-        raise ValueError(f"Expected {name}.json array")
-    result = {}
-    for row in rows:
-        token = row["token"]
-        if not isinstance(token, str) or not token or token in result:
-            raise ValueError(f"Invalid/duplicate {name} token")
-        result[token] = row
-    return result
-
-
 def recording_frames(root, ego="ego"):
     """Read one local ns Recording; never infer poses or reset across gaps."""
     root = Path(root).expanduser().resolve()
@@ -108,7 +46,7 @@ def recording_frames(root, ego="ego"):
     frames, sample_tokens, seen_paths = [], set(), set()
     identity = None
     for record in records.values():
-        if record.get("valid") is False or Path(record["filename"]).suffix.lower() != ".pcd":
+        if (record.get("valid") is False or record.get("is_valid") is False) or Path(record["filename"]).suffix.lower() != ".pcd":
             continue
         sample = samples[record["sample_token"]]
         pose = poses[record["ego_pose_token"]]
@@ -139,6 +77,9 @@ def recording_frames(root, ego="ego"):
                        "original_ego_pose": pose, "pose_source": "ego_pose.json:planar",
                        "sample_token": sample["token"], "points": str(path), "point_format": "pcd",
                        "T_ego_from_point_cloud": [0, 0, 0, 1, 0, 0, 0]})
+    indexed = lidar_frames(root)
+    if {row["points"] for row in indexed} != {row["points"] for row in frames}:
+        raise ValueError("Tracking and Recording LiDAR identities differ")
     frames.sort(key=lambda row: row["timestamp_ns"])
     if not frames or any(b["timestamp_ns"] <= a["timestamp_ns"] for a, b in zip(frames, frames[1:])):
         raise ValueError("Expected nonempty LiDAR sequence with distinct capture timestamps")
@@ -165,6 +106,9 @@ def detection_frames(directory, captures, config):
         raise ValueError("Missing detector benchmark metadata")
     index, result, seen = frame_index(captures), [], set()
     classes = class_table(config["object_classes"])
+    declared = rows[0].get("classes") or rows[0].get("detector_classes")
+    if declared is not None and class_table(declared) != classes:
+        raise ValueError("Saved detector classes differ from GRAE deployment object_classes")
     for row in rows[1:]:
         if row.get("record_type") != "measurement":
             raise ValueError("Expected successful detector measurements only")
@@ -198,27 +142,6 @@ def validate_object(item):
         raise ValueError("Invalid object score")
     if item.get("velocity") is not None:
         vector(item["velocity"], 2, "velocity")
-
-
-def prepared_frames(directory, captures):
-    """Associate prepared sensor frames to captures using explicit timestamps."""
-    directory = Path(directory).expanduser().resolve()
-    index = {frame["timestamp_ns"]: frame for frame in captures}
-    jobs = read_yaml(directory / "jobs.yaml")
-    if not isinstance(jobs, list) or not jobs:
-        raise ValueError("Expected nonempty prepared jobs.yaml")
-    result, seen, ids = [], set(), set()
-    for job in jobs:
-        path = resolve_path(directory, job["frame"])
-        frame = read_yaml(path)
-        stamp = integer(frame["timestamp_ns"])
-        if stamp not in index or stamp in seen or str(job["id"]) in ids:
-            raise ValueError("Missing/duplicate prepared frame capture identity")
-        seen.add(stamp)
-        ids.add(str(job["id"]))
-        result.append({**index[stamp], "id": str(job["id"]), "prepared_frame": str(path)})
-    result.sort(key=lambda row: row["timestamp_ns"])
-    return result
 
 
 def validate_continuous(frames, ego):

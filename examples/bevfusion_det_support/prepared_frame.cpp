@@ -1,5 +1,7 @@
 // [EXAMPLE ONLY] File readers and borrowed-view adapter; NO inference logic.
 #include "prepared_frame.hpp"
+#include "../pcd_reader.hpp"
+#include <cmath>
 
 #include <yaml-cpp/yaml.h>
 #include <jpeglib.h>
@@ -108,6 +110,25 @@ CameraFrame ReadImage(const std::string& id,const fs::path& path,std::int64_t ti
 std::vector<float> ReadPoints(const fs::path& path) {
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     if (!input) throw std::runtime_error("Cannot open points: " + path.string());
+    auto extension=path.extension().string();
+    std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return std::tolower(c);});
+    if(extension==".pcd") {
+        input.seekg(0);
+        auto points=perception::example::ReadPcd(input,true);
+        std::size_t kept=0;
+        for(std::size_t i=0;i<points.size();i+=5) {
+            if(!std::isfinite(points[i])||!std::isfinite(points[i+1])||!std::isfinite(points[i+2]))continue;
+            if(!std::isfinite(points[i+3])||(points[i+4]!=0.0f&&points[i+4]!=1.0f))
+                throw std::runtime_error("Invalid PCD intensity/has_intensity: "+path.string());
+            for(std::size_t k=0;k<5;++k)points[kept+k]=points[i+k];
+            kept+=5;
+        }
+        if(kept==0)throw std::runtime_error("PCD has no finite XYZ points: "+path.string());
+        const auto dropped=(points.size()-kept)/5;
+        if(dropped)std::cerr<<"PCD "<<path<<": skipped "<<dropped<<" non-finite XYZ points\n";
+        points.resize(kept);return points;
+    }
+    if(extension!=".bin")throw std::runtime_error("Expected PCD or explicit XYZIH BIN: "+path.string());
     const auto bytes = input.tellg();
     // The prepared format is interleaved little-endian Float32 XYZIH (20 bytes).
     if (bytes <= 0 || bytes > 200000000 || bytes % 20 != 0)
@@ -132,6 +153,7 @@ OwnedFrame LoadPreparedFrame(const fs::path& frame_yaml,
 
     OwnedFrame frame;
     frame.timestamp_ns = data["timestamp_ns"].as<std::int64_t>();
+    frame.sequence_id = data["sequence_id"] ? data["sequence_id"].as<std::uint64_t>() : 0;
     frame.lidar_timestamp_ns = data["lidar_timestamp_ns"]
         ? data["lidar_timestamp_ns"].as<std::int64_t>() : frame.timestamp_ns;
     const auto root = fs::absolute(frame_yaml).parent_path();
@@ -148,8 +170,11 @@ OwnedFrame LoadPreparedFrame(const fs::path& frame_yaml,
             continue;
         const auto timestamp = camera["timestamp_ns"]
             ? camera["timestamp_ns"].as<std::int64_t>() : frame.timestamp_ns;
-        frame.cameras.push_back(ReadImage(
-            id, Resolve(root, camera["file"].as<std::string>()), timestamp));
+        auto image=ReadImage(id, Resolve(root, camera["file"].as<std::string>()), timestamp);
+        const auto configured=std::find_if(config.cameras.begin(),config.cameras.end(),[&](const auto& c){return c.camera_id==id;});
+        if(configured==config.cameras.end()||image.width!=configured->source.width||image.height!=configured->source.height)
+            throw std::runtime_error("Image source dimensions/slot differ from runtime: "+id);
+        frame.cameras.push_back(std::move(image));
     }
     return frame;
 }

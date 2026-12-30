@@ -339,7 +339,7 @@ if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_CENTERPOINT_VOXE
         "$SDK_ROOT/tools/centerpoint_voxel/benchmark_centerpoint_voxel.py" "$BUILD_DIR/centerpoint_voxel_demo"
 fi
 if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON ]]; then
-    printf 'BEVFusionDet benchmark: python3 %q --prepared-dir PREPARED_DIR --demo %q --profile\n' \
+    printf 'BEVFusionDet benchmark: python3 %q --runtime RUNTIME.yaml --nus-root RECORDING --demo %q --profile\n' \
         "$SDK_ROOT/tools/bevfusion_det/benchmark_bevfusion_det.py" "$BUILD_DIR/bevfusion_det_demo"
 fi
 if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_GRAE_3DMOT" == ON ]]; then
@@ -350,7 +350,7 @@ if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_GRAE_3DMOT" == O
             "$SDK_ROOT/tools/centerpoint_grae/benchmark_centerpoint_grae.py" "$BUILD_DIR/centerpoint_grae_demo"
     fi
     if [[ "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON ]]; then
-        printf 'BEVFusionDet + GRAE: python3 %q --prepared-dir PREPARED_DIR --tracker-config GRAE.yaml --nus-root RECORDING --demo %q --profile\n' \
+        printf 'BEVFusionDet + GRAE: python3 %q --runtime RUNTIME.yaml --nus-root RECORDING --tracker-config GRAE.yaml --demo %q --profile\n' \
             "$SDK_ROOT/tools/bevfusion_det_grae/benchmark_bevfusion_det_grae.py" "$BUILD_DIR/bevfusion_det_grae_demo"
     fi
 fi

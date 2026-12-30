@@ -111,50 +111,36 @@ python3 tools/bevfusion_det/migrate_bevfusion_det_runtime.py \
 
 公共 C++ 成员采用相同新名称，消费者需更新源码并使用匹配的头文件与库重新编译。仅改坐标字段名称不改变推理数值；若同时迁移旧相机预处理，直接重采样与原多阶段 Bicubic 数值不同，需重新验收检测精度。
 
-## 4. 数据准备和推理
+## 4. Recording 推理与可视化
 
-数据准备工具需要 Python 3、NumPy、PyYAML、Pillow。生成 `runtime.yaml`、`jobs.yaml`、帧 YAML、Float32 XYZIH 点文件；帧清单引用图像文件，移动源数据后需更新路径或重新准备。使用新输出目录。
-
-### Xtreme1 样例
+不需要单独的数据准备步骤。提供已有 V2 模型、已确认的 runtime 和原始 Recording 根目录：
 
 ~~~bash
-BF_PREPARED="$BF_OUT/xtreme1-prepared"
-"$PY_DEPLOY" -B tools/bevfusion_det/prepare_bevfusion_det_xtreme1.py \
-  --data-dir tests/data/bevfusion --model-config "$BF_MODEL/model.yaml" \
-  --output-dir "$BF_PREPARED" --device "$DEVICE" --score-threshold 0.3
+BUILD_DIR=/path/to/build
+NUS_ROOT=/path/to/recording_export
+RUNTIME=/path/to/runtime.yaml
+
+python3 tools/bevfusion_det/benchmark_bevfusion_det.py \
+  --runtime "$RUNTIME" --nus-root "$NUS_ROOT" \
+  --demo "$BUILD_DIR/bevfusion_det_demo" --profile
+
+python3 tools/bevfusion_det/visualize_bevfusion_det.py \
+  /path/to/benchmark_run --range-m 50 --mp4 --rate 1
 ~~~
 
-适用同时间戳命名的 PCD/JPEG/相机标定 JSON。新部署 manifest 使用 `--preprocess-config runtime.yaml` 提供各槽的 preprocessing；旧 manifest 仅在离线数据准备时可展开原训练规则。相机槽不同时提供 `--slot-map`（模型槽 → Xtreme1 camera_image_N）。生成的单位 T_ego_from_point_cloud 仅用于模型坐标与 Ego 等价的烟测；真实部署需核对坐标与标定。
+这是本地纳秒 Recording 格式：根目录包含 sample、sample_data、sensor、calibrated_sensor JSON 表及 samples/ 下的 PCD、JPEG/PNG；不是官方 nuScenes 微秒/BIN 接口。相机和 LiDAR 按 token 关系关联。标定和预处理始终来自 runtime，数据集只用于确定原始文件及采集时间。
 
-### 本地 nuScenes 风格 Recording
+`--nus-root` 默认按真实时间完整处理一次。`--iterations N` 只处理前 N 帧，超出数量报错；`--mode single` 默认重复首帧 100 次。检测预热默认 10 次。`--frame ID` 可重复选择时间戳 ID；`--score-threshold` 仅覆盖最终输出门槛，省略时保留 runtime 值。`--model-config` 可覆盖模型路径。测量口径见 [Benchmark](BENCHMARK.md)。
 
-支持本地 Recording `sample.json`、`sample_data.json`、`sensor.json`、`calibrated_sensor.json` 及 `samples/LIDAR/`、各物理相机目录。通过 token 和显式文件路径关联，按 frame_index 排序，保留独立纳秒时间戳；不是官方 nuScenes 微秒/BIN 格式。
+相机槽与物理目录同名时直接匹配；模型槽为 camera_image_0..4 时，默认依次匹配 CAM_BACK、CAM_FRONT、CAM_FRONT_EXT、CAM_LEFT、CAM_RIGHT。其他布局显式提供 `--slot-map`（模型槽 → 物理目录）；文件关联有歧义时可用 `--sensor-map`（物理目录 → sensor token）。当前 Recording 适配器要求启用全部模型相机；缺失、重复、标定变化或超出时间容差均拒绝，不自动插值或补帧。
 
-~~~bash
-BF_PREPARED="$BF_OUT/recording-prepared"
-"$PY_DEPLOY" -B tools/bevfusion_det/prepare_bevfusion_det_nus.py \
-  --dataset-root /absolute/path/to/recording_exported \
-  --runtime /absolute/path/to/confirmed-runtime.yaml \
-  --model-config "$BF_MODEL/model.yaml" \
-  --output-dir "$BF_PREPARED" --device "$DEVICE" --score-threshold 0.3
-~~~
+C++ 直接读取 ASCII/未压缩 binary PCD 和原始图像。XYZ 必须为 Float32；intensity/has_intensity 支持 Float32 或 UInt8。缺少 intensity 时补 intensity=0、has_intensity=0；只有 intensity 时补 has_intensity=1。过滤非有限 XYZ，保持其他点的原始顺序和数值，检查有效点的有限强度与二值标志；没有有效点则报错。额外受支持标量字段可跳过，压缩 PCD 不支持。图像在 C++ 解码为 RGB8，实际尺寸必须与 runtime.source 一致，鱼眼几何处理仍由 SDK 根据 runtime 执行。
 
-使用 [runtime 模板](../models/bevfusion_det/runtime.example.yaml) 和 Recording 本身已确认的标定。点云可以已在 Ego，也可以使用独立坐标系；两个 frame ID 不要求同名或固定为 ego，T_ego_from_point_cloud 必须为合法的平移与 Yaw 变换。工具复用 PCD 解析器（剔除非有限 XYZ），有效 XYZ 原样输出，不应用外参、范围过滤或下采样，不处理 EgoPose。SDK 根据 runtime 计算相机几何和 Ego 检测输出。工具不从 PCD VIEWPOINT 或缺失的 LiDAR 标定推断外参，鱼眼 JPEG/PNG 原样供 SDK。
+输出目录保存 runtime.yaml、inputs.yaml、jobs.yaml、frames/ 文件描述、measurements.jsonl/CSV、report.json 和 runtime.log。所有描述均引用原始传感器文件，不复制数据、不写点云 BIN、不创建软链接；因此后续重放和绘图仍需原文件可访问。报告在成功完成后生成。
 
-默认 BF1111 槽位 0–4 对应 CAM_BACK、CAM_FRONT、CAM_FRONT_EXT、CAM_LEFT、CAM_RIGHT。其他布局使用 `--slot-map`（模型槽 → 物理目录）及匹配 runtime；文件引用有歧义可提供 `--sensor-map`（物理目录 → sensor token）。默认全部 Sample；`--start`、`--count` 选择连续子序列，`--expected-frames` 可核对总数。另输出 `camera_slot_map.yaml` 和前最多 20 帧的 `jobs_smoke.yaml`。
+visualize 只读保存结果，不执行推理；可附加显示阈值，不能恢复推理时已过滤的检测。PNG/HTML 默认写入新目录；MP4 按采集时间播放，`--rate 1` 为原速，`--reuse-images` 可直接重试编码。旧 benchmark 的 jobs/frame 描述和保存结果仍可读取。仅绘图不要求重新加载 Engine。
 
-### 推理与可视化
-
-两种 prepared 输入使用同一批处理/可视化入口：
-
-~~~bash
-"$PY_DEPLOY" -B tools/bevfusion_det/run_bevfusion_det_xtreme1.py \
-  --prepared-dir "$BF_PREPARED" --demo "$BF_BUILD/bevfusion_det_demo" \
-  --output-dir "$BF_OUT/detections" --score-threshold 0.3 \
-  --range-m 20 --keep-library-env
-~~~
-
-输出 detections.jsonl、运行配置及每帧 `*.bev.png`。名称包含 xtreme1 的运行器亦接受上述 Recording prepared 契约。性能测量使用 [Benchmark](BENCHMARK.md)，不把图像读盘或可视化计入 Infer。
+检测加跟踪直接使用同一 runtime 和原始 Recording，见 [检测与跟踪](DETECTION_TRACKING.md)。文件读取属于应用层；业务端直接构造 FrameBundle，不依赖上述清单格式。
 
 ## 5. 严格数值验证
 

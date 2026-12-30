@@ -92,7 +92,8 @@ def main():
     installed = p.add_mutually_exclusive_group(required=True)
     installed.add_argument("--deb", type=Path, help="Real target-architecture SDK .deb")
     installed.add_argument("--prefix", type=Path, help="Existing real SDK install prefix")
-    p.add_argument("--prepared-dir", type=Path, required=True)
+    p.add_argument("--prepared-dir", type=Path, required=True,
+                   help="Saved BEVFusion benchmark directory with runtime.yaml/jobs.yaml; no conversion required")
     p.add_argument("--model-config", type=Path, required=True,
                    help="Real Orin/x86_64 model.yaml with compatible engines")
     p.add_argument("--expected-counts",
@@ -152,6 +153,8 @@ def main():
         for part in ("bevfusion_det_support", "minimal_bevfusion_det",
                      "streaming_bevfusion_det"):
             shutil.copytree(ROOT / "examples" / part, external_sources / part)
+
+        shutil.copy2(ROOT / "examples/pcd_reader.hpp", external_sources / "pcd_reader.hpp")
 
         executables = {}
         for name in ("minimal_bevfusion_det", "streaming_bevfusion_det"):
