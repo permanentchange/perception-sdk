@@ -1,3 +1,8 @@
+#include <perception/grae_kf.hpp>
+#include <perception/centerpoint_grae_kf_tracker.hpp>
+#include <perception/bevfusion_det_grae_kf_tracker.hpp>
+#include <perception/centerpoint_grae_kf_cv_predictor.hpp>
+#include <perception/bevfusion_det_grae_kf_cv_predictor.hpp>
 #include <perception/cv_predictor.hpp>
 #include <perception/centerpoint_grae_cv_predictor.hpp>
 #include <perception/bevfusion_det_grae_cv_predictor.hpp>

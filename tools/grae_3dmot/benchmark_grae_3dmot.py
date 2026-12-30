@@ -136,7 +136,7 @@ def synthetic_frames(args, config):
     return result
 
 
-def main(argv=None):
+def main(argv=None, tracker_kind="grae_3dmot"):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("deployment", type=Path, help="GRAE deployment with explicit object_classes/class_mapping")
     sources = parser.add_mutually_exclusive_group(required=True)
@@ -145,7 +145,7 @@ def main(argv=None):
     sources.add_argument("--objects", type=object_count, help="Synthetic detections per frame (real SDK execution)")
     parser.add_argument("--sequence-id", help="Select one sequence from --sequence")
     parser.add_argument("--seed-objects", type=object_count, default=0, help="Synthetic-only history seed")
-    add_tracking_arguments(parser, "grae_3dmot")
+    add_tracking_arguments(parser, tracker_kind)
     parser.set_defaults(warmup=None)
     args = parser.parse_args(argv)
     require_planar(args, parser)
@@ -188,7 +188,7 @@ def main(argv=None):
                     validate_object(item)
     validate_continuous(frames, config["ego_frame_id"])
     args.demo = args.demo.expanduser().resolve()
-    args.assets = tracker_assets(args.deployment, config, args.demo)
+    args.assets = tracker_assets(args.deployment, config, args.demo, tracker_kind)
     if args.detections_dir is not None:
         args.assets["detections"] = fingerprint(args.detections_dir / "measurements.jsonl")
         for name in ("sample", "sample_data", "ego_pose"):
@@ -196,7 +196,7 @@ def main(argv=None):
     if args.sequence is not None:
         args.assets["sequence"] = fingerprint(args.sequence)
     output = prepare_run(args, parser)
-    tracker = copy_tracker_config(args.deployment, config, output)
+    tracker = copy_tracker_config(args.deployment, config, output, tracker_kind)
     replay = output / "replay.jsonl"
     write_jsonl(replay, frames)
     command = [str(args.demo), "--benchmark", str(tracker), str(replay), str(output / "measurements.jsonl"),

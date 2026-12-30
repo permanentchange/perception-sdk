@@ -28,7 +28,7 @@ jobs:
           ctest --output-on-failure
       - name: No-backend isolation and independent installed consumers
         run: |
-          cmake -S . -B build-empty -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
+          cmake -S . -B build-empty -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_ENABLE_GRAE_KF=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
           cmake --build build-empty -j2
           for test in bevfusion_det_contract bevfusion_det_ops bevfusion_det_reference bevfusion_det_v2 prepared_frame grae_config grae_features grae_tracking tracking_example_support; do
             ctest --test-dir build-empty -N | grep -E ": $test$"
@@ -127,7 +127,7 @@ jobs:
       - name: Production no-backend build has no developer targets or dependencies
         run: |
           cmake -S . -B build-production -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF \
-            -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF \
+            -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_ENABLE_GRAE_KF=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF \
             -DBUILD_TESTING=OFF -DPERCEPTION_BUILD_EXAMPLES=OFF \
             -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} \
             -DCMAKE_DISABLE_FIND_PACKAGE_Python3=ON -DCMAKE_DISABLE_FIND_PACKAGE_JPEG=ON \
@@ -145,7 +145,7 @@ jobs:
             if [[ "$kind" == mock ]]; then
               options=(-DPERCEPTION_BUILD_MOCK=ON)
             else
-              options=(-DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF)
+              options=(-DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_ENABLE_GRAE_KF=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF)
             fi
             if cmake -S . -B "build-deb-reject-$kind" -DPERCEPTION_ENABLE_DEB=ON "${options[@]}" > "deb-reject-$kind.log" 2>&1; then
               cat "deb-reject-$kind.log"
@@ -158,7 +158,7 @@ jobs:
         run: |
           cmake -S . -B build-cv -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} \
             -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF \
-            -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=ON \
+            -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_ENABLE_GRAE_KF=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=ON \
             -DBUILD_TESTING=ON -DPERCEPTION_BUILD_EXAMPLES=OFF -DPERCEPTION_STRICT_WARNINGS=ON \
             -DCMAKE_DISABLE_FIND_PACKAGE_CUDAToolkit=ON -DCMAKE_DISABLE_FIND_PACKAGE_Protobuf=ON
           cmake --build build-cv -j2

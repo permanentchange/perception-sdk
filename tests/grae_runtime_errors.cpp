@@ -1,5 +1,5 @@
 // Classification only: no GPU fault is injected and no CUDA work is submitted.
-#include "algorithms/grae_3dmot/engine.hpp"
+#include "models/grae/engine.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <cstring>

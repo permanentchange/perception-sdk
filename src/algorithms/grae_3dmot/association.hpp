@@ -1,7 +1,7 @@
 #pragma once
-#include "geometry.hpp"
-#include "runtime.hpp"
-#include "assignment.hpp"
+#include "models/grae/geometry.hpp"
+#include "models/grae/runtime.hpp"
+#include "models/grae/assignment.hpp"
 
 namespace perception::grae {
 struct Match { std::size_t detection, track; double confidence; };

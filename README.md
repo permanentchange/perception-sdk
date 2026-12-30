@@ -8,12 +8,13 @@ C++17 原生感知推理库，支持 Ubuntu 22.04 / NVIDIA GPU（x86_64、Jetson
 | BEVFusionDet | 点云 + 模型声明的多路 RGB 图像 | Detection | CUDA / TensorRT 10.3+ / libspconv；仅 V2 模型契约 |
 | BEVFusion | 联合传感器 | Detection + Occupancy | 预留接口，返回 NotSupported |
 | GRAE-3DMOT | Detection + FrameContext | Tracking | 正式 ITracker；TensorRT 10.3+ |
+| GRAEKFTracker | Detection + FrameContext | 带历史的 Tracking | [GRAE 关联 + XY Kalman](docs/GRAE_KF.md)，提供检测及 CV 组合 |
 | CVPredictor | 当前跟踪结果 | 恒速未来轨迹 | 独立 CPU 算法 ICVPredictor |
 | CenterPointGRAETrackerCVPredictor / BEVFusionDetGRAETrackerCVPredictor | 对应检测器输入及位姿 | Detection + Tracking（历史）+ Prediction | [CV 组合](docs/CV_PREDICTOR.md) |
 | CenterPointGRAETracker | 点云 + FrameContext | Detection + Tracking | ICenterPointGRAETracker；CenterPointVoxel + GRAE |
 | BEVFusionDetGRAETracker | 点云 + 多路图像 + FrameContext | Detection + Tracking | IBEVFusionDetGRAETracker；BEVFusionDet + GRAE |
 
-BEVFusionDet 为 **Detection-only**，不伪造 OCC 或速度；四个真实算法可分别构建或一起构建。对外 API 不依赖 CUDA、TensorRT 头文件；同步 `Infer` / `Update`、同实例串行调用，成功结果拥有自己的存储。
+BEVFusionDet 为 **Detection-only**，不伪造 OCC 或速度；五个真实算法可分别构建或一起构建。对外 API 不依赖 CUDA、TensorRT 头文件；同步 `Infer` / `Update`、同实例串行调用，成功结果拥有自己的存储。
 
 ## 安装与构建
 
@@ -29,11 +30,11 @@ bash install_orin.sh --check-only
 bash install_orin.sh
 ~~~
 
-两个平台脚本均支持四个真实算法的任意非空组合，默认启用 CenterPointVoxel、BEVFusionDet、GRAE 和 CVPredictor。仅安装 GRAE 的示例：
+两个平台脚本均支持五个真实算法的任意非空组合，默认启用 CenterPointVoxel、BEVFusionDet、GRAE、GRAEKFTracker 和 CVPredictor。仅安装 GRAE 的示例：
 
 ~~~bash
 PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF PERCEPTION_ENABLE_BEVFUSION_DET=OFF \
-  PERCEPTION_ENABLE_GRAE_3DMOT=ON PERCEPTION_ENABLE_CV_PREDICTOR=OFF bash install_x86_64.sh
+  PERCEPTION_ENABLE_GRAE_3DMOT=ON PERCEPTION_ENABLE_GRAE_KF=OFF PERCEPTION_ENABLE_CV_PREDICTOR=OFF bash install_x86_64.sh
 ~~~
 
 Orin 使用相同选项。仅交付生产库可设置 `BUILD_TESTING=OFF PERCEPTION_BUILD_EXAMPLES=OFF`；GRAE-only 不需要 NVCC、libspconv 或 Protobuf。普通安装默认位于 `~/.local/perception-sdk`，安装后可执行：

@@ -52,7 +52,7 @@ public:
     ~ProfileScope() {perception::SetInferenceProfilingEnabled(false);}
 };
 Measurement MeasureCalls(perception::ITracker&,const perception::FrameContext&,
-                         const perception::DetectionResult&,perception::TrackingResult&,bool profile);
+                         const perception::DetectionResult&,perception::TrackingResult&,bool profile,const char* profile_algorithm="GRAE3DMOT");
 Measurement MeasureComposition(const perception::FrameContext&,perception::DetectionTrackingResult&,
                                bool profile,const char* profile_algorithm,
                                const std::function<perception::Status(perception::DetectionTrackingResult&)>&);

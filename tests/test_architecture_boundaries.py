@@ -52,10 +52,11 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                     self.assertNotIn(ROOT / "src/mock", file.parents, path)
 
     def test_shared_cuda_resources_and_primitives_remain_shared(self):
-        for name in ("centerpoint_voxel/gpu.hpp", "grae_3dmot/engine.hpp",
-                     "bevfusion_det/engine.hpp"):
+        for name in ("centerpoint_voxel/gpu.hpp", "bevfusion_det/engine.hpp"):
             files, _ = dependencies(ROOT / "src/algorithms" / name)
             self.assertIn(ROOT / "src/common/cuda.hpp", files)
+        files, _ = dependencies(ROOT / "src/models/grae/engine.hpp")
+        self.assertIn(ROOT / "src/common/cuda.hpp", files)
         for name in ("voxelize", "sparse_depth"):
             files, _ = dependencies(ROOT / f"src/algorithms/bevfusion_det/{name}.cpp")
             self.assertIn(ROOT / "src/ops/cuda/scan.hpp", files)
@@ -72,7 +73,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
         self.assertIn("PERCEPTION_ENABLE_BEVFUSION_DET", root)
 
     def test_cpu_modules_have_no_gpu_execution_dependency(self):
-        modules = {"grae_3dmot": ("geometry", "features", "assignment", "association", "track_manager"),
+        modules = {"grae_3dmot": ("association", "track_manager"),
                    "bevfusion_det": ("ops", "static_plan"), "centerpoint_voxel": ("core",)}
         for module, names in modules.items():
             for name in names:
@@ -85,7 +86,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
     def test_grae_runtime_has_no_tracking_business_logic(self):
         for name in ("engine", "runtime"):
             for suffix in ("hpp", "cpp"):
-                path = ROOT / f"src/algorithms/grae_3dmot/{name}.{suffix}"
+                path = ROOT / f"src/models/grae/{name}.{suffix}"
                 source = path.read_text()
                 for business in ("TrackManager", "ITracker", "TrackingResult", "DetectionResult"):
                     self.assertNotRegex(source, r'\b' + business + r'\b')
@@ -99,6 +100,13 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             files, imports = dependencies(path)
             self.assertFalse(any(ROOT / "src" in file.parents for file in files), path)
             self.assertFalse(any("NvInfer" in name or "spconv" in name for name in imports), path)
+
+    def test_grae_family_model_has_no_tracker_policy_dependency(self):
+        for path in (ROOT / "src/models/grae").rglob("*"):
+            if path.suffix not in (".hpp", ".cpp"):
+                continue
+            files, _ = dependencies(path)
+            self.assertFalse(any(ROOT / "src/algorithms" in file.parents for file in files), path)
 
     def test_grae_build_dependencies_exclude_detector_components(self):
         pending, seen = [ROOT / "cmake/GRAE3DMOT.cmake"], set()
@@ -129,7 +137,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 command = ["cmake", "-S", str(ROOT), "-B", str(build),
                            "-DBUILD_TESTING=OFF", "-DPERCEPTION_BUILD_EXAMPLES=OFF",
                            "-DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF",
-                           "-DPERCEPTION_ENABLE_BEVFUSION_DET=OFF", "-DPERCEPTION_ENABLE_GRAE_3DMOT=OFF", "-DPERCEPTION_ENABLE_CV_PREDICTOR=OFF",
+                           "-DPERCEPTION_ENABLE_BEVFUSION_DET=OFF", "-DPERCEPTION_ENABLE_GRAE_3DMOT=OFF", "-DPERCEPTION_ENABLE_GRAE_KF=OFF", "-DPERCEPTION_ENABLE_CV_PREDICTOR=OFF",
                            "-DPERCEPTION_BUILD_MOCK=" + ("ON" if mock else "OFF")]
                 for package in ("CUDAToolkit", "Protobuf", "Python3", "JPEG", "Eigen3", "yaml-cpp"):
                     command.append(f"-DCMAKE_DISABLE_FIND_PACKAGE_{package}=ON")
@@ -149,7 +157,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             for mock in (False, True):
                 result = subprocess.run(["cmake", "-S", str(ROOT), "-B", str(Path(directory) / str(mock)),
                     "-DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF", "-DPERCEPTION_ENABLE_BEVFUSION_DET=OFF",
-                    "-DPERCEPTION_ENABLE_GRAE_3DMOT=OFF", "-DPERCEPTION_ENABLE_CV_PREDICTOR=OFF", "-DPERCEPTION_ENABLE_DEB=ON",
+                    "-DPERCEPTION_ENABLE_GRAE_3DMOT=OFF", "-DPERCEPTION_ENABLE_GRAE_KF=OFF", "-DPERCEPTION_ENABLE_CV_PREDICTOR=OFF", "-DPERCEPTION_ENABLE_DEB=ON",
                     "-DPERCEPTION_BUILD_MOCK=" + ("ON" if mock else "OFF")],
                     text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                 self.assertNotEqual(result.returncode, 0)

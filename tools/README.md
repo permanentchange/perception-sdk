@@ -55,3 +55,5 @@
 辅助模块不是独立用户入口。Python CLI 可通过 --help 查看参数。
 
 检测＋跟踪＋预测提供 `centerpoint_grae_cv_predictor_demo`、`bevfusion_det_grae_cv_predictor_demo`，通过公开整体接口执行。对应工具位于 `tools/centerpoint_grae_cv_predictor/`、`tools/bevfusion_det_grae_cv_predictor/`；支持独立 `--predictor-config`、历史实线/未来虚线及 MP4 `--rate`。配置、调用与 CPU 独立预测见 [CVPredictor](../docs/CV_PREDICTOR.md)。
+
+[GRAEKF](../docs/GRAE_KF.md) 提供独立跟踪、两种检测跟踪及其 CV 预测组合；各入口分别使用自己的 *_demo，保留已有输入、历史、MP4 和 --rate。原 GRAE 的行为不变。

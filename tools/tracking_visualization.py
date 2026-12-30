@@ -277,10 +277,14 @@ def main(algorithm, argv=None):
     records = read_jsonl(root / "measurements.jsonl")
     if not records or records[0].get("execution") != "shared_sdk":
         raise ValueError("Expected shared-SDK tracking benchmark metadata")
-    expected_algorithm = {"grae_3dmot": "GRAE3DMOT", "centerpoint_grae": "CenterPointGRAE",
+    expected_algorithm = {"grae_3dmot": "GRAE3DMOT", "grae_kf": "GRAEKFTracker", "centerpoint_grae": "CenterPointGRAE",
                           "bevfusion_det_grae": "BEVFusionDetGRAE",
                           "centerpoint_grae_cv_predictor": "CenterPointGRAECVPredictor",
-                          "bevfusion_det_grae_cv_predictor": "BEVFusionDetGRAECVPredictor"}[algorithm]
+                          "bevfusion_det_grae_cv_predictor": "BEVFusionDetGRAECVPredictor",
+                          "centerpoint_grae_kf": "CenterPointGRAEKF",
+                          "bevfusion_det_grae_kf": "BEVFusionDetGRAEKF",
+                          "centerpoint_grae_kf_cv_predictor": "CenterPointGRAEKFCVPredictor",
+                          "bevfusion_det_grae_kf_cv_predictor": "BEVFusionDetGRAEKFCVPredictor"}[algorithm]
     if records[0].get("algorithm") != expected_algorithm:
         raise ValueError(f"Expected {expected_algorithm} benchmark")
     classes = class_table(records[0]["detector_classes"])
@@ -374,7 +378,7 @@ def main(algorithm, argv=None):
         filename = frame_image_name(len(filenames), row["frame"])
         draw_frame(points, row, classes, histories, args.range_m, args.image_size,
                    args.show_detections, args.score_threshold, output / filename,
-                   joint=algorithm != "grae_3dmot")
+                   joint=algorithm not in ("grae_3dmot", "grae_kf"))
         filenames.append(filename)
         title = f"{row['frame']} | {row['track_count']} tracks"
         gallery.append(f'<figure><a href="{filename}"><img loading="lazy" src="{filename}" '

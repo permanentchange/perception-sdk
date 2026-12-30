@@ -1,15 +1,7 @@
-include(${CMAKE_CURRENT_LIST_DIR}/GpuRuntimeDependencies.cmake)
-file(STRINGS "${TENSORRT_INCLUDE_DIR}/NvInferVersion.h" grae_trt_major REGEX "^#define[ \t]+NV_TENSORRT_MAJOR[ \t]+[0-9]+")
-file(STRINGS "${TENSORRT_INCLUDE_DIR}/NvInferVersion.h" grae_trt_minor REGEX "^#define[ \t]+NV_TENSORRT_MINOR[ \t]+[0-9]+")
-string(REGEX MATCH "[0-9]+" grae_trt_major_version "${grae_trt_major}")
-string(REGEX MATCH "[0-9]+" grae_trt_minor_version "${grae_trt_minor}")
-if(NOT grae_trt_major_version STREQUAL "10" OR grae_trt_minor_version STREQUAL "" OR grae_trt_minor_version LESS 3)
-    message(FATAL_ERROR "GRAE requires TensorRT 10.3+ within major 10")
-endif()
+include(${CMAKE_CURRENT_LIST_DIR}/GRAEModel.cmake)
 add_library(grae_3dmot_backend OBJECT
     src/algorithms/grae_3dmot/config.cpp
-    src/algorithms/grae_3dmot/engine.cpp
-    src/algorithms/grae_3dmot/runtime.cpp src/algorithms/grae_3dmot/pipeline.cpp
+    src/algorithms/grae_3dmot/pipeline.cpp
     src/algorithms/grae_3dmot/tracker.cpp)
 perception_cpp(grae_3dmot_backend)
 target_include_directories(grae_3dmot_backend SYSTEM PRIVATE ${TENSORRT_INCLUDE_DIR})
@@ -19,13 +11,13 @@ target_compile_definitions(perception PRIVATE PERCEPTION_HAS_GRAE_3DMOT=1)
 target_link_libraries(perception PRIVATE ${yaml_target} CUDA::cudart ${TENSORRT_LIBRARY})
 # Internal diagnostics link the same object code; no private symbols are exported.
 if(BUILD_TESTING OR PERCEPTION_BUILD_EXAMPLES)
-    add_executable(grae_3dmot_module_probe tools/grae_3dmot/grae_3dmot_module_probe.cpp tools/grae_3dmot/grae_3dmot_tracking_probe.cpp $<TARGET_OBJECTS:grae_3dmot_backend> $<TARGET_OBJECTS:grae_3dmot_cpu> $<TARGET_OBJECTS:perception_profiling>)
+    add_executable(grae_3dmot_module_probe tools/grae_3dmot/grae_3dmot_module_probe.cpp tools/grae_3dmot/grae_3dmot_tracking_probe.cpp $<TARGET_OBJECTS:grae_3dmot_backend> $<TARGET_OBJECTS:grae_3dmot_cpu> $<TARGET_OBJECTS:grae_model_cpu> $<TARGET_OBJECTS:grae_model_backend> $<TARGET_OBJECTS:perception_profiling>)
     perception_cpp(grae_3dmot_module_probe)
     target_link_libraries(grae_3dmot_module_probe PRIVATE ${yaml_target} CUDA::cudart ${TENSORRT_LIBRARY})
 endif()
 if(BUILD_TESTING)
     add_executable(grae_runtime_errors_test tests/grae_runtime_errors.cpp
-        $<TARGET_OBJECTS:grae_3dmot_backend> $<TARGET_OBJECTS:grae_3dmot_cpu> $<TARGET_OBJECTS:perception_profiling>)
+        $<TARGET_OBJECTS:grae_3dmot_backend> $<TARGET_OBJECTS:grae_3dmot_cpu> $<TARGET_OBJECTS:grae_model_cpu> $<TARGET_OBJECTS:grae_model_backend> $<TARGET_OBJECTS:perception_profiling>)
     perception_cpp(grae_runtime_errors_test)
     target_link_libraries(grae_runtime_errors_test PRIVATE ${yaml_target} CUDA::cudart ${TENSORRT_LIBRARY})
     add_test(NAME grae_runtime_errors COMMAND grae_runtime_errors_test)

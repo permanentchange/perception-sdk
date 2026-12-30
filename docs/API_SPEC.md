@@ -1,6 +1,6 @@
 # 公共 C++ API 与行为
 
-以 `include/perception/` 的声明为准；数据含义见 [数据标准](DATA_SPEC.md)。真实后端为 CenterPointVoxel、BEVFusionDet（仅 Detection）、GRAE-3DMOT 与 CPU CVPredictor；联合 Detection+Occupancy 的 IBEVFusion 为预留接口。
+以 `include/perception/` 的声明为准；数据含义见 [数据标准](DATA_SPEC.md)。真实后端为 CenterPointVoxel、BEVFusionDet（仅 Detection）、GRAE-3DMOT、GRAEKFTracker 与 CPU CVPredictor；联合 Detection+Occupancy 的 IBEVFusion 为预留接口。
 
 ## 1. 执行接口
 
@@ -10,6 +10,7 @@ Status IBEVFusionDet::Infer(const FrameBundle&, DetectionResult&);
 Status IBEVFusion::Infer(const FrameBundle&, BEVFusionResult&);
 Status ITracker::Update(const DetectionResult&, const FrameContext&, TrackingResult&);
 Status ITracker::Reset();
+// IGRAEKFTracker : ITracker，沿用 Update/Reset、类别查询及 TrackingResult。
 Status ICVPredictor::Predict(const TrackingResult&, PredictionResult&);
 Status ICVPredictor::PrepareOutput(const FrameHeader&, size_t max_objects, PredictionResult&);
 Status ICenterPointGRAETrackerCVPredictor::Infer(const PointCloudView&, const FrameContext&, DetectionTrackingPredictionResult&);
@@ -29,6 +30,8 @@ Status CreateCenterPointVoxel(const CenterPointVoxelConfig&, std::unique_ptr<ILi
 Status CreateBEVFusionDet(const BEVFusionDetConfig&, std::unique_ptr<IBEVFusionDet>&);
 Status CreateBEVFusion(const BEVFusionConfig&, std::unique_ptr<IBEVFusion>&);
 Status CreateGRAETracker(const GRAETrackerConfig&, std::unique_ptr<ITracker>&);
+Status LoadGRAEKFTrackerConfig(const std::string&, GRAEKFTrackerConfig&);
+Status CreateGRAEKFTracker(const GRAEKFTrackerConfig&, std::unique_ptr<IGRAEKFTracker>&);
 Status CreateCVPredictor(const CVPredictorConfig&, std::unique_ptr<ICVPredictor>&);
 Status CreateCenterPointGRAETrackerCVPredictor(const CenterPointGRAETrackerCVPredictorConfig&, std::unique_ptr<ICenterPointGRAETrackerCVPredictor>&);
 Status CreateBEVFusionDetGRAETrackerCVPredictor(const BEVFusionDetGRAETrackerCVPredictorConfig&, std::unique_ptr<IBEVFusionDetGRAETrackerCVPredictor>&);
@@ -70,6 +73,10 @@ SDK 0.4.0 的共享库 SOVERSION 为 1。消费者必须使用匹配版本的公
 独立 CV 接口位于 `<perception/cv_predictor.hpp>`，只使用当前跟踪目标、无跨帧状态；`LoadCVPredictorConfig` 加载 schema_version=1、kind=cv_predictor 的独立 YAML。horizon_sec 默认 6，rate_hz 默认 10。`Predict` 无需预调用 `PrepareOutput`；后者为有状态组合准备临时输出，检查时间戳范围并预留对象/采样容量，准备后的内容不是预测结果。匹配 Header 且有效目标数不超过预留上限时，Predict 成功路径不分配内存。非法输入检查在修改输出前完成。
 
 新增组合分别位于 `<perception/centerpoint_grae_cv_predictor.hpp>` 和 `<perception/bevfusion_det_grae_cv_predictor.hpp>`，配置为平级 detector、tracker、predictor 三个强类型成员。一份实例在一次 Infer 内依次执行检测、GRAE 跟踪、CV 外推，输出 DetectionTrackingPredictionResult。元数据和 Reset 沿用对应检测跟踪组合。它们持有现有公共检测跟踪组合与独立 ICVPredictor，不访问子算法私有实现。使用方式见 [CV 预测](CV_PREDICTOR.md)。
+
+GRAEKFTracker 在 `<perception/grae_kf.hpp>` 声明，复用公开 GRAE 模型、类别、历史、关联与生命周期配置类型，并增加 GRAEKalmanConfig kalman。独立 YAML 的 kind=grae_kf。Update 在连续固定参考系 XY 上先预测、用预测状态参与 GRAE 关联、再用原始匹配观测校正；KF、ID、Feature、时间和历史统一提交。原 GRAE 不增加 KF 行为。
+
+四个新增组合为 ICenterPointGRAEKFTracker、IBEVFusionDetGRAEKFTracker 及各自的 CVPredictor 版本，配置/工厂和输入签名与对应原组合平行，tracker 成员改为 GRAEKFTrackerConfig。检测跟踪返回 DetectionTrackingResult，带预测的返回 DetectionTrackingPredictionResult；类别绑定、元数据、Reset、预分配和错误恢复沿用原组合。参数、头文件、构建组件及用法见 [GRAEKF](GRAE_KF.md)。
 
 ## 3. 成功与失败发布
 
@@ -120,7 +127,7 @@ GPU 实例管理自己的设备、一个或多个 Stream、Event、Context 和�
 
 Mock与真实后端互斥，安装目录分离。Mock需显式PERCEPTION_BUILD_MOCK和消费者PERCEPTION_ACCEPT_MOCK；生产工厂没有自动Mockfallback。真实消费者按 [构建指南](BUILD_AND_RUN.md) 请求对应组件（CenterPointVoxel、BEVFusionDet、GRAE3DMOT、CenterPointGRAETracker 或 BEVFusionDetGRAETracker）。组合组件要求对应检测器和 GRAE 同时启用，没有独立开关；Mock/no-backend 及缺少任一所需后端时，组合工厂返回 NotSupported。组件是构建能力声明，不替代动态依赖及模型加载检查。
 
-四个真实算法可单独或组合构建；未启用的工厂返回 NotSupported。非 Mock 新构建默认全部启用，Mock 默认全部关闭；四个开关均关闭才是 no-backend。CVPredictor 是实际 CPU 预测算法，单独构建无需 GPU 依赖。新增安装组件 CVPredictor、CenterPointGRAETrackerCVPredictor、BEVFusionDetGRAETrackerCVPredictor；预测组合要求对应检测器、GRAE3DMOT、CVPredictor 同时启用，无独立组合开关。平台、精度和安装验收见 [验证记录](VALIDATION.md)。
+五个真实算法可单独或组合构建；未启用的工厂返回 NotSupported。非 Mock 新构建默认全部启用，Mock 默认全部关闭；五个开关均关闭才是 no-backend。CVPredictor 是实际 CPU 预测算法，单独构建无需 GPU 依赖。新增安装组件 CVPredictor、CenterPointGRAETrackerCVPredictor、BEVFusionDetGRAETrackerCVPredictor；预测组合要求对应检测器、GRAE3DMOT、CVPredictor 同时启用，无独立组合开关。GRAEKF 的独立开关 PERCEPTION_ENABLE_GRAE_KF 默认随非 Mock 构建开启；组件 GRAEKFTracker 及其组合只要求自身算法依赖，不要求原 GRAE 启用。平台、精度和安装验收见 [验证记录](VALIDATION.md)。
 
 MockCenterPoint接受mock://centerpoint_voxel，非空XYZ点云返回固定car；MockFusion固定输出人工Detection+2×3×4 OCC；MockTracker仅按同类同中心生成测试ID。测试类别不是正式模型类别，不验证模型精度或实际自车坐标转换。
 

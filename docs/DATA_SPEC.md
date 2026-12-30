@@ -67,7 +67,9 @@ center = origin + (index_xyz + 0.5) * voxel_size
 
 TrackedObject 为track_id、Box3D、class_id、score、可选velocity。ID作用域为单实例一次创建/Reset之后的连续运行段，同段内不复用给不同轨迹、不在同帧重复；不保证跨Reset/设备唯一。score由算法定义且有限，不统一解释为概率。输出哪些轨迹、保留/删除/关联完全由算法决定。公共类型不暴露 observed、内部 age 或滤波状态。
 
-TrackingResult 包含当前 header、objects 和按时间递增的 history。每个 TrackingSnapshot 保存其原始 FrameHeader、EgoPose 和完整 TrackedObject 数组，没有递归 history。GRAE 的 history.duration_sec 默认 6；时刻 t 的窗口为 `[t-duration,t)`，当前帧位于 objects。使用真实成功时间戳，不插值、不补帧；成功空帧也留存，已消失 ID 的旧快照在窗口内保留。每个快照属于它自己的 Ego(t_i)，使用其 EgoPose 转换后才能和当前帧叠加。此输出缓存独立于关联历史容量、轨迹删除及漏检规则；失败不推进，成功 Reset 清空。
+TrackingResult 包含当前 header、objects 和按时间递增的 history。每个 TrackingSnapshot 保存其原始 FrameHeader、EgoPose 和完整 TrackedObject 数组，没有递归 history。GRAE/GRAEKF 的 history.duration_sec 默认 6；时刻 t 的窗口为 `[t-duration,t)`，当前帧位于 objects。使用真实成功时间戳，不插值、不补帧；成功空帧也留存，已消失 ID 的旧快照在窗口内保留。每个快照属于它自己的 Ego(t_i)，使用其 EgoPose 转换后才能和当前帧叠加。此输出缓存独立于关联历史容量、轨迹删除及漏检规则；失败不推进，成功 Reset 清空。
+
+GRAEKF 沿用 TrackingResult，发布 KF 后验中心 XY 和物理速度；Z/朝向/尺寸为最近匹配观测。默认新轨迹速度未知，第二次真实匹配校正后才发布估计；可选原始检测速度观测允许首帧初始化。历史保存当时发布的滤波结果，不回写旧快照。内部 KF 协方差不进入公共数据类型，详见 [GRAEKF](GRAE_KF.md)。
 
 ## 7. 联合输出
 

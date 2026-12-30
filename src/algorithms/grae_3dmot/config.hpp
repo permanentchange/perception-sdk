@@ -1,7 +1,7 @@
 #pragma once
 // Private GRAE model contract; never installed as SDK API.
 #include <perception/grae_3dmot.hpp>
-#include "contract.hpp"
+#include "models/grae/config.hpp"
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -9,17 +9,6 @@
 #include <limits>
 
 namespace perception::grae {
-struct Failure : std::runtime_error {
-    ErrorCode code;
-    Failure(ErrorCode c, const std::string& message) : std::runtime_error(message), code(c) {}
-};
-inline void Require(bool condition, const std::string& message, ErrorCode code) {
-    if (!condition) throw Failure(code, message);
-}
-using Profile = GRAEOptimizationProfile;
-using Model = GRAEModelConfig;
-// No GPU access; shared by the YAML and typed configuration entry points.
-Status ValidateModel(const Model&);
 inline void CheckAssociation(const GRAEAssociationConfig& a) {
     const auto unit=[](double x) { return std::isfinite(x) && x>=0 && x<=1; };
     Require(unit(a.high_score_threshold) && unit(a.high_score_cost_limit) &&

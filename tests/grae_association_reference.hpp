@@ -2,7 +2,7 @@
 // Frozen test-only reference from f7f89fe (before association optimization).
 // The original extended graph and two-stage association are intentionally
 // retained here to compare exact match indices, ties and confidences.
-#include "algorithms/grae_3dmot/assignment.hpp"
+#include "models/grae/assignment.hpp"
 #include "algorithms/grae_3dmot/association.hpp"
 #include "algorithms/grae_3dmot/config.hpp"
 #include <algorithm>

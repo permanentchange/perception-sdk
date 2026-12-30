@@ -1,4 +1,4 @@
-#include "algorithms/grae_3dmot/assignment.hpp"
+#include "models/grae/assignment.hpp"
 #include "algorithms/grae_3dmot/track_manager.hpp"
 #include "profiling.hpp"
 #include "grae_association_reference.hpp"

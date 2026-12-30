@@ -12,6 +12,7 @@ case "${1:-}" in
         printf 'Override paths/build options using environment variables (see docs/BUILD_AND_RUN.md).\n'
         printf 'PERCEPTION_ENABLE_CENTERPOINT_VOXEL=ON|OFF; PERCEPTION_ENABLE_BEVFUSION_DET=ON|OFF (both default ON).\n'
         printf 'PERCEPTION_ENABLE_GRAE_3DMOT=ON|OFF; PERCEPTION_ENABLE_CV_PREDICTOR=ON|OFF (both default ON).\n'
+        printf 'PERCEPTION_ENABLE_GRAE_KF=ON|OFF (default ON).\n'
         printf 'BUILD_TESTING=ON|OFF; PERCEPTION_BUILD_EXAMPLES=ON|OFF (both default ON).\n'
         printf 'At least one real backend is required. Profiling is disabled by default.\n'
         exit 0 ;;
@@ -60,11 +61,12 @@ SPCONV_LIBRARY="${SPCONV_LIBRARY:-$SPCONV_ROOT/lib/${host_arch}_cuda12.8/libspco
 PERCEPTION_ENABLE_CENTERPOINT_VOXEL="${PERCEPTION_ENABLE_CENTERPOINT_VOXEL:-ON}"
 PERCEPTION_ENABLE_BEVFUSION_DET="${PERCEPTION_ENABLE_BEVFUSION_DET:-ON}"
 PERCEPTION_ENABLE_GRAE_3DMOT="${PERCEPTION_ENABLE_GRAE_3DMOT:-ON}"
+PERCEPTION_ENABLE_GRAE_KF="${PERCEPTION_ENABLE_GRAE_KF:-ON}"
 PERCEPTION_ENABLE_CV_PREDICTOR="${PERCEPTION_ENABLE_CV_PREDICTOR:-ON}"
 BUILD_TESTING="${BUILD_TESTING:-ON}"
 PERCEPTION_BUILD_EXAMPLES="${PERCEPTION_BUILD_EXAMPLES:-ON}"
 for option in PERCEPTION_ENABLE_CENTERPOINT_VOXEL PERCEPTION_ENABLE_BEVFUSION_DET \
-              PERCEPTION_ENABLE_GRAE_3DMOT PERCEPTION_ENABLE_CV_PREDICTOR BUILD_TESTING PERCEPTION_BUILD_EXAMPLES; do
+              PERCEPTION_ENABLE_GRAE_3DMOT PERCEPTION_ENABLE_GRAE_KF PERCEPTION_ENABLE_CV_PREDICTOR BUILD_TESTING PERCEPTION_BUILD_EXAMPLES; do
     value="${!option}"
     value="${value^^}"
     if [[ "$value" != ON && "$value" != OFF ]]; then
@@ -74,12 +76,12 @@ for option in PERCEPTION_ENABLE_CENTERPOINT_VOXEL PERCEPTION_ENABLE_BEVFUSION_DE
     printf -v "$option" '%s' "$value"
 done
 if [[ "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" == OFF && "$PERCEPTION_ENABLE_BEVFUSION_DET" == OFF &&
-      "$PERCEPTION_ENABLE_GRAE_3DMOT" == OFF && "$PERCEPTION_ENABLE_CV_PREDICTOR" == OFF ]]; then
+      "$PERCEPTION_ENABLE_GRAE_3DMOT" == OFF && "$PERCEPTION_ENABLE_GRAE_KF" == OFF && "$PERCEPTION_ENABLE_CV_PREDICTOR" == OFF ]]; then
     printf '[FAIL] At least one real backend must be enabled\n' >&2
     exit 1
 fi
 needs_gpu=OFF
-if [[ "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" == ON || "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON || "$PERCEPTION_ENABLE_GRAE_3DMOT" == ON ]]; then
+if [[ "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" == ON || "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON || "$PERCEPTION_ENABLE_GRAE_3DMOT" == ON || "$PERCEPTION_ENABLE_GRAE_KF" == ON ]]; then
     needs_gpu=ON
 fi
 # These two backends actually require CUDA compilation and the sparse parser.
@@ -145,7 +147,7 @@ elif [[ "$needs_gpu" == ON ]]; then
 else
     printf 'CPU-only algorithms (no GPU dependencies)\n'
 fi
-printf 'Backends: CenterPointVoxel=%s | BEVFusionDet=%s | GRAE3DMOT=%s | CVPredictor=%s\n' "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" "$PERCEPTION_ENABLE_BEVFUSION_DET" "$PERCEPTION_ENABLE_GRAE_3DMOT" "$PERCEPTION_ENABLE_CV_PREDICTOR"
+printf 'Backends: CenterPointVoxel=%s | BEVFusionDet=%s | GRAE3DMOT=%s | GRAEKFTracker=%s | CVPredictor=%s\n' "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" "$PERCEPTION_ENABLE_BEVFUSION_DET" "$PERCEPTION_ENABLE_GRAE_3DMOT" "$PERCEPTION_ENABLE_GRAE_KF" "$PERCEPTION_ENABLE_CV_PREDICTOR"
 printf 'Tests=%s | Examples=%s\n' "$BUILD_TESTING" "$PERCEPTION_BUILD_EXAMPLES"
 printf 'Profiling: runtime opt-in (disabled by default)\n'
 printf 'SDK_ROOT=%s\nCUDA_ROOT=%s\nTRT_INCLUDE=%s\nTRT_LIB=%s\n' "$SDK_ROOT" "$CUDA_ROOT" "$TRT_INCLUDE" "$TRT_LIB"
@@ -214,15 +216,21 @@ if [[ -r /usr/include/yaml-cpp/yaml.h && -r /usr/lib/$host_arch-linux-gnu/libyam
 else
     printf '[WARN] System yaml-cpp development files not found; ensure yaml-cpp CONFIG is available (Ubuntu: libyaml-cpp-dev).\n'
 fi
-# The two TensorRT 10 backends share the same minimum version requirement.
-if [[ "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON || "$PERCEPTION_ENABLE_GRAE_3DMOT" == ON ]]; then
+# These TensorRT 10 backends share the same minimum version requirement.
+if [[ "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON || "$PERCEPTION_ENABLE_GRAE_3DMOT" == ON || "$PERCEPTION_ENABLE_GRAE_KF" == ON ]]; then
     if [[ -r "$TRT_INCLUDE/NvInferVersion.h" ]]; then
         if ! awk '$1=="#define" && $2=="NV_TENSORRT_MAJOR" {major=$3}
                   $1=="#define" && $2=="NV_TENSORRT_MINOR" {minor=$3}
                   END {exit !(major=="10" && minor ~ /^[0-9]+$/ && minor+0>=3)}' "$TRT_INCLUDE/NvInferVersion.h"; then
-            printf '[FAIL] BEVFusionDet/GRAE3DMOT require TensorRT 10.3 or later within major 10.\n' >&2
+            printf '[FAIL] BEVFusionDet/GRAE3DMOT/GRAEKFTracker require TensorRT 10.3 or later within major 10.\n' >&2
             errors=$((errors + 1))
         fi
+    fi
+fi
+if [[ "$PERCEPTION_ENABLE_GRAE_KF" == ON ]]; then
+    check_file "$SDK_ROOT/cmake/GRAEKF.cmake"
+    if [[ ! -r /usr/include/eigen3/Eigen/Core ]]; then
+        printf '[WARN] GRAEKF requires Eigen3; install libeigen3-dev or provide Eigen3 CONFIG.\n'
     fi
 fi
 if [[ "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON ]]; then
@@ -280,6 +288,7 @@ cmake_args=(
     -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL="$PERCEPTION_ENABLE_CENTERPOINT_VOXEL"
     -DPERCEPTION_ENABLE_BEVFUSION_DET="$PERCEPTION_ENABLE_BEVFUSION_DET"
     -DPERCEPTION_ENABLE_GRAE_3DMOT="$PERCEPTION_ENABLE_GRAE_3DMOT"
+    -DPERCEPTION_ENABLE_GRAE_KF="$PERCEPTION_ENABLE_GRAE_KF"
     -DPERCEPTION_ENABLE_CV_PREDICTOR="$PERCEPTION_ENABLE_CV_PREDICTOR"
     -DPERCEPTION_BUILD_EXAMPLES="$PERCEPTION_BUILD_EXAMPLES"
     -DPERCEPTION_STRICT_WARNINGS=ON
@@ -379,4 +388,17 @@ if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_GRAE_3DMOT" == O
         if [[ "$detector" == bevfusion_det && "$PERCEPTION_ENABLE_BEVFUSION_DET" != ON ]]; then continue; fi
         printf 'Detection + GRAE + CV demo: %q (tools/%s_grae_cv_predictor/)\n' "$BUILD_DIR/${detector}_grae_cv_predictor_demo" "$detector"
     done
+fi
+
+if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_GRAE_KF" == ON ]]; then
+    printf 'GRAEKF benchmark: python3 %q GRAEKF.yaml --detections-dir DETECTOR_RUN --nus-root RECORDING --demo %q --profile\n' \
+        "$SDK_ROOT/tools/grae_kf/benchmark_grae_kf.py" "$BUILD_DIR/grae_kf_demo"
+    if [[ "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" == ON ]]; then
+        printf 'CenterPoint + GRAEKF: python3 %q DETECTOR.yaml --tracker-config GRAEKF.yaml --nus-root RECORDING --demo %q --profile\n' \
+            "$SDK_ROOT/tools/centerpoint_grae_kf/benchmark_centerpoint_grae_kf.py" "$BUILD_DIR/centerpoint_grae_kf_demo"
+    fi
+    if [[ "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON ]]; then
+        printf 'BEVFusionDet + GRAEKF: python3 %q --runtime RUNTIME.yaml --tracker-config GRAEKF.yaml --nus-root RECORDING --demo %q --profile\n' \
+            "$SDK_ROOT/tools/bevfusion_det_grae_kf/benchmark_bevfusion_det_grae_kf.py" "$BUILD_DIR/bevfusion_det_grae_kf_demo"
+    fi
 fi

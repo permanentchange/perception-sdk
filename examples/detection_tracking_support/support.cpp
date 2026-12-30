@@ -88,7 +88,7 @@ Options ParseOptions(int argc,char** argv,bool centerpoint,int start) {
     return result;
 }
 Measurement MeasureCalls(ITracker& tracker,const FrameContext& context,const DetectionResult& detections,
-                         TrackingResult& tracks,bool profile) {
+                         TrackingResult& tracks,bool profile,const char* profile_algorithm) {
     using namespace perception::example;
     Measurement result;
     const auto pipeline=BenchmarkClock::now();
@@ -100,7 +100,7 @@ Measurement MeasureCalls(ITracker& tracker,const FrameContext& context,const Det
     CheckHeader(tracks.header,context.header);
     if (profile) {
         result.tracker_profile=GetLastInferenceProfile();
-        Check(result.tracker_profile.algorithm=="GRAE3DMOT" && result.tracker_profile.success && result.tracker_profile.complete,
+        Check(result.tracker_profile.algorithm==profile_algorithm && result.tracker_profile.success && result.tracker_profile.complete,
               "Incomplete tracker profile");
     }
     return result;

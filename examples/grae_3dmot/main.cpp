@@ -1,3 +1,4 @@
+#include <perception/grae_kf.hpp>
 // [SDK API] Real tracking through the shared SDK; no private backend headers.
 // [EXAMPLE ONLY] Replay IO, timing and JSONL are application responsibilities.
 // [APP INTEGRATION] Replace file input with measured detections and EgoPose.
@@ -63,9 +64,24 @@ std::vector<Input> Load(const std::string& path,const std::string& ego,Sequence&
     return inputs;
 }
 }
+namespace {
+#ifdef PERCEPTION_DEMO_GRAE_KF
+using TrackerConfig=perception::GRAEKFTrackerConfig;
+using Tracker=perception::IGRAEKFTracker;
+constexpr auto LoadTrackerConfig=&perception::LoadGRAEKFTrackerConfig;
+constexpr auto CreateTracker=&perception::CreateGRAEKFTracker;
+constexpr const char* kTrackerAlgorithm="GRAEKFTracker";
+#else
+using TrackerConfig=perception::GRAETrackerConfig;
+using Tracker=perception::ITracker;
+constexpr auto LoadTrackerConfig=&perception::LoadGRAETrackerConfig;
+constexpr auto CreateTracker=&perception::CreateGRAETracker;
+constexpr const char* kTrackerAlgorithm="GRAE3DMOT";
+#endif
+}
 int main(int argc,char** argv) {
     if (argc<5) {
-        std::cerr<<"Usage: grae_3dmot_demo (--batch|--benchmark) tracker.yaml replay.jsonl output.jsonl "
+        std::cerr<<"Usage: "<<argv[0]<<" (--batch|--benchmark) tracker.yaml replay.jsonl output.jsonl "
                    "[--warmup N] [--iterations N] [--profile]\n";return 2;
     }
     using namespace perception;using namespace tracking_example;using namespace perception::example;
@@ -74,24 +90,24 @@ int main(int argc,char** argv) {
         SelectMode(argc,argv);
         const auto options=ParseOptions(argc,argv,false,4);
         if (options.static_ego || options.score_threshold) throw std::runtime_error("Replay provides its own pose and detection scores");
-        GRAETrackerConfig config;Require(LoadGRAETrackerConfig(argv[1],config),"Load tracker config");
+        TrackerConfig config;Require(LoadTrackerConfig(argv[1],config),"Load tracker config");
         auto inputs=Load(argv[2],config.ego_frame_id,sequence);
         const auto prefix=static_cast<std::size_t>(options.warmup);
         const auto count=options.iterations ? static_cast<std::size_t>(options.iterations) : (prefix<inputs.size()?inputs.size()-prefix:0);
         if (!count || prefix>inputs.size() || count>inputs.size()-prefix) throw std::runtime_error("Insufficient consecutive replay frames");
         output=std::make_unique<Jsonl>(argv[3]);
-        RunInfo info;info.algorithm="GRAE3DMOT";info.device=config.device_id;info.warmup=options.warmup;info.iterations=count;
-        std::unique_ptr<ITracker> tracker;const auto init=BenchmarkClock::now();
-        operation="CreateGRAETracker";Require(CreateGRAETracker(config,tracker),operation.c_str());
+        RunInfo info;info.algorithm=kTrackerAlgorithm;info.device=config.device_id;info.warmup=options.warmup;info.iterations=count;
+        std::unique_ptr<Tracker> tracker;const auto init=BenchmarkClock::now();
+        operation=std::string("Create ")+kTrackerAlgorithm;Require(CreateTracker(config,tracker),operation.c_str());
         info.tracker_initialization_ms=Elapsed(init);
-        output->Metadata("GRAE3DMOT",config.object_classes,tracker->supported_class_ids(),options,0,"",argv[1],&info);
+        output->Metadata(kTrackerAlgorithm,config.object_classes,tracker->supported_class_ids(),options,0,"",argv[1],&info);
         ProfileScope profiling(options.profile);
         struct Row {std::size_t input;TrackingResult tracks;Measurement measurement;};
         std::vector<Row> rows;if (options.benchmark) rows.reserve(count);
         for (std::size_t i=0;i<prefix+count;++i) {
             auto& input=inputs[i];frame_id=input.frame.id;operation="Update";
             Row row;row.input=i;
-            row.measurement=MeasureCalls(*tracker,input.frame.context,input.detections,row.tracks,options.profile);
+            row.measurement=MeasureCalls(*tracker,input.frame.context,input.detections,row.tracks,options.profile,kTrackerAlgorithm);
             if (i<prefix) continue;
             row.measurement.iteration=i-prefix;
             if (options.benchmark) rows.push_back(std::move(row));

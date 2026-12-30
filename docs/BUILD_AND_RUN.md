@@ -1,6 +1,6 @@
 # 构建与安装
 
-SDK 要求 CMake 3.22+、C++17、Ubuntu 22.04。检测器使用 CUDA、TensorRT、libspconv（仓库 `third_party/libspconv`）、Protobuf/protoc、yaml-cpp；BEVFusionDet 另需 Eigen3。GRAE-only 只需 CUDA Runtime 开发包、TensorRT 10.3+ 和 yaml-cpp，不启用 CUDA 编译语言，也不需要检测器专用依赖。BEVFusionDet 文件读取示例/测试另需 libjpeg-dev、libpng-dev；生产推理库不依赖这两项。CV-only 只需 C++17 和 yaml-cpp；平台脚本也支持关闭三个 GPU 后端、仅启用 CV。SDK 不自动安装 GPU 驱动、TensorRT 或模型。
+SDK 要求 CMake 3.22+、C++17、Ubuntu 22.04。检测器使用 CUDA、TensorRT、libspconv（仓库 `third_party/libspconv`）、Protobuf/protoc、yaml-cpp；BEVFusionDet 另需 Eigen3。GRAE-only 只需 CUDA Runtime 开发包、TensorRT 10.3+ 和 yaml-cpp，不启用 CUDA 编译语言，也不需要检测器专用依赖。GRAEKF-only 在此基础上需要 Eigen3。BEVFusionDet 文件读取示例/测试另需 libjpeg-dev、libpng-dev；生产推理库不依赖这两项。CV-only 只需 C++17 和 yaml-cpp；平台脚本也支持关闭四个 GPU 后端、仅启用 CV。SDK 不自动安装 GPU 驱动、TensorRT 或模型。
 
 ## 平台配置
 
@@ -39,28 +39,31 @@ bash install_orin.sh --check-only
 bash install_orin.sh
 ~~~
 
-四个真实算法均可独立选择，两个平台脚本使用同一安装流程：
+五个真实算法均可独立选择，两个平台脚本使用同一安装流程：
 
 | 环境变量 / CMake 开关 | 平台脚本默认值 |
 |---|---|
 | PERCEPTION_ENABLE_CENTERPOINT_VOXEL | ON |
 | PERCEPTION_ENABLE_BEVFUSION_DET | ON |
 | PERCEPTION_ENABLE_GRAE_3DMOT | ON |
+| PERCEPTION_ENABLE_GRAE_KF | ON |
 | PERCEPTION_ENABLE_CV_PREDICTOR | ON |
 | BUILD_TESTING | ON |
 | PERCEPTION_BUILD_EXAMPLES | ON |
 
-平台脚本的开关接受 ON/OFF，四个真实算法至少启用一个；支持任意非空组合。手工 CMake 的新构建默认启用四个真实算法；新 Mock 构建默认关闭四个真实算法，no-backend 需显式全部关闭。已有 CMakeCache 保留原有开关值，平台脚本会通过显式参数更新后端开关。以下示例只启用 GRAE 并构建生产库：
+平台脚本的开关接受 ON/OFF，五个真实算法至少启用一个；支持任意非空组合。手工 CMake 的新构建默认启用五个真实算法；新 Mock 构建默认关闭五个真实算法，no-backend 需显式全部关闭。已有 CMakeCache 保留原有开关值，平台脚本会通过显式参数更新后端开关。以下示例只启用 GRAE 并构建生产库：
 
 ~~~bash
 PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF PERCEPTION_ENABLE_BEVFUSION_DET=OFF \
-  PERCEPTION_ENABLE_GRAE_3DMOT=ON PERCEPTION_ENABLE_CV_PREDICTOR=OFF BUILD_TESTING=OFF PERCEPTION_BUILD_EXAMPLES=OFF \
+  PERCEPTION_ENABLE_GRAE_3DMOT=ON PERCEPTION_ENABLE_GRAE_KF=OFF PERCEPTION_ENABLE_CV_PREDICTOR=OFF BUILD_TESTING=OFF PERCEPTION_BUILD_EXAMPLES=OFF \
   INSTALL_PREFIX="$HOME/.local/perception-grae" bash install_x86_64.sh
 ~~~
 
 Orin 使用相同选项。所有组合均支持 `--package`；`--check-only` 仅做路径和版本预检，不创建构建目录或安装文件。实际 CUDA Runtime 开发包、TensorRT、yaml-cpp 等依赖仍由 CMake 校验。
 
 常用环境变量：`CUDA_ROOT`、`TRT_ROOT`、`TRT_INCLUDE`、`TRT_LIB`、`BUILD_DIR`、`INSTALL_PREFIX`、`JOBS`；`SPCONV_LIBRARY`（默认 third_party/libspconv/lib/对应架构_cuda12.8/libspconv.so）、`GPU_ARCH`、`PROTOC`、`PB_HEADERS`、`PB_LIB` 仅在启用检测器时使用。不同后端组合或 TensorRT 配置使用独立构建目录和安装前缀，避免旧 CMake 缓存或已安装产物混入。默认安装前缀为 `~/.local/perception-sdk`。
+
+GRAEKF-only 需要 Eigen3、CUDA Runtime、TensorRT 和 yaml-cpp；关闭原 GRAE 不影响它使用自己的工厂和组合。组件 GRAEKFTracker 及四种组合、工具和调参见 [GRAEKF](GRAE_KF.md)。新非 Mock 构建和平台安装脚本默认也启用 GRAEKF；Mock/no-backend 与其隔离。
 
 ## 生产与开发目标
 
@@ -69,6 +72,7 @@ Orin 使用相同选项。所有组合均支持 `--package`；`--check-only` 仅
 | SDK、版本查询工具 | 正常构建；共享库只链接启用的真实后端或独立 Mock 实现 |
 | CenterPointGRAETracker / BEVFusionDetGRAETracker | 所需检测器和 GRAE 同时启用；不依赖 Examples 或测试开关 |
 | CenterPointGRAETrackerCVPredictor / BEVFusionDetGRAETrackerCVPredictor | 对应检测器、GRAE、CV 同时启用；对应 demo 另需 Examples=ON |
+| GRAEKFTracker 及其四种固定组合 | GRAEKF 启用；组合另需对应检测器，以及预测组合的 CV；对应 demo 另需 Examples=ON |
 | CenterPoint / BEV / GRAE 公共示例 | PERCEPTION_BUILD_EXAMPLES=ON 且对应后端启用 |
 | 检测器 + GRAE 组合示例 | Examples=ON，且检测器和 GRAE 同时启用 |
 | centerpoint_reference、BEV/GRAE module probe | 对应后端启用，且 BUILD_TESTING 或 Examples 至少一项开启 |
@@ -82,7 +86,7 @@ Orin 使用相同选项。所有组合均支持 `--package`；`--check-only` 仅
 ~~~bash
 cmake -S . -B build/production-grae -DCMAKE_BUILD_TYPE=Release \
   -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF \
-  -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=ON -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF \
+  -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=ON -DPERCEPTION_ENABLE_GRAE_KF=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF \
   -DBUILD_TESTING=OFF -DPERCEPTION_BUILD_EXAMPLES=OFF \
   -DTENSORRT_ROOT=/absolute/path/to/TensorRT/targets/x86_64-linux-gnu
 cmake --build build/production-grae -j4
@@ -115,7 +119,7 @@ cmake --build build-mock -j4
 ctest --test-dir build-mock --output-on-failure
 
 cmake -S . -B build-empty -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF \
-  -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF \
+  -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_ENABLE_GRAE_KF=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF \
   -DPERCEPTION_STRICT_WARNINGS=ON
 cmake --build build-empty -j4
 ctest --test-dir build-empty --output-on-failure

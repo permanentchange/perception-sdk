@@ -129,3 +129,5 @@ perception::SetInferenceProfilingEnabled(false);
 BEVFusionDet 图像阶段统计 `gpu.images_h2d` 与 `gpu.image_fused_preprocess`；不分解逻辑矫正和缩放。诊断 CPU 参考输出不能用于性能测量。
 
 检测跟踪预测入口见 [CVPredictor](CV_PREDICTOR.md)。一次组合 Infer 的 pipeline_wall 包括历史快照和未来外推，文件读取和 JSON 写出在计时外。Profile 保留 detector./tracker. 并增加 predictor. 前缀；predictor.extrapolation 是 CPU CV 计算。MP4 的 --rate 只影响播放速度，未来采样频率由 CV YAML 的 rate_hz 决定。
+
+[GRAEKF](GRAE_KF.md) 提供独立跟踪、两种检测跟踪及其 CV 预测组合；各入口分别使用自己的 *_demo，保留已有输入、历史、MP4 和 --rate。原 GRAE 的行为不变。

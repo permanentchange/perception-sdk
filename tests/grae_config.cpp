@@ -1,5 +1,5 @@
 #include "algorithms/grae_3dmot/config.hpp"
-#include "algorithms/grae_3dmot/geometry.hpp"
+#include "models/grae/geometry.hpp"
 #include <chrono>
 #include <filesystem>
 #include <fstream>

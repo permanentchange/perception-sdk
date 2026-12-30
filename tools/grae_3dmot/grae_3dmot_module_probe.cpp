@@ -1,7 +1,7 @@
 // Runs the actual private C++ runtime, without trtexec or Python inference.
-#include "algorithms/grae_3dmot/runtime.hpp"
+#include "models/grae/runtime.hpp"
 #include "algorithms/grae_3dmot/config.hpp"
-#include "algorithms/grae_3dmot/features.hpp"
+#include "models/grae/features.hpp"
 #include <cuda_runtime_api.h>
 #include <perception/grae_3dmot.hpp>
 #include <algorithm>

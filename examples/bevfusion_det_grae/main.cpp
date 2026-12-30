@@ -1,19 +1,48 @@
 // [SDK API] One public composition owns detection and GRAE tracking.
 // [EXAMPLE ONLY] Sensor IO, sequence replay, timing and output remain here.
 // [APP INTEGRATION] Supply synchronized inputs, Ego poses and class mapping.
-#ifdef PERCEPTION_DEMO_CV_PREDICTOR
-#include <perception/bevfusion_det_grae_cv_predictor.hpp>
-#else
 #include <perception/bevfusion_det_grae_tracker.hpp>
-#endif
+#include <perception/bevfusion_det_grae_cv_predictor.hpp>
+#include <perception/bevfusion_det_grae_kf_tracker.hpp>
+#include <perception/bevfusion_det_grae_kf_cv_predictor.hpp>
 #include "../benchmark.hpp"
 #include "../bevfusion_det_support/prepared_frame.hpp"
 #include "../detection_tracking_support/support.hpp"
 #include <iostream>
 
+namespace {
+#ifdef PERCEPTION_DEMO_GRAE_KF
+using TrackerConfig=perception::GRAEKFTrackerConfig;
+[[maybe_unused]] constexpr auto LoadTrackerConfig=&perception::LoadGRAEKFTrackerConfig;
+using CombinedConfig=perception::BEVFusionDetGRAEKFTrackerConfig;
+using CombinedCVConfig=perception::BEVFusionDetGRAEKFTrackerCVPredictorConfig;
+using Combined=perception::IBEVFusionDetGRAEKFTracker;
+using CombinedCV=perception::IBEVFusionDetGRAEKFTrackerCVPredictor;
+[[maybe_unused]] constexpr auto CreateCombined=&perception::CreateBEVFusionDetGRAEKFTracker;
+[[maybe_unused]] constexpr auto CreateCombinedCV=&perception::CreateBEVFusionDetGRAEKFTrackerCVPredictor;
+[[maybe_unused]] constexpr const char* kAlgorithm="BEVFusionDetGRAEKF";
+[[maybe_unused]] constexpr const char* kCVAlgorithm="BEVFusionDetGRAEKFCVPredictor";
+[[maybe_unused]] constexpr const char* kProfile="BEVFusionDetGRAEKFTracker";
+[[maybe_unused]] constexpr const char* kCVProfile="BEVFusionDetGRAEKFTrackerCVPredictor";
+#else
+using TrackerConfig=perception::GRAETrackerConfig;
+[[maybe_unused]] constexpr auto LoadTrackerConfig=&perception::LoadGRAETrackerConfig;
+using CombinedConfig=perception::BEVFusionDetGRAETrackerConfig;
+using CombinedCVConfig=perception::BEVFusionDetGRAETrackerCVPredictorConfig;
+using Combined=perception::IBEVFusionDetGRAETracker;
+using CombinedCV=perception::IBEVFusionDetGRAETrackerCVPredictor;
+[[maybe_unused]] constexpr auto CreateCombined=&perception::CreateBEVFusionDetGRAETracker;
+[[maybe_unused]] constexpr auto CreateCombinedCV=&perception::CreateBEVFusionDetGRAETrackerCVPredictor;
+[[maybe_unused]] constexpr const char* kAlgorithm="BEVFusionDetGRAE";
+[[maybe_unused]] constexpr const char* kCVAlgorithm="BEVFusionDetGRAECVPredictor";
+[[maybe_unused]] constexpr const char* kProfile="BEVFusionDetGRAETracker";
+[[maybe_unused]] constexpr const char* kCVProfile="BEVFusionDetGRAETrackerCVPredictor";
+#endif
+} // namespace
+
 int main(int argc,char** argv) {
     if (argc<6) {
-        std::cerr<<"Usage: bevfusion_det_grae_demo (--batch|--benchmark) detector.yaml grae.yaml sequences.yaml output.jsonl "
+        std::cerr<<"Usage: "<<argv[0]<<" (--batch|--benchmark) detector.yaml grae.yaml sequences.yaml output.jsonl "
                    "[--static-ego] [--iterations N] [--profile] [--predictor-config CV.yaml] [--score-threshold VALUE]\n";return 2;
     }
     using namespace perception;using namespace tracking_example;using namespace perception::example;
@@ -25,7 +54,7 @@ int main(int argc,char** argv) {
         BEVFusionDetConfig config;Require(LoadBEVFusionDetConfig(argv[1],config),"Load detector config");
         if (options.score_threshold) config.score_threshold=*options.score_threshold;
         if (options.benchmark) config.diagnostic_directory.clear();
-        GRAETrackerConfig tracker_config;Require(LoadGRAETrackerConfig(argv[2],tracker_config),"Load tracker config");
+        TrackerConfig tracker_config;Require(LoadTrackerConfig(argv[2],tracker_config),"Load tracker config");
         if (config.ego_frame_id!=tracker_config.ego_frame_id) throw std::runtime_error("Detector/tracker Ego frame differs");
         auto sequences=LoadSequences(argv[3],config.ego_frame_id,false,options.static_ego);
         if (options.benchmark && sequences.size()!=1) throw std::runtime_error("Benchmark requires one continuous sequence");
@@ -59,25 +88,25 @@ int main(int argc,char** argv) {
             }
         }
         output=std::make_unique<Jsonl>(argv[4]);
-        RunInfo info;info.algorithm="BEVFusionDetGRAE";info.device=config.device_id;
+        RunInfo info;info.algorithm=kAlgorithm;info.device=config.device_id;
         for (const auto& sequence:sequences) info.iterations+=sequence.frames.size();
 #ifdef PERCEPTION_DEMO_CV_PREDICTOR
         CVPredictorConfig predictor_config;
         if (!options.predictor_config.empty()) Require(LoadCVPredictorConfig(options.predictor_config,predictor_config),"Load predictor config");
         using Result=DetectionTrackingPredictionResult;
-        BEVFusionDetGRAETrackerCVPredictorConfig combined_config{config,tracker_config,predictor_config};
-        std::unique_ptr<IBEVFusionDetGRAETrackerCVPredictor> algorithm;const auto start=BenchmarkClock::now();
-        operation="CreateBEVFusionDetGRAETrackerCVPredictor";Require(CreateBEVFusionDetGRAETrackerCVPredictor(combined_config,algorithm),operation.c_str());
-        info.composite_api="IBEVFusionDetGRAETrackerCVPredictor";info.algorithm="BEVFusionDetGRAECVPredictor";
-        constexpr const char* profile_algorithm="BEVFusionDetGRAETrackerCVPredictor";
+        CombinedCVConfig combined_config{config,tracker_config,predictor_config};
+        std::unique_ptr<CombinedCV> algorithm;const auto start=BenchmarkClock::now();
+        operation=std::string("Create")+kCVProfile;Require(CreateCombinedCV(combined_config,algorithm),operation.c_str());
+        info.composite_api=std::string("I")+kCVProfile;info.algorithm=kCVAlgorithm;
+        constexpr const char* profile_algorithm=kCVProfile;
 #else
         if (!options.predictor_config.empty()) throw std::runtime_error("Use the CV predictor demo for --predictor-config");
         using Result=DetectionTrackingResult;
-        BEVFusionDetGRAETrackerConfig combined_config{config,tracker_config};
-        std::unique_ptr<IBEVFusionDetGRAETracker> algorithm;const auto start=BenchmarkClock::now();
-        operation="CreateBEVFusionDetGRAETracker";Require(CreateBEVFusionDetGRAETracker(combined_config,algorithm),operation.c_str());
-        info.composite_api="IBEVFusionDetGRAETracker";
-        constexpr const char* profile_algorithm="BEVFusionDetGRAETracker";
+        CombinedConfig combined_config{config,tracker_config};
+        std::unique_ptr<Combined> algorithm;const auto start=BenchmarkClock::now();
+        operation=std::string("Create")+kProfile;Require(CreateCombined(combined_config,algorithm),operation.c_str());
+        info.composite_api=std::string("I")+kProfile;
+        constexpr const char* profile_algorithm=kProfile;
 #endif
         info.initialization_ms=Elapsed(start);
         auto publish=[&](const Sequence& sequence,const Frame& frame,const Result& result,

@@ -2,6 +2,8 @@
 
 启用 `PERCEPTION_ENABLE_GRAE_3DMOT=ON` 后使用 `LoadGRAETrackerConfig → CreateGRAETracker → ITracker::Update → TrackingResult`；`Reset` 开始新生命周期。Tracker 可独立使用，也可通过 SDK 的 ICenterPointGRAETracker、IBEVFusionDetGRAETracker 固定组合执行，见 [组合接口](DETECTION_TRACKING.md#公共-c-组合接口)。算法参考[上游固定提交 63def8b](https://github.com/altkddhfcjs/GRAE-3DMOT/tree/63def8bde5e199a4e77fdf4fab76a4b3511fe132) 的模型与 predictor，使用 C++ 在线关联、预测及状态管理。
 
+需要融合历史预测和当前框位置时，显式选择独立 [GRAEKFTracker](GRAE_KF.md)；原 GRAE 保留直接采用匹配检测位置的行为。两种算法可共用 Engine，但各自维护轨迹和配置。
+
 ## 模型与部署配置
 
 | Engine | 输入（全 FP32） | 输出（全 FP32） |
@@ -76,7 +78,7 @@ DetectionResult + FrameContext
   → 当前 Ego 公共输出 → 事务提交
 ~~~
 
-模块位于 `src/algorithms/grae_3dmot/`。Geometry/Features/Association/TrackManager 可单独进行 CPU 模块验证，不构成 CPU 推理后端。保留检测来源索引；先验证全部检测，包括随后被过滤的目标。模型固定 N 容量在类别过滤后、首帧低分过滤前检查，实际 Profile 限制在特征构建前检查；新 M 容量在候选状态提交前检查。
+模型编码/Runtime 位于 `src/models/grae/`；原跟踪决策与状态位于 `src/algorithms/grae_3dmot/`。Geometry/Features/Association/TrackManager 可单独进行 CPU 模块验证，不构成 CPU 推理后端。保留检测来源索引；先验证全部检测，包括随后被过滤的目标。模型固定 N 容量在类别过滤后、首帧低分过滤前检查，实际 Profile 限制在特征构建前检查；新 M 容量在候选状态提交前检查。
 
 每帧需有效 EgoPose，Detection 与 Context Header 一致；时间严格递增，参考系取 EgoPose.reference_frame_id，同序列固定，空帧也不补虚假位姿。中心由 R*p+t 转至固定参考系；公共 yaw 构造 wxyz 四元数后左乘完整自车姿态，内部尺寸为 [width,length,height]，无半高偏移。保留完整姿态与四元数符号；输出转换回 Ego 时，仅接受局部 Z 与 Ego +Z 平行的 upright 姿态（容差 1e-6），无法表达则 UnsupportedFormat。
 
@@ -126,7 +128,7 @@ TRT_ROOT=/absolute/path/to/TensorRT/targets/x86_64-linux-gnu
 
 cmake -S . -B build/grae -DCMAKE_BUILD_TYPE=Release \
   -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF \
-  -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=ON -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF \
+  -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=ON -DPERCEPTION_ENABLE_GRAE_KF=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF \
   -DBUILD_TESTING=ON -DPERCEPTION_BUILD_EXAMPLES=ON \
   -DTENSORRT_ROOT="$TRT_ROOT" \
   -DPERCEPTION_GRAE_DEPLOYMENT_CONFIG="$GRAE_DEPLOY" \

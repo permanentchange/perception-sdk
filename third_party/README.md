@@ -12,6 +12,12 @@
 
 相关版权和 MIT 声明保留于 [licenses/](licenses/)。SDK 不链接原应用或其 C ABI。当前算法行为见 [CenterPoint 模型契约](../docs/CENTERPOINT_VOXEL.md)。
 
+## kalman-cpp
+
+`src/algorithms/grae_kf/kalman.hpp`、`kalman.cpp` 改编自 Hayk Martirosyan 的 `hmartiro/kalman-cpp@6b1df697f672f897c2ac897b20a1cd7ef675f3e6`，Copyright (c) 2014 Hayk Martirosyan。完整 MIT 声明见 [licenses/kalman-cpp.LICENSE](licenses/kalman-cpp.LICENSE)，随 SDK 安装。
+
+SDK 内统一维护改编版本：固定四维 XY/速度状态、预测与校正分离、实际 dt 对应 Q、分解求解代替显式求逆、Joseph 协方差更新及状态检查。没有外部源码路径、上游 CMake、测试程序或运行库依赖；仅使用 Eigen3。未测量当前改编实现的速度优势。
+
 ## libspconv
 
 仓库内 [libspconv/](libspconv/) 包含配套 include、parser、lib。复制来源提交记录在 [SOURCE_COMMIT](libspconv/SOURCE_COMMIT)（`eaafddcae0ef8d6f0b2eb89bccf4b35be6866fa2`）。当前仓库仅内置 x86_64 / aarch64 的 CUDA 12.8 变体；aarch64 CUDA 12.6 目录为经 Orin 环境使用的 12.8 库软链接。其他 CUDA 版本的预编译库不在本仓库交付，使用者须显式提供并验证兼容的 `SPCONV_LIBRARY`。

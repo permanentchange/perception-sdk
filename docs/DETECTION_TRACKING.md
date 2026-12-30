@@ -139,3 +139,5 @@ GRAE 内部只做跟踪所需的 XY 恒速预测和有限漏检补偿，不是�
 联合 sequences.yaml 格式仍为 sequences 数组，sequence 项含 id、reference_frame_id、frames；每帧含 id、timestamp_ns、可选 sequence_id、ego_pose.translation/rotation。CenterPoint 帧还含 pcd；BEV sequence 项含 jobs，并要求 ID/数量/顺序与传感器 jobs 相同。batch 可处理显式声明的独立序列并在边界 Reset；新 Python Recording 入口只生成一个连续序列。只有旧的显式静止烟测才使用 C++ --static-ego，不能覆盖已有位姿。
 
 真实移动自车、MOT 指标、独立安装库验收和当前验证状态见 [VALIDATION](VALIDATION.md)。
+
+[GRAEKF](GRAE_KF.md) 提供独立跟踪、两种检测跟踪及其 CV 预测组合；各入口分别使用自己的 *_demo，保留已有输入、历史、MP4 和 --rate。原 GRAE 的行为不变。

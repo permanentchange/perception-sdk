@@ -42,24 +42,24 @@ def fingerprint(path):
     return {"path": str(path), "bytes": path.stat().st_size, "sha256": digest.hexdigest()}
 
 
-def tracker_model(config):
+def tracker_model(config, kind="grae_3dmot"):
     if (not isinstance(config, dict) or "model_config" in config
-            or config.get("schema_version") != 1 or config.get("kind") != "grae_3dmot"
+            or config.get("schema_version") != 1 or config.get("kind") != kind
             or not isinstance(config.get("model"), dict)):
-        raise ValueError("Expected single-file GRAE YAML with schema_version: 1, kind: grae_3dmot and inline model; model_config is unsupported")
+        raise ValueError(f"Expected single-file YAML with schema_version: 1, kind: {kind} and inline model; model_config is unsupported")
     return config["model"]
 
 
-def tracker_assets(deployment, config, demo):
-    model = tracker_model(config)
+def tracker_assets(deployment, config, demo, kind="grae_3dmot"):
+    model = tracker_model(config, kind)
     return {"deployment": fingerprint(deployment),
             "spatial_engine": fingerprint(resolve_path(deployment.parent, model["spatial_engine"])),
             "temporal_engine": fingerprint(resolve_path(deployment.parent, model["temporal_engine"])),
             "demo": fingerprint(demo)}
 
 
-def copy_tracker_config(deployment, config, output):
-    model = dict(tracker_model(config))
+def copy_tracker_config(deployment, config, output, kind="grae_3dmot"):
+    model = dict(tracker_model(config, kind))
     for key in ("spatial_engine", "temporal_engine"):
         model[key] = str(resolve_path(deployment.parent, model[key]))
     resolved = dict(config, model=model)
@@ -82,14 +82,19 @@ def write_report(output, args, command, metadata, rows):
     supported = set(metadata["supported_class_ids"])
     if not supported <= classes.keys() or len(supported) != len(metadata["supported_class_ids"]):
         raise ValueError("Invalid supported input classes")
-    joint = metadata["algorithm"] != "GRAE3DMOT"
-    prediction = metadata["algorithm"] in ("CenterPointGRAECVPredictor", "BEVFusionDetGRAECVPredictor")
+    joint = metadata["algorithm"] not in ("GRAE3DMOT", "GRAEKFTracker")
+    prediction = metadata["algorithm"] in ("CenterPointGRAECVPredictor", "BEVFusionDetGRAECVPredictor",
+                                            "CenterPointGRAEKFCVPredictor", "BEVFusionDetGRAEKFCVPredictor")
     components = ("detector", "tracker", "predictor") if prediction else (("detector", "tracker") if joint else ("tracker",))
     if joint:
         api = {"CenterPointGRAE": "ICenterPointGRAETracker",
                "BEVFusionDetGRAE": "IBEVFusionDetGRAETracker",
                "CenterPointGRAECVPredictor": "ICenterPointGRAETrackerCVPredictor",
-               "BEVFusionDetGRAECVPredictor": "IBEVFusionDetGRAETrackerCVPredictor"}.get(metadata["algorithm"])
+               "BEVFusionDetGRAECVPredictor": "IBEVFusionDetGRAETrackerCVPredictor",
+               "CenterPointGRAEKF": "ICenterPointGRAEKFTracker",
+               "BEVFusionDetGRAEKF": "IBEVFusionDetGRAEKFTracker",
+               "CenterPointGRAEKFCVPredictor": "ICenterPointGRAEKFTrackerCVPredictor",
+               "BEVFusionDetGRAEKFCVPredictor": "IBEVFusionDetGRAEKFTrackerCVPredictor"}.get(metadata["algorithm"])
         if (api is None or metadata.get("composite_api") != api
                 or metadata.get("schema_version") != 3):
             raise ValueError("Joint benchmark requires a demo using the composite SDK API (schema 3)")
@@ -222,7 +227,7 @@ def write_report(output, args, command, metadata, rows):
     return report
 
 
-def joint_main(backend, argv=None, prediction=False):
+def joint_main(backend, argv=None, prediction=False, kf=False):
     parser = argparse.ArgumentParser(description=f"Benchmark the real {backend} + GRAE composite SDK Infer API.")
     if backend == "centerpoint":
         parser.add_argument("deployment", type=Path, help="CenterPoint deployment YAML; input PCD must be Ego")
@@ -231,6 +236,9 @@ def joint_main(backend, argv=None, prediction=False):
         from bevfusion_det.recording import add_arguments as add_recording_arguments
         add_recording_arguments(parser)
         algorithm = "bevfusion_det_grae"
+    if kf:
+        algorithm += "_kf"
+    tracker_kind = "grae_kf" if kf else "grae_3dmot"
     if prediction:
         algorithm += "_cv_predictor"
         parser.add_argument("--predictor-config", type=Path,
@@ -247,7 +255,7 @@ def joint_main(backend, argv=None, prediction=False):
     args.nus_root = args.nus_root.expanduser().resolve()
     args.tracker_config = args.tracker_config.expanduser().resolve()
     tracker = read_yaml(args.tracker_config)
-    tracker_model(tracker)
+    tracker_model(tracker, tracker_kind)
     if "object_classes" not in tracker or "ego_frame_id" not in tracker:
         parser.error("--tracker-config requires object_classes and ego_frame_id")
     class_table(tracker["object_classes"])
@@ -277,7 +285,7 @@ def joint_main(backend, argv=None, prediction=False):
     validate_continuous(frames, ego)
     args.iterations = len(frames)
     args.demo = args.demo.expanduser().resolve()
-    args.assets = tracker_assets(args.tracker_config, tracker, args.demo)
+    args.assets = tracker_assets(args.tracker_config, tracker, args.demo, tracker_kind)
     args.assets["detector_config"] = fingerprint(detector_path)
     predictor = None
     if prediction:
@@ -288,7 +296,7 @@ def joint_main(backend, argv=None, prediction=False):
         else:
             predictor = {"schema_version": 1, "kind": "cv_predictor", "horizon_sec": 6.0, "rate_hz": 10.0}
     output = prepare_run(args, parser)
-    tracker_path = copy_tracker_config(args.tracker_config, tracker, output)
+    tracker_path = copy_tracker_config(args.tracker_config, tracker, output, tracker_kind)
     detector = dict(detector)
     model_key = "model_config_path" if backend == "centerpoint" else "model_config"
     model = args.model_config.resolve() if backend != "centerpoint" and args.model_config else resolve_path(detector_path.parent, detector[model_key])

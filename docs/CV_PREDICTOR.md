@@ -64,7 +64,7 @@ BEVFusion 对应头文件 `perception/bevfusion_det_grae_cv_predictor.hpp`，配
 ```bash
 cmake -S . -B build/cv -DCMAKE_BUILD_TYPE=Release \
   -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF \
-  -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF \
+  -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_ENABLE_GRAE_KF=OFF \
   -DPERCEPTION_ENABLE_CV_PREDICTOR=ON \
   -DBUILD_TESTING=OFF -DPERCEPTION_BUILD_EXAMPLES=OFF
 cmake --build build/cv -j4
@@ -74,7 +74,7 @@ cmake --build build/cv-consumer -j4
 build/cv-consumer/cv_predictor_consumer
 ```
 
-仅需 C++17 和 yaml-cpp，不查找 CUDA、TensorRT、spconv、Protobuf 或 Python。平台脚本以同样四个环境开关选择算法，也支持 CV-only 的普通安装和 DEB。
+仅需 C++17 和 yaml-cpp，不查找 CUDA、TensorRT、spconv、Protobuf 或 Python。平台脚本以同样五个环境开关选择算法，也支持 CV-only 的普通安装和 DEB。
 
 ## Benchmark 与可视化
 
@@ -103,3 +103,5 @@ python3 tools/bevfusion_det_grae_cv_predictor/visualize_bevfusion_det_grae_cv_pr
 结果 JSONL 包含 SDK history 与 predictions；可视化将历史快照按位姿投影为实线，未来轨迹以当前 Ego 坐标绘制为虚线。`--trail-seconds` 只限制显示，不增加 SDK 未保存的历史；旧结果可使用原来的历史累积显示。MP4 按原始时间顺序和间隔播放，`--rate` 仅控制播放速度，与预测 rate_hz 无关。
 
 当前验证状态见 [VALIDATION](VALIDATION.md)。
+
+[GRAEKF](GRAE_KF.md) 提供独立跟踪、两种检测跟踪及其 CV 预测组合；各入口分别使用自己的 *_demo，保留已有输入、历史、MP4 和 --rate。原 GRAE 的行为不变。
