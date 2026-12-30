@@ -1,6 +1,6 @@
 # Profiling 和 Benchmark
 
-Benchmark 复用正式算法与已有部署资产。检测器默认预热 10 次；single 重复首帧，sequence 按时间或文件顺序测量一次。跟踪使用连续时序，不轮转真实序列。关闭 Profiling 的完整 `infer_wall`（检测）或 `update_wall`（跟踪）作为主要性能指标。输入读取、实例创建及报告写入不计入单次执行时间。
+Benchmark 复用正式算法与已有部署资产。检测器默认预热 10 次；single 重复首帧，sequence 按时间或文件顺序测量一次。跟踪使用连续时序，不轮转真实序列。关闭 Profiling 的完整 `infer_wall`（检测）、`update_wall`（独立跟踪）或 `pipeline_wall`（组合）作为主要性能指标。输入读取、实例创建及报告写入不计入单次执行时间。
 
 ## 检测输入与默认行为
 
@@ -66,7 +66,7 @@ GPU 容量路径复用 VFE 元数据同步，不另行下载坐标；gpu.sparse_
 
 ## GRAE-3DMOT
 
-三套入口分别测量已有检测 → Update、CenterPoint Infer → Update、BEVFusionDet Infer → Update，使用对应 `*_demo`。Demo 均链接共享 SDK，通过公共接口执行；构建需要启用对应真实后端及 PERCEPTION_BUILD_EXAMPLES，不直接链接算法对象代码。输入、部署和完整调用见 [检测与跟踪](DETECTION_TRACKING.md)。
+三套入口分别测量已有检测 → ITracker::Update、ICenterPointGRAETracker::Infer、IBEVFusionDetGRAETracker::Infer，使用对应 `*_demo`。两个联合 Demo 各持有一个 SDK 组合实例。Demo 均链接共享 SDK；构建需要启用对应真实后端及 PERCEPTION_BUILD_EXAMPLES。输入、部署和完整调用见 [检测与跟踪](DETECTION_TRACKING.md)。
 
 ```bash
 DEPLOY=/path/to/grae.yaml
@@ -89,13 +89,15 @@ python3 tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
 
 --objects/--seed-objects 范围 0..128，实际 Engine 容量更小则失败而不截断。Synthetic 使用静止 Ego、固定目标、100ms 递增时间戳及配置中的首个支持类，Python 生成显式输入，再通过普通 Update 建立状态。种子和预热推进历史但不计入测量。已有 sequence 模式默认 warmup=10、iterations=100；Recording 模式默认 warmup=0、全部唯一帧，不按时间断档重置，--iterations 只截取前缀。--pose-mode 只实现 planar。
 
+GRAE 部署配置为单文件，内嵌 model 与可选 history/association/lifecycle。运行目录保存 tracker.yaml，Engine 路径转为绝对路径；report.assets 记录部署配置、两个 Engine 和 demo 的指纹，不再读取单独模型 YAML。历史结果目录不迁移，可视化继续读取已有结果。
+
 replay 每行 frame 含 sequence、id、timestamp_ns、sequence_id、frame_id、ego_pose（reference_frame_id、timestamp_ns、translation xyz、rotation wxyz）及 detections（class_id、score、box、可选 velocity）。可选首行 metadata 声明 object_classes/detector_classes，存在时核对类别表；只选择一个连续序列，不使用保存的 tracks 作为输入状态。公共 Profile 不暴露实际 N/M，常规报告不输出这些内部维度或按它们分组，也不以输入/输出数量替代。
 
-报告 schema_version=2，保存 measurements.jsonl/CSV、replay.jsonl、配置、SHA256、命令、环境和日志。帧中同时保存 detections/tracks 和匹配 EgoPose。`input_detections`、`track_count` 是公开数量。阶段名称使用 tracker.cpu.*、tracker.gpu.*；联合链路另有 detector.*，未执行阶段不填零。
+独立 GRAE 报告 schema_version=2；SDK 组合报告 schema_version=3，并在 metadata 中记录 composite_api。保存 measurements.jsonl/CSV、replay.jsonl、配置、SHA256、命令、环境和日志。帧中同时保存 detections/tracks 和匹配 EgoPose。`input_detections`、`track_count` 是公开数量。阶段名称使用 tracker.cpu.*、tracker.gpu.*；联合链路另有 detector.*，未执行阶段不填零。可视化继续读取旧联合结果目录。
 
-纯 GRAE FPS=1000/mean(update_ms)，联合 FPS=1000/mean(pipeline_ms)。infer_ms/update_ms 分别仅圈对应的公共调用，包含 SDK 所需同步和传输，排除配置、预加载、初始化、Profile 快照复制、结果序列化和报告写入。pipeline_ms 是 Infer 到 Update 完成的真实串行 wall，包含二者之间的 Header 校验；开启 Profile 时还包含中间 detector Profile 快照复制。初始化单独记录。Profile 会带来观测开销，主要性能比较使用 OFF 数据；不要把 pipeline FPS 当作含文件读取/解码的传感器端到端吞吐率。
+纯 GRAE FPS=1000/mean(update_ms)，联合 FPS=1000/mean(pipeline_ms)。纯跟踪 update_ms 测量一次公共 Update；联合 pipeline_ms 测量一次组合 Infer，包括必要同步、数据传输和联合结果构建。二者都排除配置、预加载、初始化、公开 Profile 快照复制、结果序列化和报告写入。组合初始化只记录总 initialization_ms；组合的 infer_ms/update_ms 仅在 --profile 开启时从内部子调用计时获得，关闭时省略，不填零。初始化单独记录。主要性能比较使用 OFF 数据；pipeline FPS 不代表含文件读取/解码的传感器端到端吞吐率。
 
-Profile 快照在各次调用后分别获取，必须 success 且 complete；只使用实际执行的阶段。GRAE 阶段包括 geometry、prediction、features、runtime_validation、spatial_runtime/temporal_runtime、association、track_update、output_geometry；GPU spatial/temporal 是 enqueue 前后 Event 区间，不含显式传输。GPU/CPU 区间可以重叠，不能求和替代完整调用。
+公开 Profile 快照在单次 Update 或组合 Infer 返回后获取，必须 success 且 complete；只使用实际执行的阶段。组合内部通过固定容量记录保留两个子调用 Profile，不通过公开快照接口复制。GRAE 阶段包括 geometry、prediction、features、runtime_validation、spatial_runtime/temporal_runtime、association、track_update、output_geometry；GPU spatial/temporal 是 enqueue 前后 Event 区间，不含显式传输。GPU/CPU 区间可以重叠，不能求和替代完整调用。
 
 这些是源码应用通过共享 SDK 的性能结果，不等同于独立安装包消费者验收；验证边界见 [VALIDATION](VALIDATION.md)。
 
@@ -122,4 +124,8 @@ perception::SetInferenceProfilingEnabled(false);
 
 只使用 `status.ok()`、`profile.success` 且 `profile.complete` 的记录。每次 Profiling 应和 OFF 交替对照，同时比较检测或跟踪输出，不能把设备状态波动误认为加速或计时成本。目标平台测试范围和尚缺的验收见 [验证状态](VALIDATION.md)。
 
+两种固定组合沿用相同 API，algorithm 分别为 CenterPointGRAETracker、BEVFusionDetGRAETracker。Profile 的 wall_ms 是组合总区间；子阶段 name 带 detector./tracker. 前缀。各组件 cpu 的 call 表示整个子调用，profile_wall 表示子算法自身 Profile 区间，其余名称沿用子算法。固定容量不足时 complete=false；关闭 Profile 后快照为空。
+
 BEVFusionDet 图像阶段统计 `gpu.images_h2d` 与 `gpu.image_fused_preprocess`；不分解逻辑矫正和缩放。诊断 CPU 参考输出不能用于性能测量。
+
+检测跟踪预测入口见 [CVPredictor](CV_PREDICTOR.md)。一次组合 Infer 的 pipeline_wall 包括历史快照和未来外推，文件读取和 JSON 写出在计时外。Profile 保留 detector./tracker. 并增加 predictor. 前缀；predictor.extrapolation 是 CPU CV 计算。MP4 的 --rate 只影响播放速度，未来采样频率由 CV YAML 的 rate_hz 决定。

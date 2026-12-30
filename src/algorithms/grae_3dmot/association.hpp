@@ -20,7 +20,8 @@ struct AssociationWorkspace {
     std::vector<unsigned char> matched;
 };
 Status Associate(const GeometryFrame&, const std::vector<TrackSnapshot>& predicted,
-                 const Tensor& affinity_logits, Association& output);
+                 const Tensor& affinity_logits, Association& output, const GRAEAssociationConfig& config = {});
 Status Associate(const GeometryFrame&, const std::vector<TrackSnapshot>& predicted,
-                 const Tensor& affinity_logits, Association& output, AssociationWorkspace& workspace);
+                 const Tensor& affinity_logits, Association& output, AssociationWorkspace& workspace,
+                 const GRAEAssociationConfig& config = {});
 } // namespace perception::grae

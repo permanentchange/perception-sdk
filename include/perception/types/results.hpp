@@ -50,9 +50,45 @@ struct TrackedObject {
     std::optional<Vector2f> velocity;
 };
 
+// Each snapshot retains its original Ego frame and pose; histories never recurse.
+struct TrackingSnapshot {
+    FrameHeader header;
+    EgoPose ego_pose;
+    std::vector<TrackedObject> objects;
+};
+
 struct TrackingResult {
     FrameHeader header;
     std::vector<TrackedObject> objects;
+    std::vector<TrackingSnapshot> history{};
+};
+
+struct TrajectoryPoint {
+    std::int64_t timestamp_ns{0};
+    Vector3d position;
+};
+
+struct ObjectPrediction {
+    std::uint64_t track_id{0};
+    std::vector<TrajectoryPoint> points;
+};
+
+// All future positions use the fixed Ego basis of header, not future Ego frames.
+struct PredictionResult {
+    FrameHeader header;
+    std::vector<ObjectPrediction> objects;
+};
+
+// Both results describe the same current Ego frame and are published together.
+struct DetectionTrackingResult {
+    DetectionResult detection;
+    TrackingResult tracking;
+};
+
+struct DetectionTrackingPredictionResult {
+    DetectionResult detection;
+    TrackingResult tracking;
+    PredictionResult prediction;
 };
 
 struct BEVFusionResult {

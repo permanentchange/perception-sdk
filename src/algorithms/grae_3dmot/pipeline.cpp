@@ -6,10 +6,11 @@ namespace perception::grae {
 Status Pipeline::Create(const GRAETrackerConfig& config,std::unique_ptr<Pipeline>& output) {
     try {
         Require(!config.ego_frame_id.empty(),"Empty GRAE Ego frame",ErrorCode::InvalidConfig);
+        CheckParameters(config.association,config.lifecycle);
         ClassMapping mapping;const auto checked=BuildClassMapping(config.object_classes,mapping,config.class_mapping);
         if (!checked.ok()) return checked;
         std::unique_ptr<Runtime> runtime;
-        const auto status=Runtime::Create(config.model_config_path,config.device_id,runtime);
+        const auto status=Runtime::Create(config.model,config.device_id,runtime);
         if (!status.ok()) return status;
         auto next=std::unique_ptr<Pipeline>(new Pipeline(config,std::move(mapping),std::move(runtime)));
         output=std::move(next);return {};

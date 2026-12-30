@@ -35,6 +35,7 @@ Status AllocateTrackId(std::uint64_t& next,std::uint64_t& assigned) {
 Status TrackManager::Prepare(GeometryFrame geometry,const ClassMapping& mapping,TrackingPlan& output) const {
     return Guard([&] {
         profiling::CpuStage stage("prediction");
+        CheckParameters(association_config_,lifecycle_);
         Require(revision_!=std::numeric_limits<std::uint64_t>::max(),"Track revision exhausted",ErrorCode::InvalidState);
         // SDK validation/conversion has already examined even filtered detections.
         if (last_header_) {
@@ -61,7 +62,7 @@ Status TrackManager::Prepare(GeometryFrame geometry,const ClassMapping& mapping,
             // reconstruction or second coordinate transform of detections.
             auto& objects=geometry.objects;
             objects.erase(std::remove_if(objects.begin(),objects.end(),[&](const auto& g) {
-                if (g.score>0.12f) return false;
+                if (g.score>lifecycle_.new_track_score_threshold) return false;
                 geometry.filtered_detection_indices.push_back(g.original_detection_index);
                 return true;
             }),objects.end());
@@ -92,7 +93,7 @@ Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,Trac
         snapshots_.resize(m);
         for (std::size_t j=0;j<m;++j) snapshots_[j]=plan.predicted[j].snapshot;
         auto& association=association_;
-        Success(Associate(frame,snapshots_,inference.affinity_logits,association,association_workspace_));
+        Success(Associate(frame,snapshots_,inference.affinity_logits,association,association_workspace_,association_config_));
         stage.Next("track_update");
         auto& matched=matched_;
         auto& confidences=confidences_;
@@ -104,16 +105,16 @@ Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,Trac
         TrackingFrame result;result.header=frame.header;
         for (std::size_t i=0;i<n;++i) {
             const auto& g=frame.objects[i];
-            if (matched[i]<0 && g.score<=0.12f) continue;
+            if (matched[i]<0 && g.score<=lifecycle_.new_track_score_threshold) continue;
             TrackState next;next.snapshot.predicted=g;next.last_observed_center=g.center;
             next.snapshot.motion_feature=Row(m==0 ? inference.instance_feature : inference.motion_feature,i);
             std::optional<double> confidence;
             if (matched[i]>=0) {
                 const auto& old=plan.predicted[matched[i]];
                 next.id=old.id;confidence=confidences[i];
+                const double dt=static_cast<double>(g.observation_time_ns-old.snapshot.predicted.observation_time_ns)*1e-9;
+                Require(dt>0,"Observation time must increase",ErrorCode::InvalidArgument);
                 if (!g.velocity) {
-                    const double dt=static_cast<double>(g.observation_time_ns-old.snapshot.predicted.observation_time_ns)*1e-9;
-                    Require(dt>0,"Observation time must increase",ErrorCode::InvalidArgument);
                     const Vector3d velocity{(g.center.x-old.last_observed_center.x)/dt,(g.center.y-old.last_observed_center.y)/dt,0};
                     next.snapshot.predicted.velocity=Velocity{velocity,true};
                 }
@@ -130,13 +131,12 @@ Status TrackManager::Apply(const TrackingPlan& plan,const Output& inference,Trac
         fresh.clear();
         for (auto j:association.unmatched_tracks) {
             auto track=plan.predicted[j];track.observed=false;
-            if (n>0 && track.age<2) {
-                auto geometry=track.snapshot.predicted;geometry.score*=0.1f;
+            if (n>0 && track.age<=lifecycle_.prediction_output_frames) {
+                auto geometry=track.snapshot.predicted;geometry.score*=lifecycle_.predicted_score_scale;
                 fresh.push_back({track.id,std::move(geometry),true,std::nullopt,std::nullopt});
             }
-            // Same rule for empty and ordinary frames: age=1 after observation,
-            // retain ages 1..11 then increment; discard pre-age 12 on next miss.
-            if (track.age<12) {++track.age;next_tracks.push_back(std::move(track));}
+            // Before increment, age equals the upcoming consecutive miss count.
+            if (track.age<=lifecycle_.max_missed_frames) {++track.age;next_tracks.push_back(std::move(track));}
         }
         std::stable_sort(fresh.begin(),fresh.end(),[](const auto& a,const auto& b){return a.geometry.score>b.geometry.score;});
         result.objects.insert(result.objects.end(),fresh.begin(),fresh.end());

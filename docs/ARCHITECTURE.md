@@ -11,6 +11,11 @@ libperception.so
     ├── CenterPointVoxel   ILidarDetector : PointCloudView → DetectionResult
     ├── BEVFusionDet       IBEVFusionDet : FrameBundle → DetectionResult
     ├── GRAE-3DMOT         ITracker : DetectionResult + FrameContext → TrackingResult
+    ├── CVPredictor        ICVPredictor : TrackingResult → PredictionResult（CPU）
+    ├── CenterPointGRAETrackerCVPredictor / BEVFusionDetGRAETrackerCVPredictor
+    │                     → DetectionTrackingPredictionResult
+    ├── CenterPointGRAETracker : PointCloudView + FrameContext → DetectionTrackingResult
+    ├── BEVFusionDetGRAETracker : FrameBundle → DetectionTrackingResult
     └── BEVFusion          IBEVFusion : Detection + Occupancy（未实现真实后端）
               ↓ 各算法独立的私有实现
     src/common/             CUDA 资源与错误处理
@@ -24,6 +29,7 @@ libperception.so
 |---|---|
 | 公共 API | 工厂、强类型配置、输入 View、拥有式结果、Status、Profiling；不暴露 GPU 厂商头文件或内部模型类型 |
 | `src/algorithms/` | 模型契约、资源生命周期、预处理、推理、后处理及状态管理；算法间禁止引用私有实现 |
+| `src/composition/` | 固定检测跟踪组合及其 CV 预测组合，通过公共工厂和接口持有子实例、提交联合结果；不引用后端私有实现 |
 | 私有基础设施 | `src/common/cuda.hpp` 管理设备作用域、缓冲区和错误；`src/ops/` 复用无模型语义的 CUDA 操作与相机几何，不导出 ABI |
 | `tools/` | 按算法分目录的离线 Engine 构建、输入准备和参考验证；共享工具保留在根目录 |
 | `examples/` | 通过公共 API 接入、组合和测量；文件读取、序列组织及 JSON 输出不属于 SDK |
@@ -41,11 +47,11 @@ libperception.so
     → Infer / Update：仅执行已加载的模型
 ~~~
 
-模型固有参数归模型 manifest；设备、安装标定、坐标关系及明确支持的最终阈值归部署配置。Engine 需要匹配目标 GPU、CUDA 和 TensorRT。运行库不下载、导出、转换或重建模型，不依赖 Python 或训练仓库。
+模型固有参数与部署/调参字段按算法契约分别表达；GRAE 将它们分组保存在同一文件，检测器仍使用独立 manifest。Engine 需要匹配目标 GPU、CUDA 和 TensorRT。运行库不下载、导出、转换或重建模型，不依赖 Python 或训练仓库。
 
 - CenterPointVoxel：schema 1 manifest，稀疏 ONNX + Head Engine。
 - BEVFusionDet：只接受 `kind: bevfusion_det`、`deployment_format_version: 2` 的部署 manifest；源 `export.yaml` 由离线工具构建部署资产，`model_spec` 声明相机、类别、网格、采样轴、容量、Query 和解码语义。只支持已实现的算法族，不是任意 BEVFusion 模型执行器。
-- GRAE-3DMOT：模型 manifest 固定类别/维度及 Spatial/Temporal Engine Profile，部署配置绑定业务类别。
+- GRAE-3DMOT：单文件部署配置的 model 声明固定类别/维度及 Spatial/Temporal Engine Profile，其他分组声明设备、业务类别映射和输出历史/关联/生命周期参数。
 
 资产准备入口和兼容性见 [CenterPoint](CENTERPOINT_VOXEL.md)、[BEVFusionDet](BEVFUSION_DET.md)、[GRAE](GRAE_3DMOT.md) 与 [离线工具](TENSORRT_TOOLS.md)。
 
@@ -55,24 +61,27 @@ libperception.so
 |---|---|
 | CenterPointVoxel | CUDA 体素化/VFE → libspconv FP16 → TensorRT Head → GPU Decode/Top-K → CPU 分组 NMS/映射 → Ego |
 | BEVFusionDet | CUDA VFE/稀疏容量检查；融合图像预处理与 Sparse Depth → Camera/BEV Pooling 和 LiDAR SparseEncoder 双分支 → TensorRT BEV Features → CPU Top-Q → TensorRT Query Decoder → CPU Decode |
+| CVPredictor | CPU 固定当前 Ego 基准下的 XY 恒速外推；无模型、无跨帧状态 |
 | GRAE-3DMOT | Geometry → Features → Spatial/Temporal TensorRT → Association/Assignment → TrackManager 候选状态 → Ego 输出与事务提交 |
 
 BEVFusionDet 按模型拓扑静态推导稀疏占用上界；动态容量走 GPU 精确检查（直接 VFE lineage）或完整 CPU 精确传播（复杂拓扑/超预算）。图像预处理、Camera/LiDAR 分支与融合使用实例私有 Stream/Event；静态几何、最终融合采样与 Pooling 计划按实例缓存。执行细节见 [BEVFusionDet](BEVFUSION_DET.md#6-执行路径与容量)。
 
-GRAE 的 Geometry/Features/Association/TrackManager 与 GPU Runtime 分离。Pipeline 持有只读类别映射，组织一次几何转换、推理和候选状态；Tracker 通过公共接口发布结果。完成容量、姿态及公共输出检查后才提交时间、历史、ID。检测器不持有 Tracker。
+GRAE 的 Geometry/Features/Association/TrackManager 与 GPU Runtime 分离。Pipeline 持有只读类别映射，组织一次几何转换、推理和候选状态；Tracker 通过公共接口发布结果。完成容量、姿态及公共输出检查后才提交时间、历史、ID。独立检测器不持有 Tracker；固定组合实例独占检测器和 Tracker，并以检测器实际类别表绑定跟踪配置。
+
+CVPredictor 独立实现于 src/algorithms/cv_predictor，通过自己的配置、工厂、构建和安装组件交付。预测组合持有现有检测跟踪公共组合及 ICVPredictor；跟踪前预留未来输出，提交后无分配计算并一次发布。完整历史是公共输出快照缓存，真实/Mock 共用无算法决策的拥有式缓存机制，不改变匹配或删除策略。应用仍负责输入、序列、保存和可视化，不新增通用调度框架。
 
 ## 生命周期与数据
 
-- 实例独立持有设备、Stream、Context 和工作区。同一实例串行调用，跨实例并行须验证第三方库行为；不使用全局 GPU Reset。
+- GPU 实例独立持有设备、Stream、Context 和工作区；CVPredictor 仅使用 CPU。同一实例串行调用，跨实例并行须验证第三方库行为；不使用全局 GPU Reset。
 - 输入只借用，调用前就绪且返回前保持有效、不可变。成功返回同步完成，结果拥有存储；失败保留旧输出，调用者不得发布为当前帧。
 - Tracker 状态仅在成功时推进；Reset 开始新生命周期。不可恢复执行状态要求重建，DeviceLost 由宿主处理。
 - Recording 工具可直接索引原始 PCD/JPEG/PNG 并保存轻量输入描述；C++ 应用负责文件解码与 View 存活期，SDK 不读取数据集。
-- 上游负责标定、时间同步和运动补偿；BEVFusionDet 可按部署配置对原始鱼眼图像执行输入去畸变，其他算法不隐式依赖相机处理。应用使用公共 DetectionResult 与 FrameContext 组合检测器和 Tracker，不增加 SDK Pipeline API。
+- 上游负责标定、时间同步和运动补偿；BEVFusionDet 可按部署配置对原始鱼眼图像执行输入去畸变，其他算法不隐式依赖相机处理。SDK 提供 CenterPoint + GRAE、BEVFusionDet + GRAE 及其各自带 CV 预测的固定组合；应用负责输入、序列边界和调度，也可继续分别使用独立接口。固定组合不提供通用计算图或自动算法选择。
 
 完整行为和数据契约见 [API](API_SPEC.md) 与 [DATA](DATA_SPEC.md)。
 
 ## 构建与验证
 
-真实后端地位平等，按需独立或组合构建、普通安装和 DEB 打包；Mock/no-backend 与真实执行隔离，缺失后端返回 NotSupported。依赖随启用的算法选择：GRAE-only 不需要 NVCC、libspconv/Protobuf 或 nvinfer_plugin。生产构建关闭测试和示例，不构建 probe/reference 或未使用的算法 core。安装包仅交付公共头文件、库、CMake 配置、版本查询及实际所需第三方运行资产。
+真实后端地位平等，按需独立或组合构建、普通安装和 DEB 打包；Mock/no-backend 与真实执行隔离，缺失后端返回 NotSupported。依赖随启用的算法选择：GRAE-only 不需要 NVCC、libspconv/Protobuf 或 nvinfer_plugin；CV-only 仅需 C++ 和 yaml-cpp，不发现或链接 CUDA/TensorRT。生产构建关闭测试和示例，不构建 probe/reference 或未使用的算法 core。安装包仅交付公共头文件、库、CMake 配置、版本查询及实际所需第三方运行资产。
 
 [构建](BUILD_AND_RUN.md) 定义依赖与选项，[打包](PACKAGING.md) 定义交付方式，[验证状态](VALIDATION.md) 记录实测范围。编译、模块正确性、真实输入、安装、标注精度、性能及长时稳定性分别验收。

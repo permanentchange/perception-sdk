@@ -16,7 +16,9 @@ from tracking_data import detection_frames
 import yaml
 
 CLASSES = [{"id": -1, "name": "car"}, {"id": 9, "name": "barrier"}]
-CONFIG = {"object_classes": CLASSES, "ego_frame_id": "ego", "model_config": "model.yaml"}
+CONFIG = {"schema_version": 1, "kind": "grae_3dmot", "object_classes": CLASSES, "ego_frame_id": "ego",
+          "model": {"spatial_engine": "spatial.engine", "temporal_engine": "temporal.engine"},
+          "history": {"duration_sec": 0.3}}
 
 
 def frame(i, sequence="s"):
@@ -96,6 +98,44 @@ class GRAEBenchmarkTest(unittest.TestCase):
                 bench.read_sequence(source, "s", 2, dict(CONFIG, object_classes=[{"id": -1, "name": "car"}]))
             self.assertEqual(len(source.read_text().splitlines()), 6)
 
+    def test_composite_report_requires_real_total_and_only_profiled_child_times(self):
+        for algorithm, api in (("CenterPointGRAE", "ICenterPointGRAETracker"),
+                               ("BEVFusionDetGRAE", "IBEVFusionDetGRAETracker")):
+            for profile in (False, True):
+                with self.subTest(algorithm=algorithm, profile=profile), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    inputs = [frame(0), frame(1)]
+                    write_jsonl(root / "replay.jsonl", inputs)
+                    rows = [{**r, "record_type": "measurement", "iteration": i, "frame": r["id"],
+                             "input_detections": 1, "detection_count": 1, "track_count": 0, "tracks": [],
+                             "pipeline_ms": 5., "stages": []} for i, r in enumerate(inputs)]
+                    if profile:
+                        for row in rows:
+                            row.update(infer_ms=3., update_ms=1., detector_profile_wall_ms=2.9,
+                                       tracker_profile_wall_ms=.9,
+                                       stages=[{"component": component, "name": "work", "timer": "cpu",
+                                                "elapsed_ms": .5} for component in ("detector", "tracker")])
+                    metadata = {"execution": "shared_sdk", "mode": "benchmark", "algorithm": algorithm,
+                                "schema_version": 3, "composite_api": api, "profile": profile,
+                                "iterations": 2, "warmup": 0, "initialization_ms": 10.,
+                                "detector_classes": CLASSES, "supported_class_ids": [-1]}
+                    args = SimpleNamespace(profile=profile, iterations=2, warmup=0, assets={})
+                    with self.assertRaisesRegex(ValueError, "composite SDK API"):
+                        tracking_benchmark.write_report(root, args, [], dict(metadata, schema_version=2), rows)
+                    if not profile:
+                        rows[0]["update_ms"] = 0.
+                        with self.assertRaisesRegex(ValueError, "require profiling"):
+                            tracking_benchmark.write_report(root, args, [], metadata, rows)
+                        del rows[0]["update_ms"]
+                    self.assertFalse((root / "report.json").exists())
+                    with patch.object(tracking_benchmark, "collect_environment", return_value={}), contextlib.redirect_stdout(io.StringIO()):
+                        report = tracking_benchmark.write_report(root, args, [], metadata, rows)
+                    self.assertEqual(report["schema_version"], 3)
+                    self.assertEqual(report["fps"], 200.)
+                    self.assertEqual(report["timings_ms"]["pipeline_wall"]["mean"], 5.)
+                    self.assertEqual("update_wall" in report["timings_ms"], profile)
+                    self.assertEqual("infer_ms" in (root / "measurements.csv").read_text().splitlines()[0], profile)
+
     def test_replay_invalid_inputs_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "source.jsonl"
@@ -118,13 +158,17 @@ class GRAEBenchmarkTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
                 bench.read_sequence(source, "s", 1, CONFIG)
 
+    def test_legacy_and_mixed_tracker_configs_are_rejected(self):
+        for config in ({"model_config": "model.yaml"}, dict(CONFIG, model_config="old.yaml"),
+                       dict(CONFIG, schema_version=2), dict(CONFIG, model=None)):
+            with self.subTest(config=config), self.assertRaisesRegex(ValueError, "single-file"):
+                tracking_benchmark.tracker_model(config)
+
     def test_cli_replays_or_constructs_without_mutating_assets(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             deploy = root / "deployment.yaml"
             deploy.write_text(yaml.safe_dump(CONFIG))
-            model = {"spatial_engine": "spatial.engine", "temporal_engine": "temporal.engine"}
-            (root / "model.yaml").write_text(yaml.safe_dump(model))
             (root / "spatial.engine").write_bytes(b"fixture only")
             (root / "temporal.engine").write_bytes(b"fixture only")
             original = root / "source.jsonl"
@@ -141,9 +185,13 @@ class GRAEBenchmarkTest(unittest.TestCase):
                 saved = [json.loads(l) for l in replay.read_text().splitlines()]
                 self.assertEqual([r["id"] for r in saved], ["0", "1", "2"])
                 self.assertEqual([r["detections"] for r in saved], [frame(i)["detections"] for i in range(3)])
-                self.assertEqual(set(args.assets), {"deployment", "model", "spatial_engine", "temporal_engine",
+                self.assertEqual(set(args.assets), {"deployment", "spatial_engine", "temporal_engine",
                                                      "demo", "sequence"})
                 self.assertEqual(original.read_bytes(), source)
+                copied = yaml.safe_load((output / "tracker.yaml").read_text())
+                self.assertEqual(copied["model"]["spatial_engine"], str(root / "spatial.engine"))
+                self.assertEqual(copied["history"], CONFIG["history"])
+                self.assertFalse((root / "model.yaml").exists())
                 bench.main(base + ["--objects", "0", "--seed-objects", "32"])
                 args, output, command = execute.call_args.args
                 self.assertEqual(args.executed_warmup, 2)

@@ -3,6 +3,7 @@
 #include "profiling.hpp"
 #include "grae_association_reference.hpp"
 #include <random>
+#include <algorithm>
 #include <set>
 #include <cmath>
 #include <iostream>
@@ -381,6 +382,48 @@ void ManagerTest() {
     Check(AllocateTrackId(counter,assigned).code==ErrorCode::InvalidState && assigned==std::numeric_limits<std::uint64_t>::max(),"ID overflow rejected");
     std::cout<<"PASS IDs, velocity/observation time, prediction, feature blend, output policy, ageing/reset/transaction\n";
 }
+void ConfigurableAssociationTest() {
+    const auto config=Config();auto context=Context(kTime);
+    GeometryFrame frame;Ok(DetectionsToReference({context.header,{Det(2)}},context,config,frame));
+    TrackSnapshot old;old.predicted=frame.objects.at(0);old.predicted.center.x=0;
+    const std::vector<TrackSnapshot> tracks{old};const auto logits=TensorOf({1,1});
+    Association out;GRAEAssociationConfig a;a.neural_affinity_weight=1;a.high_score_cost_limit=.49;
+    Ok(Associate(frame,tracks,logits,out,a));Check(out.matches.empty(),"configured high cost limit");
+    a.high_score_cost_limit=.51;Ok(Associate(frame,tracks,logits,out,a));
+    Check(out.matches.size()==1,"configured high cost acceptance");Near(out.matches[0].confidence,.5);
+    a.high_score_cost_limit=.49;a.high_score_threshold=1;a.low_score_cost_limit=.51;
+    Ok(Associate(frame,tracks,logits,out,a));Check(out.matches.size()==1,"configured score group and low limit");
+    a.neural_affinity_weight=0;a.distance_scale_m=2;a.low_score_cost_limit=1;
+    Ok(Associate(frame,tracks,logits,out,a));Near(out.matches.at(0).confidence,std::exp(-1.));
+    a.distance_scale_m=1;Ok(Associate(frame,tracks,logits,out,a));Near(out.matches.at(0).confidence,std::exp(-2.));
+    const auto saved=out.matches.at(0).confidence;a.distance_scale_m=0;
+    Check(Associate(frame,tracks,logits,out,a).code==ErrorCode::InvalidConfig,"invalid association config");
+    Near(out.matches.at(0).confidence,saved);
+    std::cout<<"PASS configured grouping, weights, distance scale, cost boundaries and errors\n";
+}
+void LifecycleParametersTest() {
+    GRAELifecycleConfig lifecycle;lifecycle.new_track_score_threshold=.8f;
+    lifecycle.max_missed_frames=2;lifecycle.prediction_output_frames=2;lifecycle.predicted_score_scale=.25f;
+    TrackManager manager({},{},lifecycle);TrackingFrame out;
+    auto low=Plan(manager,kTime,{Det(0,.8f)});Ok(manager.Apply(low,Inference(low),out));
+    Check(out.objects.empty() && manager.tracks().empty(),"configured strict birth threshold");
+    auto first=Plan(manager,kTime+1000000000,{Det()});Ok(manager.Apply(first,Inference(first),out));
+    for (int missed=1;missed<=3;++missed) {
+        auto frame=Plan(manager,kTime+(missed+1)*1000000000LL,{Det(100,.9f,7)});
+        Ok(manager.Apply(frame,Inference(frame),out));
+        const auto predicted=std::find_if(out.objects.begin(),out.objects.end(),[](const auto& object){return object.id==1;});
+        Check((predicted!=out.objects.end())==(missed<=2),"configured predicted output length");
+        if (predicted!=out.objects.end()) {Check(predicted->predicted,"prediction marker");Near(predicted->geometry.score,.9f*.25f);}
+        const auto retained=std::find_if(manager.tracks().begin(),manager.tracks().end(),[](const auto& object){return object.id==1;});
+        Check((retained!=manager.tracks().end())==(missed<=2),"configured retention boundary");
+    }
+    lifecycle.max_missed_frames=0;lifecycle.prediction_output_frames=0;
+    TrackManager immediate({},{},lifecycle);
+    auto seed=Plan(immediate,kTime,{Det()});Ok(immediate.Apply(seed,Inference(seed),out));
+    auto miss=Plan(immediate,kTime+1,{});Ok(immediate.Apply(miss,Inference(miss),out));
+    Check(immediate.tracks().empty(),"zero retention deletes on first miss");
+    std::cout<<"PASS configured birth, predicted score/output duration and deletion boundary\n";
+}
 void ProfileCapacityTest() {
     // A smaller engine allows N=4/M=6; the plan uses the same limits as Runtime.
     TrackManager manager({4,6});TrackingFrame out;
@@ -554,6 +597,6 @@ void ProfilingTest() {
 }
 } // namespace
 int main() {
-    try {InputPathTest();ExplicitMappingTrackingTest();AssignmentTest();AssociationTest();AssociationEquivalenceTest();ManagerTest();CapacityTest();ProfileCapacityTest();WorkspaceTest();ProfilingTest();return 0;}
+    try {InputPathTest();ExplicitMappingTrackingTest();AssignmentTest();AssociationTest();AssociationEquivalenceTest();ManagerTest();ConfigurableAssociationTest();LifecycleParametersTest();CapacityTest();ProfileCapacityTest();WorkspaceTest();ProfilingTest();return 0;}
     catch (const std::exception& e) {std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
 }

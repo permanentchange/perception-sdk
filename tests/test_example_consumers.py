@@ -20,14 +20,11 @@ class InstalledConsumerExampleTest(unittest.TestCase):
                 self.assertIn("CreateBEVFusionDet(", main)
                 self.assertIn("detector->Infer(", main)
 
-    def test_detector_tracker_composition_uses_public_interfaces(self):
-        for backend, factory in (("centerpoint", "CreateCenterPointVoxel"), ("bevfusion_det", "CreateBEVFusionDet")):
+    def test_composition_examples_do_not_depend_on_backend_internals(self):
+        # Execution/transaction behavior is covered by detection_grae_contract.
+        # Here protect only the dependency boundary of the applications.
+        for backend in ("centerpoint", "bevfusion_det"):
             source = self.read(f"examples/{backend}_grae/main.cpp")
-            self.assertIn(factory, source)
-            self.assertRegex(source, r"tracker_config\.object_classes\s*=\s*detector->object_classes\s*\(\s*\)")
-            self.assertIn("detector->Infer(", source)
-            self.assertIn("tracker->Update(", source)
-            self.assertIn("tracker->Reset()", source)
             for private in ("pipeline.hpp", "NvInfer", "src/algorithms", "mock://"):
                 self.assertNotIn(private, source)
         cmake = self.read("cmake/DetectionTrackingExamples.cmake")

@@ -59,7 +59,7 @@ endif()
     put(root / "bin/uname", f"#!/bin/sh\necho {arch}\n", True)
     env = {k: v for k, v in os.environ.items()
            if not k.startswith("PERCEPTION_") and k not in ("BUILD_TESTING", "GPU_ARCH")}
-    env.update(HOME=str(root), PATH=str(root / "bin") + ":" + os.defpath,
+    env.update(PERCEPTION_ENABLE_CV_PREDICTOR="OFF", HOME=str(root), PATH=str(root / "bin") + ":" + os.defpath,
                SDK_ROOT=str(source), CUDA_ROOT=str(cuda), TRT_ROOT=str(trt),
                TRT_INCLUDE=str(trt / "include"), TRT_LIB=str(trt / "lib"),
                SPCONV_ROOT=str(spconv), SPCONV_LIBRARY=str(spconv / "lib/libspconv.so"),
@@ -120,16 +120,37 @@ class InstallerTest(unittest.TestCase):
                     self.assertEqual(str(root / "spconv/lib") in runtime, sparse)
                     self.assertEqual(str(root / "protobuf/lib") in runtime, sparse)
 
-    def test_default_selection_is_unchanged(self):
+    def test_default_selection_enables_all_real_algorithms(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             env = fixture(root, "x86_64", True)
+            env.pop("PERCEPTION_ENABLE_CV_PREDICTOR")
             result = invoke("install_x86_64.sh", env)
             self.assertEqual(result.returncode, 0, result.stdout)
             values = cache(root / "build/CMakeCache.txt")
-            self.assertEqual([values[k] for k in SWITCHES], ["ON", "ON", "OFF"])
+            self.assertEqual([values[k] for k in SWITCHES], ["ON", "ON", "ON"])
+            self.assertEqual(values["PERCEPTION_ENABLE_CV_PREDICTOR"], "ON")
             self.assertEqual(values["BUILD_TESTING"], "ON")
             self.assertEqual(values["PERCEPTION_BUILD_EXAMPLES"], "ON")
+
+    def test_cv_only_installs_without_gpu_assets(self):
+        for arch, script, _ in PLATFORMS:
+            with self.subTest(platform=arch), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                env = fixture(root, arch, False)
+                select(env, (False, False, False))
+                env.update(PERCEPTION_ENABLE_CV_PREDICTOR="ON", BUILD_TESTING="OFF", PERCEPTION_BUILD_EXAMPLES="OFF")
+                import shutil
+                shutil.rmtree(root / "cuda")
+                shutil.rmtree(root / "trt")
+                result = invoke(script, env)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                values = cache(root / "build/CMakeCache.txt")
+                for key in ("CUDAToolkit_ROOT", "TENSORRT_INCLUDE_DIR", "TENSORRT_LIBRARY", "SPCONV_LIBRARY"):
+                    self.assertNotIn(key, values)
+                runtime = (root / "install/env.sh").read_text()
+                self.assertNotIn(str(root / "cuda"), runtime)
+                self.assertNotIn(str(root / "trt"), runtime)
 
     def test_tracker_only_package_stages_without_install(self):
         with tempfile.TemporaryDirectory() as d:

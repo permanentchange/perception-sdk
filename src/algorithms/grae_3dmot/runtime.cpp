@@ -115,11 +115,11 @@ Status Runtime::CheckHealth() const {
     if (!impl_->valid) return {ErrorCode::InvalidState, "GRAE Runtime failed; recreate instance"};
     return {};
 }
-Status Runtime::Create(const std::string& path, int device, std::unique_ptr<Runtime>& output) {
+Status Runtime::Create(const GRAEModelConfig& supplied, int device, std::unique_ptr<Runtime>& output) {
     try {
         Require(device >= 0, "Invalid GPU device", ErrorCode::InvalidArgument);
-        Model model;
-        auto status = LoadModel(path, model);
+        Model model=supplied;
+        auto status = ValidateModel(model);
         if (!status.ok()) return status;
         int devices = 0;
         PERCEPTION_CUDA(cudaGetDeviceCount(&devices));

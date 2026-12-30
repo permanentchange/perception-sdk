@@ -87,8 +87,10 @@ int main() {
     auto f2=input.frame(100,1);
     CHECK(fusion->Infer(f2,r).ok() && tracker->Update(r.detection,f2.context,tracks).ok());
     CHECK(tracks.objects.front().track_id==id);
+    CHECK(tracks.history.size()==1 && tracks.history[0].header.timestamp_ns==0 &&
+          tracks.history[0].objects.front().track_id==id);
     CHECK(tracker->Update(r.detection,f2.context,tracks).code==ErrorCode::InvalidArgument);
-    CHECK(tracks.header.timestamp_ns==100 && tracks.objects.front().track_id==id);
+    CHECK(tracks.header.timestamp_ns==100 && tracks.objects.front().track_id==id && tracks.history.size()==1);
     auto f3=input.frame(200,2);
     CHECK(fusion->Infer(f3,r).ok());
     auto no_pose=f3.context; no_pose.ego_pose.reset();
@@ -110,11 +112,12 @@ int main() {
     CHECK(tracker->Update(r.detection,f4.context,tracks).ok() && tracks.objects.empty());
     auto f5=input.frame(400,4); CHECK(fusion->Infer(f5,r).ok());
     CHECK(tracker->Update(r.detection,f5.context,tracks).ok() && tracks.objects.front().track_id==id+2);
+    CHECK(tracks.history.size()==4 && tracks.history.back().objects.empty());
     CHECK(tracker->Reset().ok());
     // Reset starts a new time/reference/ID scope; it does not reload metadata.
     auto new_context=f5.context;
     new_context.ego_pose->reference_frame_id="new_odom";
-    CHECK(tracker->Update(r.detection,new_context,tracks).ok() && tracks.objects.front().track_id==id);
+    CHECK(tracker->Update(r.detection,new_context,tracks).ok() && tracks.objects.front().track_id==id && tracks.history.empty());
     CHECK(tracker->object_classes().size()==2);
 
     // Non-contiguous IDs, a known unsupported class and invalid class tables.
@@ -127,6 +130,12 @@ int main() {
     auto explicit_mapping=mapped;
     explicit_mapping.class_mapping.emplace();
     CHECK(CreateGRAETracker(explicit_mapping,other).code==ErrorCode::UnsupportedFormat && other.get()==original_tracker);
+    auto tuned=mapped;tuned.history.duration_sec=-1;
+    CHECK(CreateGRAETracker(tuned,other).code==ErrorCode::InvalidConfig && other.get()==original_tracker);
+    tuned=mapped;tuned.association.distance_scale_m=2;
+    CHECK(CreateGRAETracker(tuned,other).code==ErrorCode::NotSupported && other.get()==original_tracker);
+    tuned=mapped;tuned.lifecycle.max_missed_frames=3;
+    CHECK(CreateGRAETracker(tuned,other).code==ErrorCode::NotSupported && other.get()==original_tracker);
     auto bad_table=mapped; bad_table.object_classes.push_back({41,"truck"});
     CHECK(CreateGRAETracker(bad_table,other).code==ErrorCode::InvalidConfig && other.get()==original_tracker);
     bad_table=mapped; bad_table.object_classes.push_back({100,"car"});

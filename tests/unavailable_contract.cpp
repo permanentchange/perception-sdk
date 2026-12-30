@@ -7,7 +7,7 @@ int main() {
     using namespace perception;
     std::unique_ptr<IBEVFusion> f;std::unique_ptr<ITracker> t;
     BEVFusionConfig fc;fc.model_config_path="keep";
-    GRAETrackerConfig tc;tc.model_config_path="keep";
+    GRAETrackerConfig tc;tc.model.spatial_engine_path="keep";
     CHECK(CreateBEVFusion(fc,f).code==ErrorCode::NotSupported && !f);
 #ifdef PERCEPTION_TEST_GRAE_RUNTIME
     CHECK(CreateGRAETracker(tc,t).code==ErrorCode::InvalidConfig && !t);
@@ -16,9 +16,9 @@ int main() {
 #endif
     CHECK(LoadBEVFusionConfig("anything",fc).code==ErrorCode::NotSupported && fc.model_config_path=="keep");
 #ifdef PERCEPTION_TEST_GRAE_RUNTIME
-    CHECK(LoadGRAETrackerConfig("anything",tc).code==ErrorCode::InvalidConfig && tc.model_config_path=="keep");
+    CHECK(LoadGRAETrackerConfig("anything",tc).code==ErrorCode::InvalidConfig && tc.model.spatial_engine_path=="keep");
 #else
-    CHECK(LoadGRAETrackerConfig("anything",tc).code==ErrorCode::NotSupported && tc.model_config_path=="keep");
+    CHECK(LoadGRAETrackerConfig("anything",tc).code==ErrorCode::NotSupported && tc.model.spatial_engine_path=="keep");
 #endif
 #ifdef PERCEPTION_TEST_NO_CENTERPOINT
     std::unique_ptr<ILidarDetector> d;CenterPointVoxelConfig dc;dc.model_config_path="keep";

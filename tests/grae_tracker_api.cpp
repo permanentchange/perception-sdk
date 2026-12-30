@@ -48,6 +48,16 @@ bool Same(const TrackingResult& a,const TrackingResult& b) {
             x.velocity.has_value()!=y.velocity.has_value()) return false;
         if (x.velocity && (x.velocity->x!=y.velocity->x || x.velocity->y!=y.velocity->y)) return false;
     }
+    if (a.history.size()!=b.history.size()) return false;
+    for (std::size_t i=0;i<a.history.size();++i) {
+        const auto& x=a.history[i];const auto& y=b.history[i];
+        if (!Same({x.header,x.objects,{}},{y.header,y.objects,{}})) return false;
+        const auto& xp=x.ego_pose;const auto& yp=y.ego_pose;
+        const auto& xt=xp.T_reference_from_ego;const auto& yt=yp.T_reference_from_ego;
+        if (xp.timestamp_ns!=yp.timestamp_ns || xp.reference_frame_id!=yp.reference_frame_id ||
+            xt.translation.x!=yt.translation.x || xt.translation.y!=yt.translation.y || xt.translation.z!=yt.translation.z ||
+            xt.rotation.w!=yt.rotation.w || xt.rotation.x!=yt.rotation.x || xt.rotation.y!=yt.rotation.y || xt.rotation.z!=yt.rotation.z) return false;
+    }
     return true;
 }
 // Deliberately invalid local assets exercise real deserialization failure.
@@ -59,14 +69,12 @@ struct InvalidModel {
         Check(std::filesystem::create_directory(directory),"create isolated invalid model fixture");
     }
     ~InvalidModel() {std::error_code ignored;std::filesystem::remove_all(directory,ignored);}
-    std::string Write() const {
+    GRAEModelConfig Write() const {
         {std::ofstream engine(directory/"bad.engine",std::ios::binary);engine<<std::string(64,'x');Check(engine.good(),"write invalid engine");}
-        std::ofstream model(directory/"model.yaml");
-        model<<"schema_version: 1\nkind: grae_3dmot\nspatial_engine: bad.engine\ntemporal_engine: bad.engine\n"
-               "profiles:\n  N: {min: 1, opt: 64, max: 128}\n  M: {min: 1, opt: 48, max: 256}\n"
-               "feature_dimension: 128\nclasses: [car, pedestrian, bicycle, bus, motorcycle, trailer, truck]\n";
-        Check(model.good(),"write invalid engine model config");
-        return (directory/"model.yaml").string();
+        GRAEModelConfig model;
+        model.spatial_engine_path=(directory/"bad.engine").string();
+        model.temporal_engine_path=model.spatial_engine_path;
+        return model;
     }
 };
 void FactoryTest(const GRAETrackerConfig& config,std::unique_ptr<ITracker>& tracker) {
@@ -86,10 +94,16 @@ void FactoryTest(const GRAETrackerConfig& config,std::unique_ptr<ITracker>& trac
     Check(CreateGRAETracker(bad,tracker).code==ErrorCode::InvalidConfig && tracker.get()==original,"invalid device preserves instance");
     bad=config;bad.ego_frame_id.clear();
     Check(CreateGRAETracker(bad,tracker).code==ErrorCode::InvalidConfig && tracker.get()==original,"invalid Ego config preserves instance");
-    bad=config;bad.model_config_path+=".missing";
+    bad=config;bad.model.spatial_engine_path+=".missing";
     Check(!CreateGRAETracker(bad,tracker).ok() && tracker.get()==original,"model loading failure preserves instance");
+    bad=config;bad.history.duration_sec=-1;
+    Check(CreateGRAETracker(bad,tracker).code==ErrorCode::InvalidConfig && tracker.get()==original,"invalid typed history preserves instance");
+    bad=config;bad.association.distance_scale_m=0;
+    Check(CreateGRAETracker(bad,tracker).code==ErrorCode::InvalidConfig && tracker.get()==original,"invalid typed association preserves instance");
+    bad=config;bad.lifecycle.max_missed_frames=0;
+    Check(CreateGRAETracker(bad,tracker).code==ErrorCode::InvalidConfig && tracker.get()==original,"invalid typed lifecycle preserves instance");
     InvalidModel invalid;
-    bad=config;bad.model_config_path=invalid.Write();
+    bad=config;bad.model=invalid.Write();
     Check(CreateGRAETracker(bad,tracker).code==ErrorCode::ModelLoadFailed && tracker.get()==original,"engine deserialization failure preserves instance");
     Check(&tracker->object_classes()==classes && &tracker->supported_class_ids()==supported && classes->size()==4,"class reference lifetime");
     std::cout<<"PASS true factory, configuration/loading errors preserve instance, cached business classes\n";
@@ -108,6 +122,9 @@ void ContinuousTest(ITracker& tracker) {
     Check(out.objects.size()==1 && out.objects[0].track_id==1 && out.objects[0].velocity,"continuous ID/estimated velocity");
     Near(out.objects[0].box.center.x,0);Near(out.objects[0].box.center.y,.5);Near(out.objects[0].box.yaw,-half_pi);
     Near(out.objects[0].velocity->x,0);Near(out.objects[0].velocity->y,-.5);
+    Check(out.history.size()==1 && out.history[0].header.timestamp_ns==kTime &&
+          out.history[0].ego_pose.timestamp_ns==kTime && out.history[0].objects[0].track_id==1,
+          "full original Ego history snapshot");
     const auto saved=out;
     Check(tracker.Update({c.header,{moved}},c,out).code==ErrorCode::InvalidArgument && Same(out,saved),"non-increasing time preserves output/state");
     auto invalid=Context(kTime+2000000000,12);invalid.ego_pose.reset();
@@ -232,6 +249,7 @@ int main(int argc,char** argv) {
             std::cout<<"SKIP: CUDA GPU unavailable\n";return 77;
         }
         Check(cuda_status==cudaSuccess,"CUDA device enumeration failed");
+        config.history={};config.association={};config.lifecycle={}; // deterministic fixture parameters
         config.ego_frame_id="vehicle";
         config.class_mapping.reset(); // use independent deterministic test fixtures
         config.object_classes={{7,"truck"},{-1,"car"},{9,"barrier"},{100,"pedestrian"}};

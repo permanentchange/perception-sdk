@@ -14,10 +14,10 @@
 | bevfusion_det | visualize_bevfusion_det.py | 保存检测结果 → BEV PNG/HTML/MP4，不执行推理 |
 | grae_3dmot | benchmark_grae_3dmot.py | 已有检测 + Recording 位姿，或外部 replay/构造输入 → Update |
 | grae_3dmot | visualize_grae_3dmot.py | 保存跟踪结果 → 公共轨迹、速度、历史轨迹和视频 |
-| centerpoint_grae | benchmark_centerpoint_grae.py / visualize_centerpoint_grae.py | 原始 Ego PCD → Infer → Update；离线绘图 |
-| bevfusion_det_grae | benchmark_bevfusion_det_grae.py / visualize_bevfusion_det_grae.py | --runtime + --nus-root → Infer → Update；离线绘图 |
+| centerpoint_grae | benchmark_centerpoint_grae.py / visualize_centerpoint_grae.py | 原始 Ego PCD → ICenterPointGRAETracker::Infer；离线绘图 |
+| bevfusion_det_grae | benchmark_bevfusion_det_grae.py / visualize_bevfusion_det_grae.py | --runtime + --nus-root → IBEVFusionDetGRAETracker::Infer；离线绘图 |
 
-不需要单独准备传感器文件。Recording 入口针对本地纳秒元数据及 PCD/JPEG/PNG，不是官方 nuScenes 输入。模型转换或 Engine 构建仍需事先完成；GRAE 的模型配置与绑定业务类别的部署 YAML 分开。相机标定及图像预处理来自已确认的 runtime，不由文件名猜测。
+不需要单独准备传感器文件。Recording 入口针对本地纳秒元数据及 PCD/JPEG/PNG，不是官方 nuScenes 输入。模型转换或 Engine 构建仍需事先完成；GRAE 使用单文件部署 YAML，包含 model、业务类别绑定及算法参数。相机标定及图像预处理来自已确认的 runtime，不由文件名猜测。
 
 用法见 [检测 Benchmark](../docs/BENCHMARK.md)、[BEVFusionDet](../docs/BEVFUSION_DET.md)、[CenterPoint](../docs/CENTERPOINT_VOXEL.md) 和 [检测跟踪](../docs/DETECTION_TRACKING.md)。Python 统一用 --demo 选择执行文件；visualize 仅消费保存结果，--mp4/--rate 控制视频。
 
@@ -53,3 +53,5 @@
 | tensorrt_model.py / trt_toolkit/ | 通用 Engine 构建、检查和验证，见 [TensorRT 工具](../docs/TENSORRT_TOOLS.md) |
 
 辅助模块不是独立用户入口。Python CLI 可通过 --help 查看参数。
+
+检测＋跟踪＋预测提供 `centerpoint_grae_cv_predictor_demo`、`bevfusion_det_grae_cv_predictor_demo`，通过公开整体接口执行。对应工具位于 `tools/centerpoint_grae_cv_predictor/`、`tools/bevfusion_det_grae_cv_predictor/`；支持独立 `--predictor-config`、历史实线/未来虚线及 MP4 `--rate`。配置、调用与 CPU 独立预测见 [CVPredictor](../docs/CV_PREDICTOR.md)。

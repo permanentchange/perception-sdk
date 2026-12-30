@@ -44,8 +44,8 @@ void CheckHistory(const Pipeline& pipeline,const Sample& sample,const GRAETracke
         Check(plan.input.features.history.tracked_feature.values[j*128+k]==states[j].snapshot.motion_feature[k],"Historical Feature not passed into next TRT input");
 }
 } // namespace
-void ProbeTracking(const std::string& model,int device) {
-    GRAETrackerConfig config;config.model_config_path=model;config.device_id=device;
+void ProbeTracking(const GRAEModelConfig& model,int device) {
+    GRAETrackerConfig config;config.model=model;config.device_id=device;
     config.object_classes={{42,"car"},{7,"truck"},{99,"barrier"}};
     std::unique_ptr<Pipeline> pipeline;Ok(Pipeline::Create(config,pipeline));
     TrackingFrame out;

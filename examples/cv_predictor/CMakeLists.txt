@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(CVPredictorConsumer LANGUAGES CXX)
+find_package(Perception 0.4.0 EXACT CONFIG REQUIRED COMPONENTS CVPredictor)
+add_executable(cv_predictor_consumer main.cpp)
+target_compile_features(cv_predictor_consumer PRIVATE cxx_std_17)
+target_link_libraries(cv_predictor_consumer PRIVATE Perception::perception)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Benchmark real BEVFusionDet -> GRAE using prepared sensors and Recording poses."""
+"""Benchmark the BEVFusionDetGRAETracker SDK with Recording sensors and poses."""
 from pathlib import Path
 import sys
 import yaml

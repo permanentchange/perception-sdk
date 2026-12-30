@@ -1,5 +1,6 @@
 #include <perception/bevfusion.hpp>
 #include <perception/grae_3dmot.hpp>
+#include "common/tracking_history.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -175,7 +176,7 @@ private:
 
 class MockTracker final : public ITracker {
 public:
-    explicit MockTracker(GRAETrackerConfig config) : config_(std::move(config)) {
+    explicit MockTracker(GRAETrackerConfig config) : config_(std::move(config)), history_(config_.history.duration_sec) {
         for (const auto& c : config_.object_classes)
             if (c.name == "car" || c.name == "pedestrian") supported_.push_back(c.id);
     }
@@ -214,12 +215,14 @@ public:
                 }
                 next.objects.push_back({id,d.box,d.class_id,d.score,d.velocity});
             }
+            auto history=history_.Prepare(next,*context.ego_pose);
             auto previous = next.objects;
             auto reference = context.ego_pose->reference_frame_id;
             // Commit only after every potentially allocating operation succeeds.
             static_assert(std::is_nothrow_move_assignable_v<decltype(previous_)>);
             static_assert(std::is_nothrow_move_assignable_v<decltype(reference_)>);
             static_assert(std::is_nothrow_move_assignable_v<TrackingResult>);
+            history_.Commit(history);
             previous_ = std::move(previous); reference_ = std::move(reference);
             next_id_ = next_id; last_time_ = h.timestamp_ns;
             result = std::move(next);
@@ -227,7 +230,7 @@ public:
         });
     }
     Status Reset() override {
-        previous_.clear(); reference_.clear(); last_time_.reset(); next_id_=1; failed_=false; return {};
+        history_.Reset(); previous_.clear(); reference_.clear(); last_time_.reset(); next_id_=1; failed_=false; return {};
     }
     const ClassTable& object_classes() const noexcept override { return config_.object_classes; }
     const std::vector<std::int32_t>& supported_class_ids() const noexcept override { return supported_; }
@@ -235,6 +238,7 @@ private:
     GRAETrackerConfig config_;
     std::vector<std::int32_t> supported_;
     std::vector<TrackedObject> previous_;
+    detail::TrackingHistory history_;
     std::optional<std::int64_t> last_time_;
     std::string reference_;
     std::uint64_t next_id_{1};
@@ -262,9 +266,19 @@ Status CreateBEVFusion(const BEVFusionConfig& c, std::unique_ptr<IBEVFusion>& in
 }
 Status CreateGRAETracker(const GRAETrackerConfig& c, std::unique_ptr<ITracker>& instance) {
     return guard([&]() -> Status {
-        if (c.model_config_path != "mock://grae_3dmot" || c.device_id < 0 || c.ego_frame_id.empty() || !classes_ok(c.object_classes))
+        if (c.model.spatial_engine_path != "mock://grae_3dmot" || c.model.temporal_engine_path != "mock://grae_3dmot" || c.device_id < 0 || c.ego_frame_id.empty() || !classes_ok(c.object_classes))
             return config_error("TEST-ONLY mock requires mock://grae_3dmot and valid class table");
         if (c.class_mapping) return unsupported("TEST-ONLY mock does not implement GRAE class_mapping");
+        const GRAETrackerConfig defaults;
+        const auto& a=c.association;const auto& d=defaults.association;
+        const auto& l=c.lifecycle;const auto& e=defaults.lifecycle;
+        if (!detail::ValidHistoryDuration(c.history.duration_sec)) return config_error("Invalid history.duration_sec");
+        if (a.high_score_threshold!=d.high_score_threshold ||
+            a.high_score_cost_limit!=d.high_score_cost_limit || a.low_score_cost_limit!=d.low_score_cost_limit ||
+            a.neural_affinity_weight!=d.neural_affinity_weight || a.distance_scale_m!=d.distance_scale_m ||
+            l.new_track_score_threshold!=e.new_track_score_threshold || l.max_missed_frames!=e.max_missed_frames ||
+            l.prediction_output_frames!=e.prediction_output_frames || l.predicted_score_scale!=e.predicted_score_scale)
+            return {ErrorCode::NotSupported,"TEST-ONLY mock does not implement GRAE algorithm parameters"};
         auto next = std::make_unique<MockTracker>(c);
         if (next->supported_class_ids().empty()) return config_error("no supported mock class");
         instance = std::move(next); return {};

@@ -19,7 +19,7 @@ inline BEVFusionConfig fusion_config() {
     return c;
 }
 inline GRAETrackerConfig tracker_config(const ClassTable& classes) {
-    GRAETrackerConfig c; c.model_config_path="mock://grae_3dmot"; c.object_classes=classes; return c;
+    GRAETrackerConfig c; c.model.spatial_engine_path="mock://grae_3dmot"; c.model.temporal_engine_path="mock://grae_3dmot"; c.object_classes=classes; return c;
 }
 struct Input {
     std::array<float,3> point{{5,0,0}};

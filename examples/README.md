@@ -25,8 +25,8 @@
 | [bevfusion_det](bevfusion_det/main.cpp) | 离线 batch/benchmark/单帧 Demo | 离线测试、性能测量，不是最小应用 API |
 | [centerpoint_voxel](centerpoint_voxel/main.cpp) | 真实模型输入验证、PCD batch、benchmark | 离线诊断、性能测量 |
 | [grae_3dmot](grae_3dmot/README.md) | 共享 SDK 的文件输入跟踪 Demo，支持 batch/benchmark | 重放已有检测与实际 EgoPose，不读取后端私有状态 |
-| [centerpoint_grae](../docs/DETECTION_TRACKING.md) | 真实 PCD 序列 → CenterPoint → 正式 GRAETracker → JSONL | 公共接口组合；位姿缺失时必须显式启用静止模式 |
-| [bevfusion_det_grae](../docs/DETECTION_TRACKING.md) | 原始 PCD、图像和实测位姿，真实 Infer → Update | LiDAR+Camera 连续跟踪；不直接调用私有 Pipeline |
+| [centerpoint_grae](../docs/DETECTION_TRACKING.md) | 真实 PCD 序列 → ICenterPointGRAETracker::Infer → JSONL | 一个 SDK 组合实例；应用负责序列和输入 |
+| [bevfusion_det_grae](../docs/DETECTION_TRACKING.md) | 原始 PCD、图像和实测位姿 → IBEVFusionDetGRAETracker::Infer | LiDAR+Camera 连续跟踪；一个 SDK 组合实例 |
 | [consumer](consumer/CMakeLists.txt) | 安装包/Mock/no-backend 合约检测，按已安装包的 GRAE 能力选择工厂断言 | CMake 包验证，不是传感器接入样例 |
 | [mock_demo.cpp](mock_demo.cpp) / [mock_fixture.hpp](mock_fixture.hpp) | **测试专用 Mock**；输出合成结果 | 不能作为真实 BEVFusionDet 或 OCC/Tracker 后端例证 |
 | [result_json.hpp](result_json.hpp) | 轻量 Quote / Detection JSON 输出；不依赖 Profiling/CUDA | Benchmark、Batch、组合示例共用 |
@@ -70,3 +70,5 @@ if (status.ok())
 - **实例生命周期：** 启动时加载配置并创建一次检测器；同一实例逐帧串行 `Infer`，输入在调用期间保持有效且不可变。失败不允许发布本次结果；`InvalidState` 需重新创建实例，`DeviceLost` 交由宿主恢复。
 
 SDK 公开类型的准确声明见 [API_SPEC](../docs/API_SPEC.md) 和 [DATA_SPEC](../docs/DATA_SPEC.md)。模型输入差异请分别参看 [BEVFusionDet](../docs/BEVFUSION_DET.md) 与 [CenterPointVoxel](../docs/CENTERPOINT_VOXEL.md)。
+
+检测＋跟踪＋预测提供 `centerpoint_grae_cv_predictor_demo`、`bevfusion_det_grae_cv_predictor_demo`，通过公开整体接口执行。对应工具位于 `tools/centerpoint_grae_cv_predictor/`、`tools/bevfusion_det_grae_cv_predictor/`；支持独立 `--predictor-config`、历史实线/未来虚线及 MP4 `--rate`。配置、调用与 CPU 独立预测见 [CVPredictor](../docs/CV_PREDICTOR.md)。

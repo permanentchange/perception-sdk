@@ -172,7 +172,8 @@ def video_timeline(rows, source_rows, rate):
     return durations
 
 
-def draw_frame(points, row, classes, histories, range_m, size, show_detections, threshold, target):
+def draw_frame(points, row, classes, histories, range_m, size, show_detections, threshold, target,
+               joint=False):
     scale, center = size / (2 * range_m), size / 2
 
     def pixel(x, y):
@@ -212,6 +213,12 @@ def draw_frame(points, row, classes, histories, range_m, size, show_detections, 
     if show_detections:
         for item in row["detections"]:
             box(item, (115, 115, 115), 1, "")
+    for tid, history in histories.items():
+        if len(history) >= 2:
+            ego_points = transform(np.array([point for _, point in history]), row["ego_pose"], inverse=True)
+            color = COLORS[(tid-1) % len(COLORS)]
+            draw.line([pixel(point[0], point[1]) for point in ego_points], fill=color, width=2)
+    predictions = {item["track_id"]: item["points"] for item in row.get("predictions", [])}
     displayed = 0
     for item in row["tracks"]:
         if item["score"] < threshold:
@@ -219,10 +226,12 @@ def draw_frame(points, row, classes, histories, range_m, size, show_detections, 
         displayed += 1
         tid = item["track_id"]
         color = COLORS[(tid-1) % len(COLORS)]
-        history = histories.get(tid, ())
-        if len(history) >= 2:
-            ego_points = transform(np.array([point for _, point in history]), row["ego_pose"], inverse=True)
-            draw.line([pixel(point[0], point[1]) for point in ego_points], fill=color, width=2)
+        # Futures are in the current fixed Ego basis. Alternate sampled
+        # segments give a bounded dashed path even for extreme velocities.
+        future = [item["box"][:3]] + [point["position"] for point in predictions.get(tid, ())]
+        for index, (a, b) in enumerate(zip(future, future[1:])):
+            if index % 2 == 0:
+                draw.line([pixel(a[0], a[1]), pixel(b[0], b[1])], fill=color, width=2)
         label = f"ID {tid} {classes.get(item['class_id'], str(item['class_id']))} {item['score']:.2f}"
         if item.get("velocity") is not None:
             vx, vy = item["velocity"]
@@ -233,7 +242,8 @@ def draw_frame(points, row, classes, histories, range_m, size, show_detections, 
     result = Image.new("RGB", (size, size+48), (22, 22, 22))
     result.paste(image, (0, 48))
     caption = ImageDraw.Draw(result)
-    caption.text((10, 6), f"{row['frame']} | {displayed} tracks | Update {row['update_ms']:.2f} ms", fill="white")
+    label, elapsed = ("Pipeline", row["pipeline_ms"]) if joint else ("Update", row["update_ms"])
+    caption.text((10, 6), f"{row['frame']} | {displayed} tracks | {label} {elapsed:.2f} ms", fill="white")
     caption.text((10, 26), f"Ego FLU | +X forward/up | +Y left | range +/-{range_m:g} m | trails in fixed reference",
                  fill=(180, 180, 180))
     result.save(target)
@@ -246,7 +256,7 @@ def main(algorithm, argv=None):
     parser.add_argument("--frame", action="append", help="Select an exact saved frame ID; repeatable")
     parser.add_argument("--range-m", type=float, default=20.)
     parser.add_argument("--image-size", type=int, default=1200)
-    parser.add_argument("--trail-seconds", type=float, default=2., help="History duration in seconds; 0 disables")
+    parser.add_argument("--trail-seconds", type=float, default=6., help="Display history limit; bounded by saved SDK history; 0 disables")
     parser.add_argument("--score-threshold", type=float, default=0., help="Display filter only; default: 0")
     parser.add_argument("--show-detections", action="store_true", help="Overlay original detections in gray")
     parser.add_argument("--mp4", action="store_true")
@@ -268,7 +278,9 @@ def main(algorithm, argv=None):
     if not records or records[0].get("execution") != "shared_sdk":
         raise ValueError("Expected shared-SDK tracking benchmark metadata")
     expected_algorithm = {"grae_3dmot": "GRAE3DMOT", "centerpoint_grae": "CenterPointGRAE",
-                          "bevfusion_det_grae": "BEVFusionDetGRAE"}[algorithm]
+                          "bevfusion_det_grae": "BEVFusionDetGRAE",
+                          "centerpoint_grae_cv_predictor": "CenterPointGRAECVPredictor",
+                          "bevfusion_det_grae_cv_predictor": "BEVFusionDetGRAECVPredictor"}[algorithm]
     if records[0].get("algorithm") != expected_algorithm:
         raise ValueError(f"Expected {expected_algorithm} benchmark")
     classes = class_table(records[0]["detector_classes"])
@@ -317,6 +329,20 @@ def main(algorithm, argv=None):
         if stamp <= previous or (reference is not None and ref != reference):
             raise ValueError("Tracking visualization requires one increasing reference sequence")
         previous, reference = stamp, ref
+        # New recordings use the SDK's complete snapshots. Older recordings
+        # retain the original visualization-only accumulation as a fallback.
+        if "history" in row:
+            histories = {}
+            for snapshot in row["history"]:
+                past = integer(snapshot["timestamp_ns"])
+                if past >= stamp or stamp-past > trail_ns:
+                    continue
+                if snapshot["ego_pose"]["reference_frame_id"] != ref:
+                    raise ValueError("Historical snapshot reference differs")
+                for item in snapshot["tracks"]:
+                    validate_object(item)
+                    center = transform(np.asarray([item["box"][:3]], dtype=float), snapshot["ego_pose"])[0]
+                    histories.setdefault(item["track_id"], deque()).append((past, center))
         for item in row["tracks"]:
             validate_object(item)
             tid = integer(item["track_id"], 1, 2**64-1, "track ID")
@@ -347,7 +373,8 @@ def main(algorithm, argv=None):
             points = transform(points, {"translation": pose[:3], "rotation": pose[3:]})
         filename = frame_image_name(len(filenames), row["frame"])
         draw_frame(points, row, classes, histories, args.range_m, args.image_size,
-                   args.show_detections, args.score_threshold, output / filename)
+                   args.show_detections, args.score_threshold, output / filename,
+                   joint=algorithm != "grae_3dmot")
         filenames.append(filename)
         title = f"{row['frame']} | {row['track_count']} tracks"
         gallery.append(f'<figure><a href="{filename}"><img loading="lazy" src="{filename}" '

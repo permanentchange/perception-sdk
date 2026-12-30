@@ -28,7 +28,7 @@ jobs:
           ctest --output-on-failure
       - name: No-backend isolation and independent installed consumers
         run: |
-          cmake -S . -B build-empty -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
+          cmake -S . -B build-empty -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
           cmake --build build-empty -j2
           for test in bevfusion_det_contract bevfusion_det_ops bevfusion_det_reference bevfusion_det_v2 prepared_frame grae_config grae_features grae_tracking tracking_example_support; do
             ctest --test-dir build-empty -N | grep -E ": $test$"
@@ -127,7 +127,7 @@ jobs:
       - name: Production no-backend build has no developer targets or dependencies
         run: |
           cmake -S . -B build-production -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF \
-            -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF \
+            -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF \
             -DBUILD_TESTING=OFF -DPERCEPTION_BUILD_EXAMPLES=OFF \
             -DPERCEPTION_STRICT_WARNINGS=ON -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} \
             -DCMAKE_DISABLE_FIND_PACKAGE_Python3=ON -DCMAKE_DISABLE_FIND_PACKAGE_JPEG=ON \
@@ -135,7 +135,7 @@ jobs:
           cmake --build build-production -j2
           cmake --install build-production --prefix "$PWD/install-production"
           ./install-production/bin/perception-sdk-version --version
-      - name: Version metadata and rejection of CPU-only DEB builds
+      - name: Version metadata and rejection of Mock/no-backend DEB builds
         run: |
           for kind in mock empty; do
             "./install-$kind/bin/perception-sdk-version" --version
@@ -145,11 +145,34 @@ jobs:
             if [[ "$kind" == mock ]]; then
               options=(-DPERCEPTION_BUILD_MOCK=ON)
             else
-              options=(-DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF)
+              options=(-DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF)
             fi
             if cmake -S . -B "build-deb-reject-$kind" -DPERCEPTION_ENABLE_DEB=ON "${options[@]}" > "deb-reject-$kind.log" 2>&1; then
               cat "deb-reject-$kind.log"
               exit 1
             fi
             grep 'DEB packaging requires at least one real backend' "deb-reject-$kind.log"
+          done
+
+      - name: Independent real CPU CV predictor and installed consumer
+        run: |
+          cmake -S . -B build-cv -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} \
+            -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF \
+            -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=ON \
+            -DBUILD_TESTING=ON -DPERCEPTION_BUILD_EXAMPLES=OFF -DPERCEPTION_STRICT_WARNINGS=ON \
+            -DCMAKE_DISABLE_FIND_PACKAGE_CUDAToolkit=ON -DCMAKE_DISABLE_FIND_PACKAGE_Protobuf=ON
+          cmake --build build-cv -j2
+          ctest --test-dir build-cv --output-on-failure
+          cmake --install build-cv --prefix "$PWD/install-cv"
+          cmake -S examples/cv_predictor -B build-cv-consumer -DCMAKE_PREFIX_PATH="$PWD/install-cv"
+          cmake --build build-cv-consumer -j2
+          ./build-cv-consumer/cv_predictor_consumer
+          if readelf -d install-cv/lib/libperception.so | grep -E 'NEEDED.*(cuda|nvinfer|spconv|protobuf)'; then
+            exit 1
+          fi
+          for kind in mock empty; do
+            if cmake -S examples/cv_predictor -B "build-cv-reject-$kind" \
+              -DCMAKE_PREFIX_PATH="$PWD/install-$kind" -DPERCEPTION_ACCEPT_MOCK=ON; then
+              exit 1
+            fi
           done

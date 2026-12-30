@@ -8,13 +8,14 @@
 
 namespace perception::grae {
 Status Associate(const GeometryFrame& detections,const std::vector<TrackSnapshot>& tracks,
-                 const Tensor& logits,Association& output) {
+                 const Tensor& logits,Association& output,const GRAEAssociationConfig& config) {
     AssociationWorkspace workspace;
-    return Associate(detections,tracks,logits,output,workspace);
+    return Associate(detections,tracks,logits,output,workspace,config);
 }
 Status Associate(const GeometryFrame& detections,const std::vector<TrackSnapshot>& tracks,
-                 const Tensor& logits,Association& output,AssociationWorkspace& workspace) {
+                 const Tensor& logits,Association& output,AssociationWorkspace& workspace,const GRAEAssociationConfig& config) {
     try {
+        CheckAssociation(config);
         const auto n=detections.objects.size(),m=tracks.size();
         Require(n<=kMaxDetections && m<=kMaxTracks && logits.shape.size()==2 &&
                 logits.shape[0]==static_cast<std::int64_t>(n) && logits.shape[1]==static_cast<std::int64_t>(m) && logits.values.size()==n*m,
@@ -44,7 +45,8 @@ Status Associate(const GeometryFrame& detections,const std::vector<TrackSnapshot
                 const double z=std::exp(-std::abs(x));
                 const double neural=x>=0 ? 1/(1+z) : z/(1+z);
                 const auto& a=detection.center;const auto& b=track.center;
-                affinity[pair]=0.5*neural+0.5*std::exp(-std::hypot(a.x-b.x,a.y-b.y));
+                affinity[pair]=config.neural_affinity_weight*neural+(1-config.neural_affinity_weight)*
+                    std::exp(-std::hypot(a.x-b.x,a.y-b.y)/config.distance_scale_m);
             }
         }
         auto& next=workspace.candidate;
@@ -59,14 +61,14 @@ Status Associate(const GeometryFrame& detections,const std::vector<TrackSnapshot
         for (int stage=0;stage<2;++stage) {
             if (available.empty()) break;
             group.clear();
-            for (std::size_t i=0;i<n;++i) if ((detections.objects[i].score>0.24f)==(stage==0)) group.push_back(i);
+            for (std::size_t i=0;i<n;++i) if ((detections.objects[i].score>config.high_score_threshold)==(stage==0)) group.push_back(i);
             if (group.empty()) continue;
             costs.resize(group.size()*available.size());
             std::size_t index=0;
             for (auto i:group) for (auto j:available)
                 costs[index++]=detections.objects[i].model_class_index==tracks[j].predicted.model_class_index ?
                                1-affinity[i*m+j] : inf;
-            auto status=SolveAssignment(costs,group.size(),available.size(),stage==0 ? 0.9 : 0.8,assignment,workspace.solver);
+            auto status=SolveAssignment(costs,group.size(),available.size(),stage==0 ? config.high_score_cost_limit : config.low_score_cost_limit,assignment,workspace.solver);
             if (!status.ok()) return status;
             for (std::size_t i=0;i<group.size();++i) if (assignment.row_to_column[i]>=0) {
                 const auto row=group[i],column=available[assignment.row_to_column[i]];

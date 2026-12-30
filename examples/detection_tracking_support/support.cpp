@@ -7,6 +7,7 @@
 #include <cmath>
 #include <iostream>
 #include <set>
+#include <type_traits>
 
 namespace tracking_example {
 namespace fs=std::filesystem;
@@ -75,6 +76,7 @@ Options ParseOptions(int argc,char** argv,bool centerpoint,int start) {
         else if (arg=="--profile") result.profile=true;
         else if (arg=="--warmup" && i+1<argc) result.warmup=perception::example::BenchmarkCount(argv[++i],0);
         else if (arg=="--iterations" && i+1<argc) result.iterations=perception::example::BenchmarkCount(argv[++i],1);
+        else if (arg=="--predictor-config" && i+1<argc) result.predictor_config=argv[++i];
         else if (arg=="--score-threshold" && i+1<argc) {
             const std::string text=argv[++i];std::size_t used=0;
             const float value=std::stof(text,&used);
@@ -85,22 +87,11 @@ Options ParseOptions(int argc,char** argv,bool centerpoint,int start) {
     Check(result.benchmark || result.warmup==0,"Batch does not discard warmup frames");
     return result;
 }
-Measurement MeasureCalls(ITracker& tracker,const FrameContext& context,DetectionResult& detections,
-                         TrackingResult& tracks,bool profile,
-                         const std::function<Status(DetectionResult&)>& infer) {
+Measurement MeasureCalls(ITracker& tracker,const FrameContext& context,const DetectionResult& detections,
+                         TrackingResult& tracks,bool profile) {
     using namespace perception::example;
     Measurement result;
     const auto pipeline=BenchmarkClock::now();
-    if (infer) {
-        const auto begin=BenchmarkClock::now();
-        const auto status=infer(detections);result.infer_ms=Elapsed(begin);
-        Require(status,"Infer");
-        if (profile) {
-            result.detector_profile=GetLastInferenceProfile();
-            Check(result.detector_profile.success && result.detector_profile.complete && !result.detector_profile.algorithm.empty(),
-                  "Incomplete detector profile");
-        }
-    }
     CheckHeader(detections.header,context.header);
     const auto begin=BenchmarkClock::now();
     const auto status=tracker.Update(detections,context,tracks);result.update_ms=Elapsed(begin);
@@ -113,6 +104,44 @@ Measurement MeasureCalls(ITracker& tracker,const FrameContext& context,Detection
               "Incomplete tracker profile");
     }
     return result;
+}
+template<class Result> Measurement MeasureCompositionImpl(const FrameContext& context,Result& output,bool profile,
+                               const char* profile_algorithm,
+                               const std::function<Status(Result&)>& infer) {
+    using namespace perception::example;
+    Measurement result;result.composite=true;
+    const auto begin=BenchmarkClock::now();
+    const auto status=infer(output);result.pipeline_ms=Elapsed(begin);
+    Require(status,"Composite Infer");
+    CheckHeader(output.detection.header,context.header);CheckHeader(output.tracking.header,context.header);
+    if (profile) {
+        const auto combined=GetLastInferenceProfile();
+        Check(combined.algorithm==profile_algorithm && combined.success && combined.complete,"Incomplete composition profile");
+        auto extract=[&](const std::string& prefix,InferenceProfile& target,double& call_ms) {
+            target.algorithm=prefix;target.success=true;bool call=false,wall=false;
+            for (const auto& stage:combined.stages) {
+                if (stage.name.compare(0,prefix.size(),prefix)!=0) continue;
+                const auto name=stage.name.substr(prefix.size());
+                if (name=="call" && stage.timer=="cpu") {call_ms=stage.elapsed_ms;call=true;}
+                else if (name=="profile_wall" && stage.timer=="cpu") {target.wall_ms=stage.elapsed_ms;wall=true;}
+                else target.stages.push_back({name,stage.timer,stage.elapsed_ms});
+            }
+            Check(call && wall && !target.stages.empty(),"Missing component profile");
+        };
+        extract("detector.",result.detector_profile,result.infer_ms);
+        extract("tracker.",result.tracker_profile,result.update_ms);
+        if constexpr (std::is_same_v<Result,DetectionTrackingPredictionResult>)
+            extract("predictor.",result.predictor_profile,result.predict_ms);
+    }
+    return result;
+}
+Measurement MeasureComposition(const FrameContext& c,DetectionTrackingResult& r,bool p,const char* name,
+                               const std::function<Status(DetectionTrackingResult&)>& infer) {
+    return MeasureCompositionImpl(c,r,p,name,infer);
+}
+Measurement MeasureComposition(const FrameContext& c,DetectionTrackingPredictionResult& r,bool p,const char* name,
+                               const std::function<Status(DetectionTrackingPredictionResult&)>& infer) {
+    return MeasureCompositionImpl(c,r,p,name,infer);
 }
 std::vector<Sequence> LoadSequences(const fs::path& path,const std::string& ego,bool centerpoint,bool static_ego) {
     const auto root=YAML::LoadFile(path.string());Keys(root,{"sequences"});
@@ -176,21 +205,26 @@ void Jsonl::Metadata(const std::string& backend,const ClassTable& classes,const 
     out_<<"],\"unsupported_classes\":";Classes(out_,classes,supported,true);
     if (info) {
         out_<<",\"algorithm\":"<<Quote(info->algorithm)<<",\"execution\":\"shared_sdk\",\"mode\":"
-            <<Quote(options.benchmark?"benchmark":"batch")<<",\"profile\":"<<(options.profile?"true":"false")
-            <<",\"detector_initialization_ms\":"<<info->detector_initialization_ms
-            <<",\"tracker_initialization_ms\":"<<info->tracker_initialization_ms
-            <<",\"initialization_ms\":"<<info->detector_initialization_ms+info->tracker_initialization_ms
-            <<",\"warmup\":"<<info->warmup<<",\"iterations\":"<<info->iterations
+            <<Quote(options.benchmark?"benchmark":"batch")<<",\"profile\":"<<(options.profile?"true":"false");
+        if (!info->composite_api.empty()) {
+            out_<<",\"schema_version\":3,\"composite_api\":"<<Quote(info->composite_api)
+                <<",\"initialization_ms\":"<<info->initialization_ms;
+        } else {
+            out_<<",\"tracker_initialization_ms\":"<<info->tracker_initialization_ms
+                <<",\"initialization_ms\":"<<info->tracker_initialization_ms;
+        }
+        out_<<",\"warmup\":"<<info->warmup<<",\"iterations\":"<<info->iterations
             <<",\"sdk_build\":"<<Quote(GetBuildInfo())<<",\"gpu\":";
         perception::example::WriteGpu(out_,info->device);
     }
+    if (!options.predictor_config.empty()) out_<<",\"predictor_config\":"<<Quote(options.predictor_config);
     out_<<"}\n";out_.flush();
     Check(out_.good(),"Failed to write tracking metadata");
     std::cerr<<"backend="<<backend<<" pose_source="<<(options.static_ego ? "STATIC EGO ASSUMPTION (not measured)" : "manifest")<<'\n';
     for (const auto& c:classes) std::cerr<<"class_id="<<c.id<<" name="<<c.name<<" supported="<<(std::find(supported.begin(),supported.end(),c.id)!=supported.end())<<'\n';
 }
 void Jsonl::Result(const Sequence& sequence,const Frame& frame,const DetectionResult& detections,const TrackingResult& tracks,bool static_ego,
-                   const Measurement* measurement,bool benchmark) {
+                   const Measurement* measurement,bool benchmark,const PredictionResult* prediction) {
     CheckHeader(detections.header,frame.context.header);CheckHeader(tracks.header,frame.context.header);
     for (const auto& d:detections.objects) ObjectValid(d);
     std::set<std::uint64_t> ids;
@@ -219,11 +253,56 @@ void Jsonl::Result(const Sequence& sequence,const Frame& frame,const DetectionRe
         out_<<'}';
     }
     out_<<']';
+    // Serialize SDK snapshots, including empty frames and IDs no longer current.
+    out_<<",\"history\":[";
+    for (std::size_t i=0;i<tracks.history.size();++i) {
+        if (i) out_<<',';
+        const auto& snapshot=tracks.history[i];const auto& pose=snapshot.ego_pose;
+        const auto& transform=pose.T_reference_from_ego;
+        out_<<"{\"timestamp_ns\":"<<snapshot.header.timestamp_ns
+            <<",\"sequence_id\":"<<snapshot.header.sequence_id<<",\"frame_id\":"<<Quote(snapshot.header.frame_id)
+            <<",\"ego_pose\":{\"timestamp_ns\":"<<pose.timestamp_ns
+            <<",\"reference_frame_id\":"<<Quote(pose.reference_frame_id)
+            <<",\"translation\":["<<transform.translation.x<<','<<transform.translation.y<<','<<transform.translation.z
+            <<"],\"rotation\":["<<transform.rotation.w<<','<<transform.rotation.x<<','<<transform.rotation.y<<','<<transform.rotation.z
+            <<"]},\"tracks\":[";
+        for (std::size_t j=0;j<snapshot.objects.size();++j) {
+            if (j) out_<<',';
+            const auto& object=snapshot.objects[j];const auto& b=object.box;
+            out_<<"{\"track_id\":"<<object.track_id<<",\"class_id\":"<<object.class_id<<",\"score\":"<<object.score
+                <<",\"box\":["<<b.center.x<<','<<b.center.y<<','<<b.center.z<<','<<b.length<<','<<b.width<<','<<b.height<<','<<b.yaw
+                <<"],\"velocity\":";
+            if (object.velocity) out_<<'['<<object.velocity->x<<','<<object.velocity->y<<']';else out_<<"null";
+            out_<<'}';
+        }
+        out_<<"]}";
+    }
+    out_<<']';
+    if (prediction) {
+        CheckHeader(prediction->header,h);
+        out_<<",\"predictions\":[";
+        for (std::size_t i=0;i<prediction->objects.size();++i) {
+            if (i) out_<<',';
+            const auto& object=prediction->objects[i];
+            out_<<"{\"track_id\":"<<object.track_id<<",\"points\":[";
+            for (std::size_t j=0;j<object.points.size();++j) {
+                if (j) out_<<',';
+                const auto& point=object.points[j];const auto& p=point.position;
+                out_<<"{\"timestamp_ns\":"<<point.timestamp_ns<<",\"position\":["<<p.x<<','<<p.y<<','<<p.z<<"]}";
+            }
+            out_<<"]}";
+        }
+        out_<<']';
+    }
     if (measurement) {
         const auto& m=*measurement;
         out_<<",\"frame\":"<<Quote(frame.id)<<",\"iteration\":"<<m.iteration
             <<",\"input_points\":"<<m.input_points<<",\"input_detections\":"<<detections.objects.size()
-            <<",\"infer_ms\":"<<m.infer_ms<<",\"update_ms\":"<<m.update_ms<<",\"pipeline_ms\":"<<m.pipeline_ms;
+            <<",\"pipeline_ms\":"<<m.pipeline_ms;
+        if (!m.composite || !m.tracker_profile.algorithm.empty()) out_<<",\"update_ms\":"<<m.update_ms;
+        if (m.composite && !m.detector_profile.algorithm.empty()) out_<<",\"infer_ms\":"<<m.infer_ms;
+        if (!m.predictor_profile.algorithm.empty()) out_<<",\"predict_ms\":"<<m.predict_ms
+            <<",\"predictor_profile_wall_ms\":"<<m.predictor_profile.wall_ms;
         if (!m.detector_profile.algorithm.empty()) out_<<",\"detector_profile_wall_ms\":"<<m.detector_profile.wall_ms;
         if (!m.tracker_profile.algorithm.empty()) out_<<",\"tracker_profile_wall_ms\":"<<m.tracker_profile.wall_ms;
         out_<<",\"stages\":[";bool first_stage=true;
@@ -235,7 +314,7 @@ void Jsonl::Result(const Sequence& sequence,const Frame& frame,const DetectionRe
                     <<",\"timer\":"<<Quote(stage.timer)<<",\"elapsed_ms\":"<<stage.elapsed_ms<<'}';
             }
         };
-        stages(m.detector_profile,"detector");stages(m.tracker_profile,"tracker");out_<<']';
+        stages(m.detector_profile,"detector");stages(m.tracker_profile,"tracker");stages(m.predictor_profile,"predictor");out_<<']';
     }
     out_<<"}\n";out_.flush();Check(out_.good(),"Failed to write tracking frame");
     std::cout<<"sequence="<<sequence.id<<" frame="<<frame.id<<" detections="<<detections.objects.size()<<" tracks="<<tracks.objects.size()<<'\n';

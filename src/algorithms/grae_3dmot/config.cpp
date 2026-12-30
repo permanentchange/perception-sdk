@@ -1,8 +1,10 @@
 #include "config.hpp"
 #include "geometry.hpp"
+#include "common/tracking_history.hpp"
 #include <yaml-cpp/yaml.h>
 #include <filesystem>
 #include <set>
+#include <utility>
 
 namespace perception::grae {
 namespace {
@@ -30,33 +32,25 @@ Profile ReadProfile(const YAML::Node& node, int capacity) {
     return p;
 }
 } // namespace
-Status LoadModel(const std::string& path, Model& output) {
+Status ValidateModel(const Model& model) {
     try {
-        const auto base = fs::absolute(path).parent_path();
-        const auto root = YAML::LoadFile(path);
-        Keys(root, {"schema_version", "kind", "spatial_engine", "temporal_engine", "profiles", "feature_dimension", "classes"});
-        Require(root["schema_version"].as<int>() == 1 && root["kind"].as<std::string>() == "grae_3dmot",
-                "Expected grae_3dmot schema_version 1", ErrorCode::InvalidConfig);
-        Model model;
-        model.spatial_engine = Resolve(base, root["spatial_engine"].as<std::string>());
-        model.temporal_engine = Resolve(base, root["temporal_engine"].as<std::string>());
-        Keys(root["profiles"], {"N", "M"});
-        model.n = ReadProfile(root["profiles"]["N"], kMaxDetections);
-        model.m = ReadProfile(root["profiles"]["M"], kMaxTracks);
-        model.feature_dimension = root["feature_dimension"].as<int>();
-        Require(model.feature_dimension == kFeatureDimension, "GRAE feature dimension must be 128", ErrorCode::InvalidConfig);
-        model.classes = root["classes"].as<std::vector<std::string>>();
-        const std::vector<std::string> expected(kClasses.begin(), kClasses.end());
-        Require(model.classes == expected, "GRAE class order mismatch", ErrorCode::InvalidConfig);
-        for (const auto& file : {model.spatial_engine, model.temporal_engine}) {
-            Require(fs::is_regular_file(file) && fs::file_size(file) > 0,
-                    "Missing/empty GRAE engine: " + file, ErrorCode::ModelLoadFailed);
+        for (const auto& entry : {std::pair<Profile,int>{model.n,kMaxDetections}, {model.m,kMaxTracks}}) {
+            const auto& p=entry.first;
+            Require(p.min==1 && p.min<=p.opt && p.opt<=p.max && p.max<=entry.second,
+                    "Invalid GRAE profile (min must be 1)",ErrorCode::InvalidConfig);
         }
-        output = std::move(model);
+        Require(model.feature_dimension==kFeatureDimension,"GRAE feature dimension must be 128",ErrorCode::InvalidConfig);
+        const std::vector<std::string> expected(kClasses.begin(),kClasses.end());
+        Require(model.classes==expected,"GRAE class order mismatch",ErrorCode::InvalidConfig);
+        for (const auto& file : {model.spatial_engine_path,model.temporal_engine_path}) {
+            Require(!file.empty(),"Empty GRAE engine path",ErrorCode::InvalidConfig);
+            Require(fs::is_regular_file(file) && fs::file_size(file)>0,
+                    "Missing/empty GRAE engine: "+file,ErrorCode::ModelLoadFailed);
+        }
         return {};
-    } catch (const Failure& e) { return {e.code, path + ": " + e.what()}; }
-      catch (const std::bad_alloc&) { return {ErrorCode::OutOfMemory, "GRAE configuration allocation failed"}; }
-      catch (const std::exception& e) { return {ErrorCode::InvalidConfig, path + ": " + e.what()}; }
+    } catch (const Failure& e) {return {e.code,e.what()};}
+      catch (const std::bad_alloc&) {return {ErrorCode::OutOfMemory,"GRAE configuration allocation failed"};}
+      catch (const std::exception& e) {return {ErrorCode::ModelLoadFailed,e.what()};}
 }
 } // namespace perception::grae
 
@@ -64,9 +58,51 @@ namespace perception {
 Status LoadGRAETrackerConfig(const std::string& path, GRAETrackerConfig& output) {
     try {
         const auto root = YAML::LoadFile(path);
-        grae::Keys(root, {"model_config", "device_id", "ego_frame_id", "object_classes", "class_mapping"});
+        grae::Require(!root["model_config"].IsDefined(),
+                      "model_config is no longer supported; inline model in the GRAE deployment YAML",ErrorCode::InvalidConfig);
+        grae::Keys(root, {"schema_version", "kind", "model", "device_id", "ego_frame_id", "object_classes", "class_mapping",
+                          "history", "association", "lifecycle"});
+        grae::Require(root["schema_version"].as<int>()==1 && root["kind"].as<std::string>()=="grae_3dmot",
+                      "Expected single-file grae_3dmot schema_version 1",ErrorCode::InvalidConfig);
         GRAETrackerConfig config;
-        config.model_config_path = grae::Resolve(std::filesystem::absolute(path).parent_path(), root["model_config"].as<std::string>());
+        const auto base=std::filesystem::absolute(path).parent_path();
+        const auto model=root["model"];
+        grae::Keys(model,{"spatial_engine","temporal_engine","profiles","feature_dimension","classes"});
+        config.model.spatial_engine_path=grae::Resolve(base,model["spatial_engine"].as<std::string>());
+        config.model.temporal_engine_path=grae::Resolve(base,model["temporal_engine"].as<std::string>());
+        grae::Keys(model["profiles"],{"N","M"});
+        config.model.n=grae::ReadProfile(model["profiles"]["N"],grae::kMaxDetections);
+        config.model.m=grae::ReadProfile(model["profiles"]["M"],grae::kMaxTracks);
+        config.model.feature_dimension=model["feature_dimension"].as<std::int32_t>();
+        config.model.classes=model["classes"].as<std::vector<std::string>>();
+        const auto history=root["history"];
+        if (history.IsDefined()) {
+            grae::Keys(history,{"duration_sec"});
+            if (history["duration_sec"]) config.history.duration_sec=history["duration_sec"].as<double>();
+        }
+        grae::Require(detail::ValidHistoryDuration(config.history.duration_sec),
+                      "Invalid history.duration_sec",ErrorCode::InvalidConfig);
+        const auto association=root["association"];
+        if (association.IsDefined()) {
+            grae::Keys(association,{"high_score_threshold","high_score_cost_limit","low_score_cost_limit",
+                                    "neural_affinity_weight","distance_scale_m"});
+            auto& a=config.association;
+            if (association["high_score_threshold"]) a.high_score_threshold=association["high_score_threshold"].as<float>();
+            if (association["high_score_cost_limit"]) a.high_score_cost_limit=association["high_score_cost_limit"].as<double>();
+            if (association["low_score_cost_limit"]) a.low_score_cost_limit=association["low_score_cost_limit"].as<double>();
+            if (association["neural_affinity_weight"]) a.neural_affinity_weight=association["neural_affinity_weight"].as<double>();
+            if (association["distance_scale_m"]) a.distance_scale_m=association["distance_scale_m"].as<double>();
+        }
+        const auto lifecycle=root["lifecycle"];
+        if (lifecycle.IsDefined()) {
+            grae::Keys(lifecycle,{"new_track_score_threshold","max_missed_frames","prediction_output_frames","predicted_score_scale"});
+            auto& l=config.lifecycle;
+            if (lifecycle["new_track_score_threshold"]) l.new_track_score_threshold=lifecycle["new_track_score_threshold"].as<float>();
+            if (lifecycle["max_missed_frames"]) l.max_missed_frames=lifecycle["max_missed_frames"].as<std::int32_t>();
+            if (lifecycle["prediction_output_frames"]) l.prediction_output_frames=lifecycle["prediction_output_frames"].as<std::int32_t>();
+            if (lifecycle["predicted_score_scale"]) l.predicted_score_scale=lifecycle["predicted_score_scale"].as<float>();
+        }
+        grae::CheckParameters(config.association,config.lifecycle);
         config.device_id = root["device_id"].as<std::int32_t>();
         config.ego_frame_id = root["ego_frame_id"].as<std::string>();
         grae::Require(config.device_id >= 0 && !config.ego_frame_id.empty(), "Invalid device/frame", ErrorCode::InvalidConfig);
@@ -93,9 +129,8 @@ Status LoadGRAETrackerConfig(const std::string& path, GRAETrackerConfig& output)
         grae::ClassMapping mapping;
         const auto checked = grae::BuildClassMapping(config.object_classes,mapping,config.class_mapping);
         if (!checked.ok()) return {checked.code,path + ": " + checked.message};
-        grae::Model model;
-        const auto status = grae::LoadModel(config.model_config_path, model);
-        if (!status.ok()) return status;
+        const auto status = grae::ValidateModel(config.model);
+        if (!status.ok()) return {status.code,path + ": " + status.message};
         output = std::move(config);
         return {};
     } catch (const grae::Failure& e) { return {e.code, path + ": " + e.what()}; }

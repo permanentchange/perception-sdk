@@ -18,11 +18,13 @@ struct InferenceProfile {
     bool complete{true};
     std::vector<ProfileStage> stages;
 };
-// Opt in on the thread calling Infer or Update; disabled by default. Does not
+// Opt in on the thread calling Infer, Update or Predict; disabled by default. Does not
 // change any algorithm/config layout. Instances retain and reuse their CUDA Events.
 // Disabling clears the thread's last profile. Same-instance serial-use rules apply.
 PERCEPTION_API void SetInferenceProfilingEnabled(bool enabled) noexcept;
-// Snapshot of the last profiled Infer or Update on this thread; empty if disabled/no call yet.
+// Snapshot of the last profiled Infer, Update or Predict on this thread; empty if disabled/no call yet.
 // Copies/allocations happen here, outside the algorithm call. Failed calls have success=false.
+// Fixed detector/GRAE compositions publish one profile with detector./tracker.
+// stages; CV compositions also expose predictor. stages. Includes cpu "call" and "profile_wall" intervals for each component.
 [[nodiscard]] PERCEPTION_API InferenceProfile GetLastInferenceProfile();
 } // namespace perception

@@ -1,4 +1,4 @@
-# Application-level composition only; no private backend object libraries.
+# Application IO/report helpers; demos call the public SDK compositions.
 add_library(detection_tracking_support STATIC examples/detection_tracking_support/support.cpp)
 perception_cpp(detection_tracking_support)
 target_compile_definitions(detection_tracking_support PRIVATE PERCEPTION_DEMO_CUDA=1)
@@ -31,4 +31,20 @@ if(BUILD_TESTING)
             set_tests_properties(${backend}_grae_chain PROPERTIES LABELS gpu SKIP_RETURN_CODE 77 TIMEOUT 240)
         endif()
     endforeach()
+endif()
+
+if(PERCEPTION_ENABLE_CV_PREDICTOR)
+    if(PERCEPTION_ENABLE_CENTERPOINT_VOXEL)
+        add_executable(centerpoint_grae_cv_predictor_demo examples/centerpoint_grae/main.cpp)
+        perception_cpp(centerpoint_grae_cv_predictor_demo)
+        target_compile_definitions(centerpoint_grae_cv_predictor_demo PRIVATE PERCEPTION_DEMO_CUDA=1 PERCEPTION_DEMO_CV_PREDICTOR=1)
+        target_link_libraries(centerpoint_grae_cv_predictor_demo PRIVATE Perception::perception detection_tracking_support CUDA::cudart)
+    endif()
+    if(PERCEPTION_ENABLE_BEVFUSION_DET)
+        add_executable(bevfusion_det_grae_cv_predictor_demo examples/bevfusion_det_grae/main.cpp
+            examples/bevfusion_det_support/prepared_frame.cpp)
+        perception_cpp(bevfusion_det_grae_cv_predictor_demo)
+        target_compile_definitions(bevfusion_det_grae_cv_predictor_demo PRIVATE PERCEPTION_DEMO_CUDA=1 PERCEPTION_DEMO_CV_PREDICTOR=1)
+        target_link_libraries(bevfusion_det_grae_cv_predictor_demo PRIVATE Perception::perception detection_tracking_support ${yaml_target} CUDA::cudart JPEG::JPEG PNG::PNG)
+    endif()
 endif()

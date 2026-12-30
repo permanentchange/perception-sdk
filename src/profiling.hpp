@@ -7,6 +7,30 @@
 namespace perception::profiling {
 using Clock = std::chrono::steady_clock;
 bool Active() noexcept;
+// Private fixed-capacity recording. Names/prefixes have static storage duration;
+// public strings are materialized only by GetLastInferenceProfile().
+struct RecordedSample {
+    const char* name{nullptr};
+    const char* timer{nullptr};
+    double ms{0};
+    const char* prefix{""};
+};
+class CompositionScope {
+public:
+    explicit CompositionScope(const char* algorithm) noexcept;
+    ~CompositionScope();
+    Clock::time_point BeginComponent() const noexcept;
+    void Capture(const char* prefix, Clock::time_point begin) noexcept;
+    void Success() noexcept { success_ = true; }
+    void Incomplete() noexcept { complete_ = false; }
+private:
+    void Append(RecordedSample sample) noexcept;
+    const char* algorithm_;
+    bool enabled_, success_{false}, complete_{true};
+    Clock::time_point start_{};
+    std::array<RecordedSample,128> samples_{};
+    std::size_t count_{0};
+};
 void Add(const char* name, const char* timer, double ms) noexcept;
 void Incomplete() noexcept;
 class InferenceScope {

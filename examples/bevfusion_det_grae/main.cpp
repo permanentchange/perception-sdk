@@ -1,8 +1,11 @@
-// [SDK API] Public detector and tracker instances communicate via FrameContext/DetectionResult.
-// [EXAMPLE ONLY] Prepared sensor IO, sequence replay and timing live in this application.
-// [APP INTEGRATION] Supply synchronized inputs, measured poses and business class mapping.
-#include <perception/bevfusion_det.hpp>
-#include <perception/grae_3dmot.hpp>
+// [SDK API] One public composition owns detection and GRAE tracking.
+// [EXAMPLE ONLY] Sensor IO, sequence replay, timing and output remain here.
+// [APP INTEGRATION] Supply synchronized inputs, Ego poses and class mapping.
+#ifdef PERCEPTION_DEMO_CV_PREDICTOR
+#include <perception/bevfusion_det_grae_cv_predictor.hpp>
+#else
+#include <perception/bevfusion_det_grae_tracker.hpp>
+#endif
 #include "../benchmark.hpp"
 #include "../bevfusion_det_support/prepared_frame.hpp"
 #include "../detection_tracking_support/support.hpp"
@@ -11,7 +14,7 @@
 int main(int argc,char** argv) {
     if (argc<6) {
         std::cerr<<"Usage: bevfusion_det_grae_demo (--batch|--benchmark) detector.yaml grae.yaml sequences.yaml output.jsonl "
-                   "[--static-ego] [--iterations N] [--profile] [--score-threshold VALUE]\n";return 2;
+                   "[--static-ego] [--iterations N] [--profile] [--predictor-config CV.yaml] [--score-threshold VALUE]\n";return 2;
     }
     using namespace perception;using namespace tracking_example;using namespace perception::example;
     std::unique_ptr<Jsonl> output;std::string sequence_id,frame_id,operation="configuration";
@@ -58,39 +61,59 @@ int main(int argc,char** argv) {
         output=std::make_unique<Jsonl>(argv[4]);
         RunInfo info;info.algorithm="BEVFusionDetGRAE";info.device=config.device_id;
         for (const auto& sequence:sequences) info.iterations+=sequence.frames.size();
-        std::unique_ptr<IBEVFusionDet> detector;auto start=BenchmarkClock::now();
-        operation="CreateBEVFusionDet";Require(CreateBEVFusionDet(config,detector),operation.c_str());
-        info.detector_initialization_ms=Elapsed(start);
-        tracker_config.object_classes=detector->object_classes();
-        std::unique_ptr<ITracker> tracker;start=BenchmarkClock::now();
-        operation="CreateGRAETracker";Require(CreateGRAETracker(tracker_config,tracker),operation.c_str());
-        info.tracker_initialization_ms=Elapsed(start);
-        output->Metadata("BEVFusionDet",detector->object_classes(),tracker->supported_class_ids(),options,
+#ifdef PERCEPTION_DEMO_CV_PREDICTOR
+        CVPredictorConfig predictor_config;
+        if (!options.predictor_config.empty()) Require(LoadCVPredictorConfig(options.predictor_config,predictor_config),"Load predictor config");
+        using Result=DetectionTrackingPredictionResult;
+        BEVFusionDetGRAETrackerCVPredictorConfig combined_config{config,tracker_config,predictor_config};
+        std::unique_ptr<IBEVFusionDetGRAETrackerCVPredictor> algorithm;const auto start=BenchmarkClock::now();
+        operation="CreateBEVFusionDetGRAETrackerCVPredictor";Require(CreateBEVFusionDetGRAETrackerCVPredictor(combined_config,algorithm),operation.c_str());
+        info.composite_api="IBEVFusionDetGRAETrackerCVPredictor";info.algorithm="BEVFusionDetGRAECVPredictor";
+        constexpr const char* profile_algorithm="BEVFusionDetGRAETrackerCVPredictor";
+#else
+        if (!options.predictor_config.empty()) throw std::runtime_error("Use the CV predictor demo for --predictor-config");
+        using Result=DetectionTrackingResult;
+        BEVFusionDetGRAETrackerConfig combined_config{config,tracker_config};
+        std::unique_ptr<IBEVFusionDetGRAETracker> algorithm;const auto start=BenchmarkClock::now();
+        operation="CreateBEVFusionDetGRAETracker";Require(CreateBEVFusionDetGRAETracker(combined_config,algorithm),operation.c_str());
+        info.composite_api="IBEVFusionDetGRAETracker";
+        constexpr const char* profile_algorithm="BEVFusionDetGRAETracker";
+#endif
+        info.initialization_ms=Elapsed(start);
+        auto publish=[&](const Sequence& sequence,const Frame& frame,const Result& result,
+                         const Measurement& measurement,bool benchmark=false) {
+#ifdef PERCEPTION_DEMO_CV_PREDICTOR
+            output->Result(sequence,frame,result.detection,result.tracking,options.static_ego,&measurement,benchmark,&result.prediction);
+#else
+            output->Result(sequence,frame,result.detection,result.tracking,options.static_ego,&measurement,benchmark);
+#endif
+        };
+        output->Metadata("BEVFusionDet",algorithm->object_classes(),algorithm->supported_class_ids(),options,
                          config.score_threshold,argv[1],argv[2],&info);
         ProfileScope profiling(options.profile);
-        struct Row {std::size_t sequence,frame;DetectionResult detections;TrackingResult tracks;Measurement measurement;};
+        struct Row {std::size_t sequence,frame;Result result;Measurement measurement;};
         std::vector<Row> rows;if (options.benchmark) rows.reserve(info.iterations);
         std::size_t iteration=0;
         for (std::size_t s=0;s<sequences.size();++s) {
             const auto& sequence=sequences[s];sequence_id=sequence.id;
-            if (s) {operation="Reset";Require(tracker->Reset(),operation.c_str());}
+            if (s) {operation="Reset";Require(algorithm->Reset(),operation.c_str());}
             for (std::size_t i=0;i<sequence.frames.size();++i) {
                 const auto& frame=sequence.frames[i];frame_id=frame.id;operation="LoadPreparedFrame";
                 bevfusion_example::OwnedFrame owned;FrameBundle bundle;
                 if (options.benchmark) bundle=views[i];
                 else {owned=read(s,i);bundle=owned.View(config,frame.context.header.sequence_id);bundle.context=frame.context;}
-                Row row;row.sequence=s;row.frame=i;operation="Infer/Update";
-                row.measurement=MeasureCalls(*tracker,frame.context,row.detections,row.tracks,options.profile,
-                                            [&](DetectionResult& result){return detector->Infer(bundle,result);});
+                Row row;row.sequence=s;row.frame=i;operation="Infer";
+                row.measurement=MeasureComposition(frame.context,row.result,options.profile,profile_algorithm,
+                    [&](Result& result){return algorithm->Infer(bundle,result);});
                 row.measurement.iteration=iteration++;row.measurement.input_points=bundle.point_cloud.point_count;
                 if (options.benchmark) rows.push_back(std::move(row));
-                else {operation="WriteResult";output->Result(sequence,frame,row.detections,row.tracks,options.static_ego,&row.measurement);}
+                else {operation="WriteResult";publish(sequence,frame,row.result,row.measurement);}
             }
         }
         for (const auto& row:rows) {
             const auto& sequence=sequences[row.sequence];const auto& frame=sequence.frames[row.frame];
             sequence_id=sequence.id;frame_id=frame.id;operation="WriteResult";
-            output->Result(sequence,frame,row.detections,row.tracks,options.static_ego,&row.measurement,true);
+            publish(sequence,frame,row.result,row.measurement,true);
         }
         return 0;
     } catch (const std::exception& error) {

@@ -1,6 +1,6 @@
 # GRAE-3DMOT Tracker
 
-启用 `PERCEPTION_ENABLE_GRAE_3DMOT=ON` 后使用 `LoadGRAETrackerConfig → CreateGRAETracker → ITracker::Update → TrackingResult`；`Reset` 开始新生命周期。Tracker 与检测器独立，应用通过公共 DetectionResult 和 FrameContext 组合。算法参考[上游固定提交 63def8b](https://github.com/altkddhfcjs/GRAE-3DMOT/tree/63def8bde5e199a4e77fdf4fab76a4b3511fe132) 的模型与 predictor，使用 C++ 在线关联、预测及状态管理。
+启用 `PERCEPTION_ENABLE_GRAE_3DMOT=ON` 后使用 `LoadGRAETrackerConfig → CreateGRAETracker → ITracker::Update → TrackingResult`；`Reset` 开始新生命周期。Tracker 可独立使用，也可通过 SDK 的 ICenterPointGRAETracker、IBEVFusionDetGRAETracker 固定组合执行，见 [组合接口](DETECTION_TRACKING.md#公共-c-组合接口)。算法参考[上游固定提交 63def8b](https://github.com/altkddhfcjs/GRAE-3DMOT/tree/63def8bde5e199a4e77fdf4fab76a4b3511fe132) 的模型与 predictor，使用 C++ 在线关联、预测及状态管理。
 
 ## 模型与部署配置
 
@@ -11,10 +11,34 @@
 
 Runtime 核对实际 TensorRT Engine 的唯一 optimization profile、名称/方向、dtype、device/linear 格式及动态输出形状；输出原始 Logits，Sigmoid 在 Association。N 为有效检测数，M 为关联前历史数。N=0 不执行网络；N>0/M=0 仅执行 Spatial，motion 等于 instance，affinity 为 [N,0]。零轴不提交 Engine。
 
-- [模型示例](../models/grae_3dmot/model.example.yaml)：schema_version=1、kind=grae_3dmot、Spatial/Temporal 路径、N/M Profile、feature_dimension=128、固定类别顺序 `car, pedestrian, bicycle, bus, motorcycle, trailer, truck`。
-- [部署示例](../models/grae_3dmot/deployment.example.yaml)：model_config、device_id、ego_frame_id、object_classes、可选 class_mapping。
-- 路径相对各自 YAML 解析。支持 min=1、1≤opt≤max、N≤128、M≤256；采用实际 Engine Profile 上限，超限拒绝，不截断 N 或删除额外历史。
-- GRAE 的关联阈值、轨迹保留及特征规则为当前实现固有语义，不是 YAML 参数。
+配置只使用一份 [部署 YAML](../models/grae_3dmot/deployment.example.yaml)：顶层 `schema_version: 1`、`kind: grae_3dmot`；`model` 内声明 Spatial/Temporal Engine、N/M Profile、feature_dimension=128 和固定类别顺序 `car, pedestrian, bicycle, bus, motorcycle, trailer, truck`；同文件声明 device_id、ego_frame_id、object_classes、可选 class_mapping 及算法参数。旧 model_config 引用格式不支持。
+
+Engine 路径相对当前 YAML 解析；CenterPoint 和 BEVFusion 的跟踪配置可以引用同一组 Engine。N/M 支持 min=1、1≤opt≤max、N≤128、M≤256，声明必须匹配实际 Engine；超限拒绝，不截断检测或删除额外历史。模型类别、维度及特征构造是固定契约，不能通过修改配置适配其他网络。
+
+C++ 使用 `GRAETrackerConfig::model`（GRAEModelConfig），成员为 spatial_engine_path、temporal_engine_path、n/m（GRAEOptimizationProfile 的 min/opt/max）、feature_dimension 和 classes；直接构造的相对路径按进程工作目录解析。配置创建后不可热更新，修改需要重建实例。
+
+### 算法参数
+
+三个可选分组对应 C++ 的 GRAEHistoryConfig、GRAEAssociationConfig、GRAELifecycleConfig；省略字段采用下表默认值。独立 Tracker 与各固定组合采用相同参数。
+
+| YAML 参数 | 默认值 | 含义与调整方向 |
+|---|---:|---|
+| history.duration_sec | 6 | 输出完整历史快照的秒数；0 关闭，不改变关联或轨迹保留 |
+| association.high_score_threshold | 0.24 | score 严格大于此值的检测优先关联 |
+| association.high_score_cost_limit | 0.9 | 高分关联最大代价，越大越宽松 |
+| association.low_score_cost_limit | 0.8 | 低分关联最大代价，越大越宽松 |
+| association.neural_affinity_weight | 0.5 | 网络关联权重，距离项权重为其补数 |
+| association.distance_scale_m | 1.0 | 米；越大距离项衰减越慢 |
+| lifecycle.new_track_score_threshold | 0.12 | 未匹配检测 score 严格大于此值才新建 |
+| lifecycle.max_missed_frames | 11 | 最多保留的连续漏检帧数，默认第 12 次漏检删除 |
+| lifecycle.prediction_output_frames | 1 | 允许输出预测的连续漏检帧数，只在有效检测非空时输出 |
+| lifecycle.predicted_score_scale | 0.1 | 预测输出分数乘数，不修改内部原始分数 |
+
+浮点参数须有限；分数、代价、权重和分数乘数在 [0,1]，历史时长≥0 且可表示为 int64 纳秒，距离尺度>0；帧数为整数，满足 `0 ≤ prediction_output_frames ≤ max_missed_frames ≤ INT32_MAX−1`。非法、未知或重复键报 InvalidConfig，失败保留旧配置/实例。Mock 对非默认算法参数返回 NotSupported。
+
+速度先变换到固定参考系，优先采用检测器提供的物理速度；缺失时使用两次真实匹配观测的中心差 / 实际观测间隔。没有输入速度的新轨迹保持未知；漏检保留已有速度。SDK 不增加速度指数平滑、静止阈值或强制归零；检测抖动、位姿误差和关联错误需要分别排查。
+
+公共 history 保存成功帧的完整输出及当时位姿，窗口默认 6 秒，和模型 M、轨迹生命周期无关。Reset 清空，失败不推进。多步未来由独立 [CVPredictor](CV_PREDICTOR.md) 提供，可通过检测跟踪预测组合一起使用。
 
 ### 输入类别适配
 
@@ -25,7 +49,7 @@ Runtime 核对实际 TensorRT Engine 的唯一 optimization profile、名称/方
 示例中的业务类仅用于展示语法，实际映射由用户确认：
 
 ~~~yaml
-model_config: model.yaml
+# 类别绑定片段；完整文件还需上方模板中的 schema_version/kind/model。
 device_id: 0
 ego_frame_id: ego
 object_classes:
@@ -69,17 +93,17 @@ DetectionResult + FrameContext
 
 原始 affinity logit 经稳定 Sigmoid，融合关联值为：
 
-`confidence = 0.5 * sigmoid(logit) + 0.5 * exp(-hypot(dx, dy))`，cost=1−confidence。此处距离为普通 XY 欧氏距离，不是特征中的四次方根距离。
+`confidence = w * sigmoid(logit) + (1−w) * exp(-hypot(dx, dy) / scale)`，cost=1−confidence。w 为 neural_affinity_weight，scale 为 distance_scale_m。此处距离为普通 XY 欧氏距离，不是特征中的四次方根距离。
 
-| 规则 | 当前实现 |
+| 规则 | 默认行为（阈值可按上表调整） |
 |---|---|
 | 关联 | 模型类别不同禁止匹配；score>0.24 高分先配全部历史，cost limit 0.9；其余低分与剩余历史匹配，limit 0.8 |
 | 分配 | 原生 C++ 匈牙利算法，虚拟未匹配端点各 cost_limit/2，最小化匹配代价与未匹配代价之和；超过 limit 的边提前排除。同代价选择确定但不保证等于 LAPJV |
 | 新建 | 无历史时 score>0.12 才参与；存在历史时未匹配检测 score>0.12 才新建。ID 从 1 单调分配，不复用，溢出拒绝 |
 | 命中 | age 重置为 1，保存当前观测；融合 Feature 为 old*(1−confidence)+current_motion*confidence |
-| 漏检 | 每次未匹配推进预测并增加 age；更新前 age<12 保留，第 12 次连续漏检删除。匹配仍可挽回 age=12 的历史 |
-| 输出预测 | 普通非空检测帧、未匹配且更新前 age<2 的轨迹输出 score*0.1，内部原始分数/Feature 不变；空检测或全不支持类时推进历史但输出空 |
-| 速度 | 已知物理速度直接使用；否则匹配由两次真实观测中心差 / 实际 dt 估算。未知速度历史冻结位置，不伪造零速度 |
+| 漏检 | 每次未匹配推进预测并增加 age；最多保留 11 次连续漏检，第 12 次删除。删除前仍可被匹配挽回 |
+| 输出预测 | 有效检测非空时，连续漏检第 1 帧输出 score*0.1，内部原始分数/Feature 不变；空检测或全不支持类时推进历史但输出空 |
+| 速度 | 原始物理速度或真实观测差分；未知速度历史冻结位置，不伪造零速度 |
 | 预测 | 从上次预测时刻积累真实 dt，仅 XY；无固定时间步长、角速度、垂向预测或 Kalman |
 | Feature | 无历史新建使用 instance_feature，有历史新建使用 motion_feature；未匹配保留原 Feature |
 
@@ -91,23 +115,21 @@ Prepare 不改变历史，Apply 生成候选状态；完成容量检查及当前
 
 ## 资产、构建与运行
 
-将匹配 GPU/TensorRT 的两个 Engine 放于应用模型目录，按上方模板提供 model.yaml 与 deployment.yaml，不将模型资产提交 Git。GRAE-only 需要 CUDA Runtime 开发包、TensorRT 10.3+（major 10）和 yaml-cpp，不需要 NVCC/libspconv/Protobuf/Eigen 或 nvinfer_plugin。构建通用说明见 [BUILD_AND_RUN](BUILD_AND_RUN.md)。
+将匹配 GPU/TensorRT 的两个 Engine 放于应用模型目录，按上方模板提供单文件 deployment.yaml，不将模型资产提交 Git。GRAE-only 需要 CUDA Runtime 开发包、TensorRT 10.3+（major 10）和 yaml-cpp，不需要 NVCC/libspconv/Protobuf/Eigen 或 nvinfer_plugin。构建通用说明见 [BUILD_AND_RUN](BUILD_AND_RUN.md)。
 
-开发构建示例（按实际路径设置；可选最后三个 CMake 变量分别为模型/参考的真实 CTest 配置，缺少时相应测试 SKIP）：
+开发构建示例（按实际路径设置；可选最后两个 CMake 变量为部署配置与参考数据路径，缺少时相应测试 SKIP）：
 
 ~~~bash
-GRAE_MODEL=/absolute/path/to/model.yaml
 GRAE_DEPLOY=/absolute/path/to/deployment.yaml
 GRAE_REF=/absolute/path/to/reference
 TRT_ROOT=/absolute/path/to/TensorRT/targets/x86_64-linux-gnu
 
 cmake -S . -B build/grae -DCMAKE_BUILD_TYPE=Release \
   -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF \
-  -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=ON \
+  -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=ON -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF \
   -DBUILD_TESTING=ON -DPERCEPTION_BUILD_EXAMPLES=ON \
   -DTENSORRT_ROOT="$TRT_ROOT" \
   -DPERCEPTION_GRAE_DEPLOYMENT_CONFIG="$GRAE_DEPLOY" \
-  -DPERCEPTION_GRAE_MODEL_CONFIG="$GRAE_MODEL" \
   -DPERCEPTION_GRAE_REFERENCE_DIR="$GRAE_REF"
 cmake --build build/grae -j8
 build/grae/grae_3dmot_demo --batch "$GRAE_DEPLOY" /path/to/replay.jsonl /path/to/new_results.jsonl
@@ -118,11 +140,11 @@ build/grae/grae_3dmot_demo --batch "$GRAE_DEPLOY" /path/to/replay.jsonl /path/to
 开发诊断（reference 含 n1_m1 / n64_m48）：
 
 ~~~bash
-build/grae/grae_3dmot_module_probe --model "$GRAE_MODEL" --mode suite --input "$GRAE_REF"
-build/grae/grae_3dmot_module_probe --model "$GRAE_MODEL" --mode geometry
-build/grae/grae_3dmot_module_probe --model "$GRAE_MODEL" --mode tracking
+build/grae/grae_3dmot_module_probe --deployment "$GRAE_DEPLOY" --mode suite --input "$GRAE_REF"
+build/grae/grae_3dmot_module_probe --deployment "$GRAE_DEPLOY" --mode geometry
+build/grae/grae_3dmot_module_probe --deployment "$GRAE_DEPLOY" --mode tracking
 ~~~
 
-Probe 还支持 load/spatial/temporal/cascade，读取连续 FP32 bin，校验形状；--device 默认 0，--deployment 可核对配置。Suite 验证形状切换、reference、错误后重试和重复创建；tracking 验证真实 Runtime 的连续构造帧、Feature、ID、漏检和 Reset。退出码 0=PASS、1=FAIL、77=SKIP；配置存在但资产或执行失败不视为 SKIP。
+Probe 还支持 load/spatial/temporal/cascade，读取连续 FP32 bin，校验形状；Engine 和 device_id 均来自 --deployment 指定的单文件配置。构造帧诊断使用自己的固定类别和默认算法参数，以便比较行为；不代表传入业务配置的精度验收。Suite 验证形状切换、reference、错误后重试和重复创建；tracking 验证真实 Runtime 的连续构造帧、Feature、ID、漏检和 Reset。退出码 0=PASS、1=FAIL、77=SKIP；配置存在但资产或执行失败不视为 SKIP。
 
 独立 C++ 接入见 [GRAE 示例](../examples/grae_3dmot/README.md)，实际 detector + Tracker 序列见 [DETECTION_TRACKING](DETECTION_TRACKING.md)，性能测量见 [BENCHMARK](BENCHMARK.md)。实机验收范围统一见 [VALIDATION](VALIDATION.md)；构造目标和静止自车功能验证不等于 MOT 精度。

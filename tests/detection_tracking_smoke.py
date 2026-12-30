@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a real C++ detector/tracker consumer; assets and output stay outside Git."""
+"""Run a real C++ composite SDK consumer; assets and output stay outside Git."""
 import argparse
 import ctypes
 import ctypes.util
@@ -88,7 +88,7 @@ def main():
     if result.returncode:
         raise RuntimeError(f"C++ consumer failed ({result.returncode}): {result.stdout}")
     validate(output, job.get("require_nonempty", True))
-    print(f"PASS true sensor Infer -> public Tracker Update; output={output}")
+    print(f"PASS true sensor composite SDK Infer; output={output}")
     return 0
 
 

@@ -1,6 +1,6 @@
 # 公共数据标准
 
-声明见 `include/perception/types/`。本文定义公共数据表达，不保证每种算法支持所有格式；实际模型约束见各算法文档。Occupancy 与联合输出为预留接口，当前没有真实 OCC 后端。
+声明见 `include/perception/types/`。本文定义公共数据表达，不保证每种算法支持所有格式；实际模型约束见各算法文档。Occupancy 及 Detection+Occupancy 为预留接口，当前没有真实 OCC 后端。
 
 ## 1. 时间、参考系与基础几何
 
@@ -65,9 +65,17 @@ center = origin + (index_xyz + 0.5) * voxel_size
 ```
 各轴范围为 `[origin, origin+size*voxel_size)`，尺寸与分辨率为正且有限。范围由模型确定。公共类型不包含 logits、置信度、flow 或实例 ID。
 
-TrackedObject 为track_id、Box3D、class_id、score、可选velocity。ID作用域为单实例一次创建/Reset之后的连续运行段，同段内不复用给不同轨迹、不在同帧重复；不保证跨Reset/设备唯一。score由算法定义且有限，不统一解释为概率。输出哪些轨迹、保留/删除/关联完全由算法决定。公共类型不暴露 observed、内部 age、滤波状态或历史轨迹。
+TrackedObject 为track_id、Box3D、class_id、score、可选velocity。ID作用域为单实例一次创建/Reset之后的连续运行段，同段内不复用给不同轨迹、不在同帧重复；不保证跨Reset/设备唯一。score由算法定义且有限，不统一解释为概率。输出哪些轨迹、保留/删除/关联完全由算法决定。公共类型不暴露 observed、内部 age 或滤波状态。
+
+TrackingResult 包含当前 header、objects 和按时间递增的 history。每个 TrackingSnapshot 保存其原始 FrameHeader、EgoPose 和完整 TrackedObject 数组，没有递归 history。GRAE 的 history.duration_sec 默认 6；时刻 t 的窗口为 `[t-duration,t)`，当前帧位于 objects。使用真实成功时间戳，不插值、不补帧；成功空帧也留存，已消失 ID 的旧快照在窗口内保留。每个快照属于它自己的 Ego(t_i)，使用其 EgoPose 转换后才能和当前帧叠加。此输出缓存独立于关联历史容量、轨迹删除及漏检规则；失败不推进，成功 Reset 清空。
 
 ## 7. 联合输出
+
+`DetectionTrackingResult` 包含 `detection`（DetectionResult）和 `tracking`（TrackingResult），用于 CenterPointGRAETracker、BEVFusionDetGRAETracker。两个 Header 均等于当前 FrameContext Header，结果位于当前 Ego；检测保留检测器全部输出类别，跟踪只输出 GRAE 支持类别，二者对象数量和分数不要求一致。任一阶段失败均保留调用前的整个结果，不能单独发布本次检测作为联合成功。历史、速度、ID 和空帧行为沿用 GRAE。
+
+`PredictionResult` 包含当前基准 FrameHeader 和 ObjectPrediction 数组；每项为 track_id 与 TrajectoryPoint 数组，采样点为绝对 timestamp_ns 和双精度 Vector3d position。预测坐标统一固定在基准帧 Ego(t)，不表示未来自车坐标，也不预测自车运动。CV 仅接受源平面运动假设：XY 为 p0+v*dt，Z 保持当前值。使用当前原生跟踪速度，未知速度保留该 ID、points 为空；已知零速度生成静止采样点。当前 history 不作为 CV 输入，不含 t0 点。时间步 round(1e9/rate_hz) 纳秒、时域 round(horizon_sec*1e9) 纳秒，取不超过时域的完整步数；默认 +0.1 至 +6 秒共 60 点。horizon_sec=0 关闭未来采样；非有限值、非正频率、零纳秒步长、正时域无采样或时间溢出明确拒绝。
+
+`DetectionTrackingPredictionResult` 包含 detection、tracking、prediction，三个基准 Header 相同；只在整条链路成功时发布。旧 DetectionTrackingResult 只含检测和带历史的跟踪，不隐式计算未来。
 
 BEVFusionResult 包含 DetectionResult 和 OccupancyResult。两项header与FrameBundle参考时刻/序列号/Ego标识一致。每次固定同时输出，任一失败整次不可用，不能发布部分成功。空Detection不代表OCC失败。
 

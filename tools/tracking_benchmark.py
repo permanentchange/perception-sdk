@@ -42,18 +42,27 @@ def fingerprint(path):
     return {"path": str(path), "bytes": path.stat().st_size, "sha256": digest.hexdigest()}
 
 
+def tracker_model(config):
+    if (not isinstance(config, dict) or "model_config" in config
+            or config.get("schema_version") != 1 or config.get("kind") != "grae_3dmot"
+            or not isinstance(config.get("model"), dict)):
+        raise ValueError("Expected single-file GRAE YAML with schema_version: 1, kind: grae_3dmot and inline model; model_config is unsupported")
+    return config["model"]
+
+
 def tracker_assets(deployment, config, demo):
-    model = resolve_path(deployment.parent, config["model_config"])
-    spec = read_yaml(model)
-    return {"deployment": fingerprint(deployment), "model": fingerprint(model),
-            "spatial_engine": fingerprint(resolve_path(model.parent, spec["spatial_engine"])),
-            "temporal_engine": fingerprint(resolve_path(model.parent, spec["temporal_engine"])),
+    model = tracker_model(config)
+    return {"deployment": fingerprint(deployment),
+            "spatial_engine": fingerprint(resolve_path(deployment.parent, model["spatial_engine"])),
+            "temporal_engine": fingerprint(resolve_path(deployment.parent, model["temporal_engine"])),
             "demo": fingerprint(demo)}
 
 
 def copy_tracker_config(deployment, config, output):
-    resolved = dict(config)
-    resolved["model_config"] = str(resolve_path(deployment.parent, config["model_config"]))
+    model = dict(tracker_model(config))
+    for key in ("spatial_engine", "temporal_engine"):
+        model[key] = str(resolve_path(deployment.parent, model[key]))
+    resolved = dict(config, model=model)
     target = output / "tracker.yaml"
     target.write_text(yaml.safe_dump(resolved, sort_keys=False), encoding="utf-8")
     return target
@@ -74,6 +83,16 @@ def write_report(output, args, command, metadata, rows):
     if not supported <= classes.keys() or len(supported) != len(metadata["supported_class_ids"]):
         raise ValueError("Invalid supported input classes")
     joint = metadata["algorithm"] != "GRAE3DMOT"
+    prediction = metadata["algorithm"] in ("CenterPointGRAECVPredictor", "BEVFusionDetGRAECVPredictor")
+    components = ("detector", "tracker", "predictor") if prediction else (("detector", "tracker") if joint else ("tracker",))
+    if joint:
+        api = {"CenterPointGRAE": "ICenterPointGRAETracker",
+               "BEVFusionDetGRAE": "IBEVFusionDetGRAETracker",
+               "CenterPointGRAECVPredictor": "ICenterPointGRAETrackerCVPredictor",
+               "BEVFusionDetGRAECVPredictor": "IBEVFusionDetGRAETrackerCVPredictor"}.get(metadata["algorithm"])
+        if (api is None or metadata.get("composite_api") != api
+                or metadata.get("schema_version") != 3):
+            raise ValueError("Joint benchmark requires a demo using the composite SDK API (schema 3)")
     samples = defaultdict(list)
     for index, row in enumerate(rows):
         if (row.get("record_type") != "measurement" or row.get("iteration") != index
@@ -98,19 +117,39 @@ def write_report(output, args, command, metadata, rows):
             if track_id in ids or item["class_id"] not in supported:
                 raise ValueError("Duplicate track ID or unsupported output class")
             ids.add(track_id)
-        for key in ("update_ms", "pipeline_ms") + (("infer_ms",) if joint else ()):
+        timing_keys = (("pipeline_ms",) + (("infer_ms", "update_ms") if args.profile else ())
+                       if joint else ("update_ms", "pipeline_ms"))
+        for key in timing_keys:
             stats([row[key]])
+        if joint and not args.profile and any(key in row for key in ("infer_ms", "update_ms")):
+            raise ValueError("Composite child call timings require profiling")
         pairs = set()
         for stage in row["stages"]:
             component = stage["component"]
             pair = (component, stage["timer"], stage["name"])
-            if (component not in (("detector", "tracker") if joint else ("tracker",))
+            if (component not in components
                     or stage["timer"] not in ("cpu", "gpu") or not stage["name"] or pair in pairs):
                 raise ValueError("Invalid/duplicate component profiling stage")
             pairs.add(pair)
             stats([stage["elapsed_ms"]])
             samples[".".join(pair)].append(stage["elapsed_ms"])
+        if prediction:
+            predictions = row.get("predictions")
+            if not isinstance(predictions, list) or [item["track_id"] for item in predictions] != [item["track_id"] for item in row["tracks"]]:
+                raise ValueError("Prediction IDs differ from current tracking IDs")
+            for item in predictions:
+                previous = row["timestamp_ns"]
+                for point in item["points"]:
+                    stamp = integer(point["timestamp_ns"], -(2**63), 2**63-1, "prediction timestamp")
+                    if stamp <= previous or len(point["position"]) != 3 or not all(math.isfinite(x) for x in point["position"]):
+                        raise ValueError("Invalid future trajectory")
+                    previous = stamp
         if args.profile:
+            if prediction:
+                if not any(pair[0] == "predictor" for pair in pairs):
+                    raise ValueError("Missing predictor profile")
+                stats([row["predictor_profile_wall_ms"]])
+                stats([row["predict_ms"]])
             if not any(pair[0] == "tracker" for pair in pairs):
                 raise ValueError("Missing tracker profile")
             stats([row["tracker_profile_wall_ms"]])
@@ -120,14 +159,19 @@ def write_report(output, args, command, metadata, rows):
                 stats([row["detector_profile_wall_ms"]])
         elif pairs or any(key.endswith("profile_wall_ms") for key in row):
             raise ValueError("Unexpected profiling output")
-    timings = {"tracker_initialization_wall": stats([metadata["tracker_initialization_ms"]]),
-               "update_wall": stats([row["update_ms"] for row in rows])}
     if joint:
-        timings.update({"detector_initialization_wall": stats([metadata["detector_initialization_ms"]]),
-                        "infer_wall": stats([row["infer_ms"] for row in rows]),
-                        "pipeline_wall": stats([row["pipeline_ms"] for row in rows])})
+        timings = {"initialization_wall": stats([metadata["initialization_ms"]]),
+                   "pipeline_wall": stats([row["pipeline_ms"] for row in rows])}
+        if args.profile:
+            timings.update({"infer_wall": stats([row["infer_ms"] for row in rows]),
+                            "update_wall": stats([row["update_ms"] for row in rows])})
+            if prediction:
+                timings["predict_wall"] = stats([row["predict_ms"] for row in rows])
+    else:
+        timings = {"tracker_initialization_wall": stats([metadata["tracker_initialization_ms"]]),
+                   "update_wall": stats([row["update_ms"] for row in rows])}
     if args.profile:
-        for component in (("detector", "tracker") if joint else ("tracker",)):
+        for component in components:
             timings[component + ".profile_wall"] = stats([row[component + "_profile_wall_ms"] for row in rows])
     timings.update({key: stats(values) for key, values in sorted(samples.items())})
     principal = "pipeline_ms" if joint else "update_ms"
@@ -135,7 +179,10 @@ def write_report(output, args, command, metadata, rows):
     if not math.isfinite(total) or total <= 0:
         raise ValueError("Invalid total execution time")
     assets = getattr(args, "assets", {})
-    report = {"schema_version": 2, "metadata": metadata, "command": command,
+    timing_note = ("Pipeline wall measures one composite Infer call. Child call times are available only with profiling; "
+                   "the public profile snapshot is copied after the call."
+                   if joint else "Update wall measures the public Update call and excludes the subsequent profile snapshot copy.")
+    report = {"schema_version": 3 if joint else 2, "metadata": metadata, "command": command,
               "options": {key: str(value) if isinstance(value, Path) else value
                           for key, value in vars(args).items() if key not in ("assets",)},
               "assets": assets, "environment": collect_environment(), "complete": True,
@@ -145,10 +192,13 @@ def write_report(output, args, command, metadata, rows):
               "notes": ["Calls execute through the shared SDK public API; internal N/M are not exposed.",
                         "One continuous tracker lifetime; input timestamps/gaps are preserved. Synthetic inputs explicitly use constructed time/pose.",
                         "Input reads, initialization, result serialization and report writing are excluded from calls.",
-                        "Each Infer/Update timer excludes profile snapshot copies. Pipeline wall includes the intervening detector profile snapshot and header validation when enabled.",
+                        timing_note,
                         "CPU/GPU intervals overlap. Missing stages are not zero-filled. Use profiling OFF for primary performance comparisons."]}
     fields = ["iteration", "sequence", "frame", "timestamp_ns", "sequence_id", "input_detections",
-              "track_count"] + (["infer_ms", "update_ms", "pipeline_ms"] if joint else ["update_ms"])
+              "track_count"] + ((["pipeline_ms"] + (["infer_ms", "update_ms"] if args.profile else []))
+                                 if joint else ["update_ms"])
+    if prediction and args.profile:
+        fields.append("predict_ms")
     fields += [key + "_ms" for key in sorted(samples)]
     with (output / "measurements.csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
@@ -172,8 +222,8 @@ def write_report(output, args, command, metadata, rows):
     return report
 
 
-def joint_main(backend, argv=None):
-    parser = argparse.ArgumentParser(description=f"Benchmark real {backend} Infer -> GRAE Update.")
+def joint_main(backend, argv=None, prediction=False):
+    parser = argparse.ArgumentParser(description=f"Benchmark the real {backend} + GRAE composite SDK Infer API.")
     if backend == "centerpoint":
         parser.add_argument("deployment", type=Path, help="CenterPoint deployment YAML; input PCD must be Ego")
         algorithm = "centerpoint_grae"
@@ -181,6 +231,10 @@ def joint_main(backend, argv=None):
         from bevfusion_det.recording import add_arguments as add_recording_arguments
         add_recording_arguments(parser)
         algorithm = "bevfusion_det_grae"
+    if prediction:
+        algorithm += "_cv_predictor"
+        parser.add_argument("--predictor-config", type=Path,
+                            help="CV YAML; defaults to horizon_sec=6 and rate_hz=10")
     parser.add_argument("--tracker-config", type=Path, required=True)
     parser.add_argument("--score-threshold", type=float, help="Override detector final score threshold")
     add_tracking_arguments(parser, algorithm)
@@ -193,8 +247,9 @@ def joint_main(backend, argv=None):
     args.nus_root = args.nus_root.expanduser().resolve()
     args.tracker_config = args.tracker_config.expanduser().resolve()
     tracker = read_yaml(args.tracker_config)
-    if not isinstance(tracker, dict) or "object_classes" not in tracker or "model_config" not in tracker:
-        parser.error("--tracker-config requires a GRAE deployment YAML (model_config, ego_frame_id, object_classes), not its model manifest")
+    tracker_model(tracker)
+    if "object_classes" not in tracker or "ego_frame_id" not in tracker:
+        parser.error("--tracker-config requires object_classes and ego_frame_id")
     class_table(tracker["object_classes"])
     ego = tracker["ego_frame_id"]
     frames = recording_frames(args.nus_root, ego)
@@ -224,6 +279,14 @@ def joint_main(backend, argv=None):
     args.demo = args.demo.expanduser().resolve()
     args.assets = tracker_assets(args.tracker_config, tracker, args.demo)
     args.assets["detector_config"] = fingerprint(detector_path)
+    predictor = None
+    if prediction:
+        if args.predictor_config is not None:
+            args.predictor_config = args.predictor_config.expanduser().resolve()
+            predictor = read_yaml(args.predictor_config)
+            args.assets["predictor_config"] = fingerprint(args.predictor_config)
+        else:
+            predictor = {"schema_version": 1, "kind": "cv_predictor", "horizon_sec": 6.0, "rate_hz": 10.0}
     output = prepare_run(args, parser)
     tracker_path = copy_tracker_config(args.tracker_config, tracker, output)
     detector = dict(detector)
@@ -252,6 +315,11 @@ def joint_main(backend, argv=None):
     write_jsonl(output / "replay.jsonl", frames)
     command = [str(args.demo), "--benchmark", str(saved_detector), str(tracker_path), str(manifest),
                str(output / "measurements.jsonl"), "--iterations", str(args.iterations)]
+    if prediction:
+        predictor_path = output / "predictor.yaml"
+        predictor_path.write_text(yaml.safe_dump(predictor, sort_keys=False), encoding="utf-8")
+        args.assets["effective_predictor_config"] = fingerprint(predictor_path)
+        command += ["--predictor-config", str(predictor_path)]
     if backend == "centerpoint":
         command.append("--assume-ego")
     if args.score_threshold is not None:

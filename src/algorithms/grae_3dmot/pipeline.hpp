@@ -13,7 +13,7 @@ public:
     const TrackManager& manager() const {return manager_;}
 private:
     Pipeline(const GRAETrackerConfig& config, ClassMapping mapping, std::unique_ptr<Runtime> runtime)
-        : config_(config), mapping_(std::move(mapping)), runtime_(std::move(runtime)), manager_(runtime_->limits()) {}
+        : config_(config), mapping_(std::move(mapping)), runtime_(std::move(runtime)), manager_(runtime_->limits(),config.association,config.lifecycle) {}
     GRAETrackerConfig config_;
     const ClassMapping mapping_;
     std::unique_ptr<Runtime> runtime_;

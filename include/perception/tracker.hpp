@@ -15,6 +15,8 @@ class PERCEPTION_API ITracker {
 public:
     virtual ~ITracker() = default;
 
+    // Results include configured full-frame history in each snapshot's original
+    // Ego basis and pose. Reset clears the history and starts a new ID lifetime.
     // Recoverable errors preserve state; InvalidState requires Reset/recreation.
     [[nodiscard]] virtual Status Update(const DetectionResult& detections,
                                         const FrameContext& context,

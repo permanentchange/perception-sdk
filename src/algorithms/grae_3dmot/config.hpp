@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <cmath>
+#include <limits>
 
 namespace perception::grae {
 struct Failure : std::runtime_error {
@@ -14,13 +16,25 @@ struct Failure : std::runtime_error {
 inline void Require(bool condition, const std::string& message, ErrorCode code) {
     if (!condition) throw Failure(code, message);
 }
-struct Profile { int min{1}, opt{1}, max{1}; };
-struct Model {
-    std::string spatial_engine, temporal_engine;
-    Profile n, m;
-    int feature_dimension{kFeatureDimension};
-    std::vector<std::string> classes;
-};
-// Transactional: failure preserves output; no GPU required.
-Status LoadModel(const std::string& path, Model& output);
+using Profile = GRAEOptimizationProfile;
+using Model = GRAEModelConfig;
+// No GPU access; shared by the YAML and typed configuration entry points.
+Status ValidateModel(const Model&);
+inline void CheckAssociation(const GRAEAssociationConfig& a) {
+    const auto unit=[](double x) { return std::isfinite(x) && x>=0 && x<=1; };
+    Require(unit(a.high_score_threshold) && unit(a.high_score_cost_limit) &&
+            unit(a.low_score_cost_limit) && unit(a.neural_affinity_weight) &&
+            std::isfinite(a.distance_scale_m) && a.distance_scale_m>0,
+            "Invalid GRAE association parameters",ErrorCode::InvalidConfig);
+}
+inline void CheckParameters(const GRAEAssociationConfig& association,
+                            const GRAELifecycleConfig& lifecycle) {
+    CheckAssociation(association);
+    Require(std::isfinite(lifecycle.new_track_score_threshold) && lifecycle.new_track_score_threshold>=0 &&
+            lifecycle.new_track_score_threshold<=1 && std::isfinite(lifecycle.predicted_score_scale) &&
+            lifecycle.predicted_score_scale>=0 && lifecycle.predicted_score_scale<=1 &&
+            lifecycle.max_missed_frames>=0 && lifecycle.max_missed_frames<std::numeric_limits<std::int32_t>::max() &&
+            lifecycle.prediction_output_frames>=0 && lifecycle.prediction_output_frames<=lifecycle.max_missed_frames,
+            "Invalid GRAE lifecycle parameters",ErrorCode::InvalidConfig);
+}
 } // namespace perception::grae

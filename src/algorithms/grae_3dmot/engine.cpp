@@ -73,7 +73,7 @@ struct Engine::Impl {
 Engine::Engine(const Model& model, bool spatial) : impl_(std::make_unique<Impl>()) {
     auto& p = *impl_;
     p.profile_stage=spatial ? "spatial" : "temporal";
-    const auto& file = spatial ? model.spatial_engine : model.temporal_engine;
+    const auto& file = spatial ? model.spatial_engine_path : model.temporal_engine_path;
     std::ifstream in(file, std::ios::binary | std::ios::ate);
     Require(bool(in), "Cannot read engine: " + file, ErrorCode::ModelLoadFailed);
     const auto bytes = in.tellg();

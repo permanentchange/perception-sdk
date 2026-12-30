@@ -1,5 +1,6 @@
 include(${CMAKE_CURRENT_LIST_DIR}/GpuDependencies.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/CudaOps.cmake)
+target_compile_definitions(perception PRIVATE PERCEPTION_HAS_BEVFUSION_DET=1)
 file(STRINGS "${TENSORRT_INCLUDE_DIR}/NvInferVersion.h" bf_trt_major_line REGEX "^#define[ \t]+NV_TENSORRT_MAJOR[ \t]+[0-9]+")
 file(STRINGS "${TENSORRT_INCLUDE_DIR}/NvInferVersion.h" bf_trt_minor_line REGEX "^#define[ \t]+NV_TENSORRT_MINOR[ \t]+[0-9]+")
 string(REGEX MATCH "[0-9]+" bf_trt_major "${bf_trt_major_line}")

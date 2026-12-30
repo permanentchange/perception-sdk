@@ -13,7 +13,7 @@ struct TrackState {
 };
 struct TrackEstimate {
     std::uint64_t id{0};
-    ObjectGeometry geometry; // reference frame; predicted copy has score*0.1
+    ObjectGeometry geometry; // reference frame; predicted output scales score
     bool predicted{false};
     std::optional<std::size_t> detection_index; // original SDK index, absent on prediction
     std::optional<double> confidence; // fused association, absent on new/predicted tracks
@@ -38,7 +38,9 @@ Status AllocateTrackId(std::uint64_t& next, std::uint64_t& assigned);
 // are instance-bound, and are invalid after commit/reset.
 class TrackManager {
 public:
-    explicit TrackManager(Limits limits = {}) : limits_(limits) {}
+    explicit TrackManager(Limits limits = {},
+                          GRAEAssociationConfig association = {}, GRAELifecycleConfig lifecycle = {})
+        : limits_(limits), association_config_(association), lifecycle_(lifecycle) {}
     TrackManager(const TrackManager&)=delete;
     TrackManager& operator=(const TrackManager&)=delete;
     Status Prepare(GeometryFrame,const ClassMapping&,TrackingPlan&) const;
@@ -53,6 +55,8 @@ public:
     const std::optional<FrameHeader>& last_header() const {return last_header_;}
 private:
     const Limits limits_;
+    const GRAEAssociationConfig association_config_;
+    const GRAELifecycleConfig lifecycle_;
     std::vector<TrackState> tracks_;
     std::uint64_t next_id_{1},revision_{0};
     std::optional<FrameHeader> last_header_;

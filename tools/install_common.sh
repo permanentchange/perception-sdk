@@ -11,7 +11,7 @@ case "${1:-}" in
         printf 'Usage: bash %s [--check-only | --package]\n' "${0##*/}"
         printf 'Override paths/build options using environment variables (see docs/BUILD_AND_RUN.md).\n'
         printf 'PERCEPTION_ENABLE_CENTERPOINT_VOXEL=ON|OFF; PERCEPTION_ENABLE_BEVFUSION_DET=ON|OFF (both default ON).\n'
-        printf 'PERCEPTION_ENABLE_GRAE_3DMOT=ON|OFF (default ON).\n'
+        printf 'PERCEPTION_ENABLE_GRAE_3DMOT=ON|OFF; PERCEPTION_ENABLE_CV_PREDICTOR=ON|OFF (both default ON).\n'
         printf 'BUILD_TESTING=ON|OFF; PERCEPTION_BUILD_EXAMPLES=ON|OFF (both default ON).\n'
         printf 'At least one real backend is required. Profiling is disabled by default.\n'
         exit 0 ;;
@@ -60,10 +60,11 @@ SPCONV_LIBRARY="${SPCONV_LIBRARY:-$SPCONV_ROOT/lib/${host_arch}_cuda12.8/libspco
 PERCEPTION_ENABLE_CENTERPOINT_VOXEL="${PERCEPTION_ENABLE_CENTERPOINT_VOXEL:-ON}"
 PERCEPTION_ENABLE_BEVFUSION_DET="${PERCEPTION_ENABLE_BEVFUSION_DET:-ON}"
 PERCEPTION_ENABLE_GRAE_3DMOT="${PERCEPTION_ENABLE_GRAE_3DMOT:-ON}"
+PERCEPTION_ENABLE_CV_PREDICTOR="${PERCEPTION_ENABLE_CV_PREDICTOR:-ON}"
 BUILD_TESTING="${BUILD_TESTING:-ON}"
 PERCEPTION_BUILD_EXAMPLES="${PERCEPTION_BUILD_EXAMPLES:-ON}"
 for option in PERCEPTION_ENABLE_CENTERPOINT_VOXEL PERCEPTION_ENABLE_BEVFUSION_DET \
-              PERCEPTION_ENABLE_GRAE_3DMOT BUILD_TESTING PERCEPTION_BUILD_EXAMPLES; do
+              PERCEPTION_ENABLE_GRAE_3DMOT PERCEPTION_ENABLE_CV_PREDICTOR BUILD_TESTING PERCEPTION_BUILD_EXAMPLES; do
     value="${!option}"
     value="${value^^}"
     if [[ "$value" != ON && "$value" != OFF ]]; then
@@ -73,9 +74,13 @@ for option in PERCEPTION_ENABLE_CENTERPOINT_VOXEL PERCEPTION_ENABLE_BEVFUSION_DE
     printf -v "$option" '%s' "$value"
 done
 if [[ "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" == OFF && "$PERCEPTION_ENABLE_BEVFUSION_DET" == OFF &&
-      "$PERCEPTION_ENABLE_GRAE_3DMOT" == OFF ]]; then
+      "$PERCEPTION_ENABLE_GRAE_3DMOT" == OFF && "$PERCEPTION_ENABLE_CV_PREDICTOR" == OFF ]]; then
     printf '[FAIL] At least one real backend must be enabled\n' >&2
     exit 1
+fi
+needs_gpu=OFF
+if [[ "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" == ON || "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON || "$PERCEPTION_ENABLE_GRAE_3DMOT" == ON ]]; then
+    needs_gpu=ON
 fi
 # These two backends actually require CUDA compilation and the sparse parser.
 needs_sparse=OFF
@@ -98,8 +103,12 @@ if [[ "$package_mode" == ON ]]; then
     INSTALL_LIBDIR="lib/$host_arch-linux-gnu"
     DIST_DIR="$(realpath -m "$DIST_DIR")"
 fi
-export PATH="$CUDA_ROOT/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-RUNTIME_LIBS="$CUDA_ROOT/lib64:$CUDA_ROOT/targets/$host_arch-linux/lib:$trt_runtime"
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+RUNTIME_LIBS="/usr/lib/$host_arch-linux-gnu"
+if [[ "$needs_gpu" == ON ]]; then
+    export PATH="$CUDA_ROOT/bin:$PATH"
+    RUNTIME_LIBS="$CUDA_ROOT/lib64:$CUDA_ROOT/targets/$host_arch-linux/lib:$trt_runtime:$RUNTIME_LIBS"
+fi
 if [[ "$needs_sparse" == ON ]]; then
     RUNTIME_LIBS+=":$(dirname "$SPCONV_LIBRARY"):$(dirname "$PB_LIB")"
 fi
@@ -131,10 +140,12 @@ printf '\n===== Environment check =====\n'
 printf 'Platform: %s | JOBS=%s\n' "$host_arch" "$JOBS"
 if [[ "$needs_sparse" == ON ]]; then
     printf 'CUDA kernel architecture: %s\n' "$GPU_ARCH"
-else
+elif [[ "$needs_gpu" == ON ]]; then
     printf 'CUDA kernel architecture: external engines (no CUDA compilation)\n'
+else
+    printf 'CPU-only algorithms (no GPU dependencies)\n'
 fi
-printf 'Backends: CenterPointVoxel=%s | BEVFusionDet=%s | GRAE3DMOT=%s\n' "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" "$PERCEPTION_ENABLE_BEVFUSION_DET" "$PERCEPTION_ENABLE_GRAE_3DMOT"
+printf 'Backends: CenterPointVoxel=%s | BEVFusionDet=%s | GRAE3DMOT=%s | CVPredictor=%s\n' "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" "$PERCEPTION_ENABLE_BEVFUSION_DET" "$PERCEPTION_ENABLE_GRAE_3DMOT" "$PERCEPTION_ENABLE_CV_PREDICTOR"
 printf 'Tests=%s | Examples=%s\n' "$BUILD_TESTING" "$PERCEPTION_BUILD_EXAMPLES"
 printf 'Profiling: runtime opt-in (disabled by default)\n'
 printf 'SDK_ROOT=%s\nCUDA_ROOT=%s\nTRT_INCLUDE=%s\nTRT_LIB=%s\n' "$SDK_ROOT" "$CUDA_ROOT" "$TRT_INCLUDE" "$TRT_LIB"
@@ -148,10 +159,12 @@ if [[ "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" == ON ]]; then
 fi
 check_tool /usr/bin/cmake
 check_tool /usr/bin/g++
-check_file "$CUDA_ROOT/include/cuda_runtime_api.h"
-check_file "$TRT_INCLUDE/NvInfer.h"
-check_file "$TRT_INCLUDE/NvInferVersion.h"
-check_file "$TRT_LIB/libnvinfer.so"
+if [[ "$needs_gpu" == ON ]]; then
+    check_file "$CUDA_ROOT/include/cuda_runtime_api.h"
+    check_file "$TRT_INCLUDE/NvInfer.h"
+    check_file "$TRT_INCLUDE/NvInferVersion.h"
+    check_file "$TRT_LIB/libnvinfer.so"
+fi
 if [[ "$needs_sparse" == ON ]]; then
     check_tool "$CUDA_ROOT/bin/nvcc"
     check_file "$CUDA_ROOT/include/cuda_runtime.h"
@@ -160,7 +173,7 @@ fi
 if [[ "$PERCEPTION_ENABLE_GRAE_3DMOT" == ON ]]; then
     check_file "$SDK_ROOT/cmake/GRAE3DMOT.cmake"
 fi
-if [[ -r "$TRT_INCLUDE/NvInferVersion.h" ]]; then
+if [[ "$needs_gpu" == ON && -r "$TRT_INCLUDE/NvInferVersion.h" ]]; then
     awk '/^#define NV_TENSORRT_(MAJOR|MINOR|PATCH|BUILD)[[:space:]]/ {print "       " $0}' "$TRT_INCLUDE/NvInferVersion.h"
 fi
 if [[ "$needs_sparse" == ON ]]; then
@@ -263,11 +276,11 @@ BUILD_DIR="$(realpath -m "$BUILD_DIR")"
 cmake_args=(
     -DCMAKE_BUILD_TYPE=Release
     -DCMAKE_CXX_COMPILER=/usr/bin/g++
-    -DCUDAToolkit_ROOT="$CUDA_ROOT"
     -DPERCEPTION_BUILD_MOCK=OFF
     -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL="$PERCEPTION_ENABLE_CENTERPOINT_VOXEL"
     -DPERCEPTION_ENABLE_BEVFUSION_DET="$PERCEPTION_ENABLE_BEVFUSION_DET"
     -DPERCEPTION_ENABLE_GRAE_3DMOT="$PERCEPTION_ENABLE_GRAE_3DMOT"
+    -DPERCEPTION_ENABLE_CV_PREDICTOR="$PERCEPTION_ENABLE_CV_PREDICTOR"
     -DPERCEPTION_BUILD_EXAMPLES="$PERCEPTION_BUILD_EXAMPLES"
     -DPERCEPTION_STRICT_WARNINGS=ON
     -DPERCEPTION_ENABLE_CONFIG_TESTS=ON
@@ -280,9 +293,10 @@ cmake_args=(
     -DPERCEPTION_ENABLE_DEB="$package_mode"
     -DPERCEPTION_DEB_REVISION="$DEB_REVISION"
     -DPERCEPTION_DEB_MAINTAINER="$DEB_MAINTAINER"
-    -DTENSORRT_INCLUDE_DIR="$TRT_INCLUDE"
-    -DTENSORRT_LIBRARY="$TRT_LIB/libnvinfer.so"
 )
+if [[ "$needs_gpu" == ON ]]; then
+    cmake_args+=(-DCUDAToolkit_ROOT="$CUDA_ROOT" -DTENSORRT_INCLUDE_DIR="$TRT_INCLUDE" -DTENSORRT_LIBRARY="$TRT_LIB/libnvinfer.so")
+fi
 if [[ "$needs_sparse" == ON ]]; then
     # Prefer matching system Protobuf headers over /usr/local.
     PB_INCLUDE="$BUILD_DIR/protobuf-include"
@@ -323,7 +337,11 @@ cmake --install "$BUILD_DIR"
 {
     printf 'export LD_LIBRARY_PATH=%q\n' "$INSTALL_PREFIX/lib:$RUNTIME_LIBS"
     printf 'export CMAKE_PREFIX_PATH=%q\n' "$INSTALL_PREFIX"
-    printf 'export PATH=%q:"$PATH"\n' "$INSTALL_PREFIX/bin:$CUDA_ROOT/bin:$trt_bins"
+    if [[ "$needs_gpu" == ON ]]; then
+        printf 'export PATH=%q:"$PATH"\n' "$INSTALL_PREFIX/bin:$CUDA_ROOT/bin:$trt_bins"
+    else
+        printf 'export PATH=%q:"$PATH"\n' "$INSTALL_PREFIX/bin"
+    fi
 } > "$INSTALL_PREFIX/env.sh"
 
 printf '\nBuild directory: %s\nInstall prefix: %s\n' "$BUILD_DIR" "$INSTALL_PREFIX"
@@ -353,4 +371,12 @@ if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_GRAE_3DMOT" == O
         printf 'BEVFusionDet + GRAE: python3 %q --runtime RUNTIME.yaml --nus-root RECORDING --tracker-config GRAE.yaml --demo %q --profile\n' \
             "$SDK_ROOT/tools/bevfusion_det_grae/benchmark_bevfusion_det_grae.py" "$BUILD_DIR/bevfusion_det_grae_demo"
     fi
+fi
+
+if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_GRAE_3DMOT" == ON && "$PERCEPTION_ENABLE_CV_PREDICTOR" == ON ]]; then
+    for detector in centerpoint bevfusion_det; do
+        if [[ "$detector" == centerpoint && "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" != ON ]]; then continue; fi
+        if [[ "$detector" == bevfusion_det && "$PERCEPTION_ENABLE_BEVFUSION_DET" != ON ]]; then continue; fi
+        printf 'Detection + GRAE + CV demo: %q (tools/%s_grae_cv_predictor/)\n' "$BUILD_DIR/${detector}_grae_cv_predictor_demo" "$detector"
+    done
 fi

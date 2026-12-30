@@ -1,6 +1,6 @@
 # 构建与安装
 
-SDK 要求 CMake 3.22+、C++17、Ubuntu 22.04。检测器使用 CUDA、TensorRT、libspconv（仓库 `third_party/libspconv`）、Protobuf/protoc、yaml-cpp；BEVFusionDet 另需 Eigen3。GRAE-only 只需 CUDA Runtime 开发包、TensorRT 10.3+ 和 yaml-cpp，不启用 CUDA 编译语言，也不需要检测器专用依赖。BEVFusionDet 文件读取示例/测试另需 libjpeg-dev、libpng-dev；生产推理库不依赖这两项。SDK 不自动安装 GPU 驱动、TensorRT 或模型。
+SDK 要求 CMake 3.22+、C++17、Ubuntu 22.04。检测器使用 CUDA、TensorRT、libspconv（仓库 `third_party/libspconv`）、Protobuf/protoc、yaml-cpp；BEVFusionDet 另需 Eigen3。GRAE-only 只需 CUDA Runtime 开发包、TensorRT 10.3+ 和 yaml-cpp，不启用 CUDA 编译语言，也不需要检测器专用依赖。BEVFusionDet 文件读取示例/测试另需 libjpeg-dev、libpng-dev；生产推理库不依赖这两项。CV-only 只需 C++17 和 yaml-cpp；平台脚本也支持关闭三个 GPU 后端、仅启用 CV。SDK 不自动安装 GPU 驱动、TensorRT 或模型。
 
 ## 平台配置
 
@@ -39,21 +39,22 @@ bash install_orin.sh --check-only
 bash install_orin.sh
 ~~~
 
-三个真实后端均可独立选择，两个平台脚本使用同一安装流程：
+四个真实算法均可独立选择，两个平台脚本使用同一安装流程：
 
 | 环境变量 / CMake 开关 | 平台脚本默认值 |
 |---|---|
 | PERCEPTION_ENABLE_CENTERPOINT_VOXEL | ON |
 | PERCEPTION_ENABLE_BEVFUSION_DET | ON |
 | PERCEPTION_ENABLE_GRAE_3DMOT | ON |
+| PERCEPTION_ENABLE_CV_PREDICTOR | ON |
 | BUILD_TESTING | ON |
 | PERCEPTION_BUILD_EXAMPLES | ON |
 
-平台脚本的开关接受 ON/OFF，三个真实后端至少启用一个；支持任意非空组合。手工 CMake 的新构建默认启用三个真实后端；新 Mock 构建默认关闭三个真实后端，no-backend 需显式全部关闭。已有 CMakeCache 保留原有开关值，平台脚本会通过显式参数更新后端开关。以下示例只启用 GRAE 并构建生产库：
+平台脚本的开关接受 ON/OFF，四个真实算法至少启用一个；支持任意非空组合。手工 CMake 的新构建默认启用四个真实算法；新 Mock 构建默认关闭四个真实算法，no-backend 需显式全部关闭。已有 CMakeCache 保留原有开关值，平台脚本会通过显式参数更新后端开关。以下示例只启用 GRAE 并构建生产库：
 
 ~~~bash
 PERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF PERCEPTION_ENABLE_BEVFUSION_DET=OFF \
-  PERCEPTION_ENABLE_GRAE_3DMOT=ON BUILD_TESTING=OFF PERCEPTION_BUILD_EXAMPLES=OFF \
+  PERCEPTION_ENABLE_GRAE_3DMOT=ON PERCEPTION_ENABLE_CV_PREDICTOR=OFF BUILD_TESTING=OFF PERCEPTION_BUILD_EXAMPLES=OFF \
   INSTALL_PREFIX="$HOME/.local/perception-grae" bash install_x86_64.sh
 ~~~
 
@@ -66,6 +67,8 @@ Orin 使用相同选项。所有组合均支持 `--package`；`--check-only` 仅
 | 目标 | 条件 |
 |---|---|
 | SDK、版本查询工具 | 正常构建；共享库只链接启用的真实后端或独立 Mock 实现 |
+| CenterPointGRAETracker / BEVFusionDetGRAETracker | 所需检测器和 GRAE 同时启用；不依赖 Examples 或测试开关 |
+| CenterPointGRAETrackerCVPredictor / BEVFusionDetGRAETrackerCVPredictor | 对应检测器、GRAE、CV 同时启用；对应 demo 另需 Examples=ON |
 | CenterPoint / BEV / GRAE 公共示例 | PERCEPTION_BUILD_EXAMPLES=ON 且对应后端启用 |
 | 检测器 + GRAE 组合示例 | Examples=ON，且检测器和 GRAE 同时启用 |
 | centerpoint_reference、BEV/GRAE module probe | 对应后端启用，且 BUILD_TESTING 或 Examples 至少一项开启 |
@@ -79,7 +82,7 @@ Orin 使用相同选项。所有组合均支持 `--package`；`--check-only` 仅
 ~~~bash
 cmake -S . -B build/production-grae -DCMAKE_BUILD_TYPE=Release \
   -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF \
-  -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=ON \
+  -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=ON -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF \
   -DBUILD_TESTING=OFF -DPERCEPTION_BUILD_EXAMPLES=OFF \
   -DTENSORRT_ROOT=/absolute/path/to/TensorRT/targets/x86_64-linux-gnu
 cmake --build build/production-grae -j4
@@ -112,7 +115,7 @@ cmake --build build-mock -j4
 ctest --test-dir build-mock --output-on-failure
 
 cmake -S . -B build-empty -DPERCEPTION_ENABLE_CENTERPOINT_VOXEL=OFF \
-  -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF \
+  -DPERCEPTION_ENABLE_BEVFUSION_DET=OFF -DPERCEPTION_ENABLE_GRAE_3DMOT=OFF -DPERCEPTION_ENABLE_CV_PREDICTOR=OFF \
   -DPERCEPTION_STRICT_WARNINGS=ON
 cmake --build build-empty -j4
 ctest --test-dir build-empty --output-on-failure
@@ -124,7 +127,8 @@ ctest --test-dir build-empty --output-on-failure
 
 - CenterPoint：`tools/centerpoint_voxel/convert_centerpoint_model.py` 为已验证的 v8.0 导出生成独立部署包（明确模型坐标及目标机 `trtexec`）。PCD/BIN 示例与模型约束见 [CenterPoint](CENTERPOINT_VOXEL.md)。
 - BEVFusionDet：在目标 GPU 上构建三个 TensorRT Engine、保留 SparseEncoder ONNX，使用含实际 frustum_axes 的 V2 源包，配置真实标定；部署、原始 Recording 推理、GPU 容量检查和可视化见 [BEVFusionDet](BEVFUSION_DET.md)。
-- GRAE：独立 Spatial/Temporal Engine 和模型 manifest，按 [GRAE](GRAE_3DMOT.md) 准备模型与参考数据。
+- CV：独立 CPU 恒速预测，配置、单独构建和安装消费见 [CVPredictor](CV_PREDICTOR.md)。
+- GRAE：Spatial/Temporal Engine 和内嵌模型的单文件部署 YAML，按 [GRAE](GRAE_3DMOT.md) 准备模型与参考数据。
 - 普通安装只提供 SDK 库、头文件、CMake 配置及版本查询；示例和 Python 工具保留在源码树，不随 DEB 安装。
 
 应用端 CMake：
@@ -134,6 +138,8 @@ find_package(Perception 0.4.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)
 target_link_libraries(your_app PRIVATE Perception::perception)
 ~~~
 
-将 `CenterPointVoxel` 改为 `BEVFusionDet` 或 `GRAE3DMOT` 即可请求对应真实组件。独立示例与安装消费检查见 [Examples](../examples/README.md)。
+还可请求 CVPredictor、CenterPointGRAETrackerCVPredictor、BEVFusionDetGRAETrackerCVPredictor；预测组合须同时启用对应检测器、GRAE 和 CV。
+
+将 `CenterPointVoxel` 改为 `BEVFusionDet`、`GRAE3DMOT`、`CenterPointGRAETracker` 或 `BEVFusionDetGRAETracker` 即可请求对应真实组件。组合组件要求对应检测器和 GRAE 同时启用，无额外开关；缺少所需后端时 CMake 拒绝组件请求，组合工厂返回 NotSupported。组合调用见 [检测与跟踪](DETECTION_TRACKING.md#公共-c-组合接口)，独立示例与安装消费检查见 [Examples](../examples/README.md)。
 
 发布前应在**干净构建目录**重新运行所选后端测试、目标 Engine 推理、外部消费者和安装检查，不能把旧构建目录里运行的测试当作最新提交的验证。DEB 部署见 [打包](PACKAGING.md)，验收边界见 [验证状态](VALIDATION.md)。

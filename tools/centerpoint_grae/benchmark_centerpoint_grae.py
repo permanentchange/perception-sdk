@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Benchmark real CenterPoint -> GRAE tracking on an Ego PCD Recording."""
+"""Benchmark the CenterPointGRAETracker SDK on an Ego PCD Recording."""
 from pathlib import Path
 import sys
 import yaml

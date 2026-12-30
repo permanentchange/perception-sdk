@@ -2,6 +2,7 @@
 // Internal synchronous runtime. Same-instance calls must be serial.
 #include <perception/status.hpp>
 #include "contract.hpp"
+#include <perception/grae_3dmot.hpp>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -31,7 +32,7 @@ struct Output {
 };
 class Runtime {
 public:
-    static Status Create(const std::string& model_config, int device, std::unique_ptr<Runtime>& output);
+    static Status Create(const GRAEModelConfig& model, int device, std::unique_ptr<Runtime>& output);
     ~Runtime();
     Runtime(const Runtime&) = delete;
     Runtime& operator=(const Runtime&) = delete;
