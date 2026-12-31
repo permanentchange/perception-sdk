@@ -2,6 +2,7 @@
 #include "models/grae/geometry.hpp"
 #include "common/tracking_history.hpp"
 #include <yaml-cpp/yaml.h>
+#include "common/config_yaml.hpp"
 #include <filesystem>
 #include <set>
 #include <utility>
@@ -37,14 +38,17 @@ Profile ReadProfile(const YAML::Node& node, int capacity) {
 
 namespace perception {
 Status LoadGRAEKFTrackerConfig(const std::string& path, GRAEKFTrackerConfig& output) {
+    return LoadGRAEKFTrackerConfig(path,output,{});
+}
+Status LoadGRAEKFTrackerConfig(const std::string& path, GRAEKFTrackerConfig& output,const std::string& section) {
     try {
-        const auto root = YAML::LoadFile(path);
+        const auto root = config_yaml::Read(path,section,"grae_kf");
         grae_kf::Require(!root["model_config"].IsDefined(),
                       "model_config is no longer supported; inline model in the GRAE deployment YAML",ErrorCode::InvalidConfig);
-        grae_kf::Keys(root, {"schema_version", "kind", "model", "device_id", "ego_frame_id", "object_classes", "class_mapping",
+        grae_kf::Keys(root, {"schema_version", "kind", "model", "runtime", "tools", "object_classes", "class_mapping",
                           "history", "association", "lifecycle", "kalman"});
-        grae_kf::Require(root["schema_version"].as<int>()==1 && root["kind"].as<std::string>()=="grae_kf",
-                      "Expected single-file grae_kf schema_version 1",ErrorCode::InvalidConfig);
+        grae_kf::Require(root["schema_version"].as<int>()==2 && root["kind"].as<std::string>()=="grae_kf",
+                      "Expected single-file grae_kf schema_version 2",ErrorCode::InvalidConfig);
         GRAEKFTrackerConfig config;
         const auto base=std::filesystem::absolute(path).parent_path();
         const auto model=root["model"];
@@ -97,10 +101,11 @@ Status LoadGRAEKFTrackerConfig(const std::string& path, GRAEKFTrackerConfig& out
         }
         grae_kf::Require(grae_kf::ValidKalmanConfig(config.kalman),"Invalid kalman parameters",ErrorCode::InvalidConfig);
         grae_kf::CheckParameters(config.association,config.lifecycle);
-        config.device_id = root["device_id"].as<std::int32_t>();
-        config.ego_frame_id = root["ego_frame_id"].as<std::string>();
+        config_yaml::Keys(root["runtime"],{"device_id","ego_frame_id"});
+        config.device_id = root["runtime"]["device_id"].as<std::int32_t>();
+        config.ego_frame_id = root["runtime"]["ego_frame_id"].as<std::string>();
         grae_kf::Require(config.device_id >= 0 && !config.ego_frame_id.empty(), "Invalid device/frame", ErrorCode::InvalidConfig);
-        grae_kf::Require(root["object_classes"].IsSequence() && root["object_classes"].size() > 0,
+        grae_kf::Require((!section.empty() && !root["object_classes"]) || (root["object_classes"].IsSequence() && root["object_classes"].size() > 0),
                       "object_classes must be a nonempty sequence", ErrorCode::InvalidConfig);
         for (const auto& item : root["object_classes"]) {
             grae_kf::Keys(item, {"id", "name"});
@@ -120,9 +125,11 @@ Status LoadGRAEKFTrackerConfig(const std::string& path, GRAEKFTrackerConfig& out
                               "Duplicate class_mapping key: " + name, ErrorCode::InvalidConfig);
             }
         }
-        grae_kf::ClassMapping mapping;
-        const auto checked = grae_kf::BuildClassMapping(config.object_classes,mapping,config.class_mapping);
-        if (!checked.ok()) return {checked.code,path + ": " + checked.message};
+        if (!config.object_classes.empty()) {
+            grae_kf::ClassMapping mapping;
+            const auto checked = grae_kf::BuildClassMapping(config.object_classes,mapping,config.class_mapping);
+            if (!checked.ok()) return {checked.code,path + ": " + checked.message};
+        }
         const auto status = grae_kf::ValidateModel(config.model);
         if (!status.ok()) return {status.code,path + ": " + status.message};
         output = std::move(config);

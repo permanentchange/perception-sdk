@@ -27,7 +27,7 @@ cmake --build build/streaming-bevfusion-consumer -j4
 
 RUN=/absolute/path/to/benchmark_run
 ./build/streaming-bevfusion-consumer/streaming_bevfusion_det \
-  "$RUN/runtime.yaml" "$RUN/jobs.yaml" --cycles 2
+  "$RUN/config.yaml" "$RUN/jobs.yaml" --cycles 2
 ~~~
 
 输入描述来自 [Recording benchmark](../../docs/BENCHMARK.md) 运行目录，直接引用原始传感器文件。

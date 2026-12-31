@@ -2,7 +2,7 @@
 """Render saved CenterPointVoxel benchmark detections over Ego-frame point clouds.
 
 Usage:
-    python3 tools/centerpoint_voxel/visualize_centerpoint_voxel.py RUN_DIRECTORY
+    python3 tools/centerpoint_voxel/visualize.py -i RUN_DIRECTORY
 
 Reads measurements.jsonl and, when available, report.json from the benchmark
 directory. Supports ASCII/uncompressed little-endian binary PCD and explicitly
@@ -22,7 +22,6 @@ import re
 import shutil
 import statistics
 import subprocess
-import tempfile
 import sys
 
 import numpy as np
@@ -37,6 +36,9 @@ from point_cloud_io import read_pcd as read_pcd_fields
 DEFAULT_FIELDS = "x,y,z,intensity,has_intensity"
 POINT_LIMIT = 2_000_000
 COLORS = ("orange", "lime", "deepskyblue", "magenta", "yellow", "cyan")
+
+
+from cli_common import ArgumentParser, add_input, add_output, add_config, create_output_dir
 
 
 def resolve_path(base, value):
@@ -90,21 +92,22 @@ def load_results(path):
 def load_classes(deployment):
     with deployment.open(encoding="utf-8") as stream:
         config = yaml.safe_load(stream)
-    model_path = resolve_path(deployment.parent, config["model_config_path"])
-    with model_path.open(encoding="utf-8") as stream:
-        model = yaml.safe_load(stream)
-    if model.get("kind") != "centerpoint_voxel":
-        raise ValueError(f"Expected CenterPointVoxel model manifest: {model_path}")
+    if config.get("schema_version") == 2:
+        if config.get("kind") != "centerpoint_voxel":
+            raise ValueError("Expected CenterPointVoxel config")
+        model = config
+    else:
+        # Reading saved legacy results is supported; inference accepts only schema 2.
+        model_path = resolve_path(deployment.parent, config["model_config_path"])
+        with model_path.open(encoding="utf-8") as stream:
+            model = yaml.safe_load(stream)
     return {int(item["id"]): str(item["name"])
             for item in model["model"]["public_classes"]}
 
 
 def video_timeline(root, options, frame_ids, rate):
     """Match recorded inputs to capture times and quantize only relative times."""
-    if __package__:
-        from .benchmark_centerpoint_voxel import load_nus_inputs
-    else:
-        from benchmark_centerpoint_voxel import load_nus_inputs
+    from centerpoint_voxel.benchmark import load_nus_inputs
 
     manifest = root / "inputs.yaml"
     if manifest.is_file():
@@ -303,11 +306,11 @@ def draw_bev(points, detections, classes, range_m, size, title, target):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__,
+    parser = ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("input_dir", type=Path, help="CenterPointVoxel benchmark run directory")
-    parser.add_argument("--output-dir", type=Path, help="New output directory; default: input_dir/bev-...")
-    parser.add_argument("--deployment", type=Path, help="Deployment YAML for class names; default from report.json")
+    add_input(parser, required=True, help="Saved result directory")
+    add_output(parser, help="New exact directory; default: unique directory under the input")
+    add_config(parser, help="Deployment YAML for class names; default from saved metadata")
     parser.add_argument("--fields", help="Float32 BIN layout; default from report.json, otherwise " + DEFAULT_FIELDS)
     parser.add_argument("--frame", action="append", help="Select input path, filename or unique stem; repeatable")
     parser.add_argument("--score-threshold", type=float, default=0.0,
@@ -329,9 +332,9 @@ def main(argv=None):
         parser.error("--image-size must be in [128, 8192]")
     if not math.isfinite(args.rate) or args.rate <= 0:
         parser.error("--rate must be positive and finite")
-    if args.reuse_images is not None and (not args.mp4 or args.output_dir is not None):
-        parser.error("--reuse-images requires --mp4 and cannot be combined with --output-dir")
-    root = args.input_dir.expanduser().resolve()
+    if args.reuse_images is not None and (not args.mp4 or args.output is not None):
+        parser.error("--reuse-images requires --mp4 and cannot be combined with --output")
+    root = args.input.expanduser().resolve()
     frames = load_results(root / "measurements.jsonl")
     report_path = root / "report.json"
     report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file() else {}
@@ -342,26 +345,28 @@ def main(argv=None):
             or any(not re.fullmatch(r"[a-z][a-z0-9_]*", name) for name in fields)):
         parser.error("--fields requires 3..32 unique field names including x,y,z")
 
-    deployment = args.deployment
+    deployment = args.config
+    if deployment is None and (root / "config.yaml").is_file():
+        deployment = root / "config.yaml"
     if deployment is None:
         # The recorded demo command stores the resolved deployment path, even
         # when options.deployment originally contained a path relative to CWD.
         command = report.get("command", [])
         if len(command) > 2 and command[1] == "--benchmark":
             deployment = Path(command[2])
-        elif options.get("deployment"):
-            deployment = Path(options["deployment"])
+        elif options.get("config") or options.get("deployment"):
+            deployment = Path(options.get("config") or options["deployment"])
     classes = {int(row["id"]): row["name"] for row in report.get("metadata", {}).get("classes", [])}
-    if args.deployment is not None or (not classes and deployment is not None):
+    if args.config is not None or (not classes and deployment is not None):
         deployment = deployment.expanduser().resolve()
         if deployment.is_file():
             classes = load_classes(deployment)
-        elif args.deployment is not None:
+        elif args.config is not None:
             raise FileNotFoundError(deployment)
         else:
             print(f"Class configuration unavailable: {deployment}; using numeric class IDs.")
     elif not classes:
-        print("No deployment configuration recorded; using numeric class IDs (--deployment supplies names).")
+        print("No deployment configuration recorded; using numeric class IDs (--config supplies names).")
 
     selected = set(frames)
     if args.frame:
@@ -393,11 +398,7 @@ def main(argv=None):
         add_gallery_video(output, video, args.rate)
         print(f"Video: {video}")
         return
-    if args.output_dir is None:
-        output = Path(tempfile.mkdtemp(prefix="bev-", dir=root))
-    else:
-        output = args.output_dir.expanduser().resolve()
-        output.mkdir(parents=True, exist_ok=False)
+    output = create_output_dir(args.output, parent=root, prefix="bev-")
     print(f"Output: {output}", flush=True)
     gallery = []
     filenames = []

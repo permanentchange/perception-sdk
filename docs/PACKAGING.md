@@ -69,11 +69,9 @@ CV-only 生产包可通过关闭四个 GPU 后端、启用 PERCEPTION_ENABLE_CV_
 ~~~bash
 DEB=/absolute/path/to/perception-sdk_0.4.0-1_target_arch.deb
 RUN=/absolute/path/to/bevfusion_benchmark_run
-MODEL=/absolute/path/to/v2/model.yaml
 python3 -B tests/installed_bevfusion_det_consumer.py \
   --deb "$DEB" \
   --prepared-dir "$RUN" \
-  --model-config "$MODEL" \
   --work-dir "$PWD/test_outputs/bevfusion_det/installed-consumer-new"
 ~~~
 

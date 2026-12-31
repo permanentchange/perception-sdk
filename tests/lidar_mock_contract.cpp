@@ -5,11 +5,11 @@
 #define CHECK(x) do {if(!(x)){std::cerr<<__LINE__<<": "<<#x<<'\n';return 1;}}while(false)
 int main() {
     using namespace perception;
-    CenterPointVoxelConfig c;c.model_config_path="mock://centerpoint_voxel";
+    CenterPointVoxelConfig c;c.model.sparse_onnx="mock://centerpoint_voxel";
     std::unique_ptr<ILidarDetector> detector;
     CHECK(CreateCenterPointVoxel(c,detector).ok());
     CHECK(detector->object_classes().size()==2);
-    auto* before=detector.get();auto bad=c;bad.model_config_path="actual.yaml";
+    auto* before=detector.get();auto bad=c;bad.model.sparse_onnx="actual.yaml";
     CHECK(!CreateCenterPointVoxel(bad,detector).ok() && detector.get()==before);
     CHECK(LoadCenterPointVoxelConfig("unused",c).code==ErrorCode::NotSupported);
     mock_fixture::Input storage;auto f=storage.frame(0,1);

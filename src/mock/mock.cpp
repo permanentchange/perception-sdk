@@ -253,6 +253,7 @@ Status LoadBEVFusionConfig(const std::string&, BEVFusionConfig&) {
 Status LoadGRAETrackerConfig(const std::string&, GRAETrackerConfig&) {
     return unsupported("TEST-ONLY mock: construct typed config; YAML loader not implemented");
 }
+Status LoadGRAETrackerConfig(const std::string& path,GRAETrackerConfig& output,const std::string&) {return LoadGRAETrackerConfig(path,output);}
 Status CreateBEVFusion(const BEVFusionConfig& c, std::unique_ptr<IBEVFusion>& instance) {
     return guard([&]() -> Status {
         if (c.model_config_path != "mock://bevfusion" || c.device_id < 0 || c.ego_frame_id.empty() || c.cameras.empty())

@@ -34,7 +34,7 @@ int main(int argc,char** argv) {
         Expect(LoadGRAETrackerConfig(file.string(),config).ok(),"single-file template load failed");
         Expect(config.model.spatial_engine_path==(temp.path/"assets/grae_spatial.engine").string() &&
                config.model.n.max==128 && config.model.m.opt==48,"relative engine path/profile");
-        const std::string deployment=R"(schema_version: 1
+        const std::string deployment=R"(schema_version: 2
 kind: grae_3dmot
 model:
   spatial_engine: assets/grae_spatial.engine
@@ -44,8 +44,9 @@ model:
     M: {min: 1, opt: 48, max: 256}
   feature_dimension: 128
   classes: [car, pedestrian, bicycle, bus, motorcycle, trailer, truck]
-device_id: 1
-ego_frame_id: ego
+runtime:
+  device_id: 1
+  ego_frame_id: ego
 object_classes:
   - {id: -2147483648, name: car}
   - {id: 12, name: pedestrian}
@@ -94,7 +95,7 @@ lifecycle:
         for (const auto& invalid : {
             deployment+"model_config: model.yaml\n", // mixed and legacy formats are rejected
             std::string("model_config: model.yaml\ndevice_id: 0\n"),
-            Changed(deployment,"schema_version: 1","schema_version: 2"),
+            Changed(deployment,"schema_version: 2","schema_version: 1"),
             Changed(deployment,"device_id: 1","device_id: -1"),
             Changed(deployment,"ego_frame_id: ego","ego_frame_id: ''"),
             Changed(deployment,"id: 12","id: -2147483648"),

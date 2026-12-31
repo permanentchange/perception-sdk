@@ -67,6 +67,7 @@ perception-sdk-version --version
 |---|---|
 | [开发约束](AGENTS.md) | 后续修改的简洁边界与验证要求 |
 | [架构](docs/ARCHITECTURE.md) | 公共层、算法层及内部 CUDA 基础设施边界 |
+| [单文件配置](docs/CONFIGURATION.md) | 算法配置模块、部署和一次性迁移 |
 | [API](docs/API_SPEC.md) / [数据](docs/DATA_SPEC.md) | 生命周期、错误、坐标和内存约定 |
 | [验证状态](docs/VALIDATION.md) | 已验证范围和正式发布前必须完成的检查 |
 | [第三方来源](third_party/README.md) | libspconv 和改编代码的来源与许可注意事项 |

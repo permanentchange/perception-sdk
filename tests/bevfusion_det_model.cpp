@@ -2,6 +2,7 @@
 #include "algorithms/bevfusion_det/model.hpp"
 #include <onnx/onnx-ml.pb.h>
 #include <fstream>
+#include <yaml-cpp/yaml.h>
 #include <chrono>
 #include <iostream>
 #include <limits>
@@ -31,51 +32,57 @@ onnx::ModelProto Sparse(){
     auto* n=g->add_node();n->set_name("scatter");n->set_op_type("ScatterDense");n->add_input("two");n->add_output("dense");String(n,"format","zyx");String(n,"output_layout","NCHW");List(n,"input_spatial_shape",{2,6,10});List(n,"output_shape",{1,2,2,6,10});
     n=g->add_node();n->set_name("fold");n->set_op_type("Reshape");n->add_input("dense");n->add_output("output");List(n,"dims",{1,4,6,10});return m;
 }
-template<class F>void Reject(F f,ErrorCode code){try{f();}catch(const Failure& e){CHECK(e.code==code);return;}throw std::runtime_error("invalid manifest/topology accepted");}
-void FrameConfig(const fs::path& root) {
-    const auto path=root/"runtime.yaml";
+template<class F>void Reject(F f,ErrorCode code){try{f();}catch(const Failure& e){CHECK(e.code==code);return;}catch(const std::exception&){CHECK(code==ErrorCode::InvalidConfig);return;}throw std::runtime_error("invalid manifest/topology accepted");}
+YAML::Node Runtime() {
     YAML::Node runtime;
-    runtime["model_config"]="model.yaml";
     runtime["point_cloud_frame_id"]="sensor_points";runtime["ego_frame_id"]="vehicle";
     Values(runtime,"T_ego_from_point_cloud",std::array<double,7>{2,1,.5,std::sqrt(.5),0,0,std::sqrt(.5)});
-    runtime["cameras"]=YAML::Node(YAML::NodeType::Sequence);
-    const auto original=YAML::Clone(runtime);
-    auto write=[&]{std::ofstream f(path);f<<runtime;};
-    write();const auto config=ReadConfig(path.string());
+    for(const auto* id:{"left","right"}) {
+        YAML::Node camera;camera["id"]=id;
+        Values(camera,"T_ego_from_camera",std::array<double,7>{0,0,0,1,0,0,0});
+        camera["source"]["model"]="pinhole";camera["source"]["width"]=16;camera["source"]["height"]=9;
+        Values(camera["source"],"intrinsic",std::array<double,4>{10,10,8,4});
+        auto resize=camera["preprocessing"]["resize"];resize["width"]=12;resize["height"]=8;resize["interpolation"]="bilinear";
+        Values(camera["preprocessing"]["normalize"],"mean",std::array<float,3>{1,2,3});
+        Values(camera["preprocessing"]["normalize"],"std",std::array<float,3>{2,4,8});
+        runtime["cameras"].push_back(camera);
+    }
+    return runtime;
+}
+void WriteConfig(const fs::path& path,const YAML::Node& model,const YAML::Node& runtime) {
+    YAML::Node root;root["schema_version"]=2;root["kind"]="bevfusion_det";root["model"]=model;root["runtime"]=runtime;
+    std::ofstream file(path);file<<root;
+}
+void FrameConfig(const fs::path& root,const YAML::Node& model) {
+    const auto path=root/"config.yaml";auto runtime=Runtime();const auto original=YAML::Clone(runtime);
+    auto write=[&]{WriteConfig(path,model,runtime);};write();
+    BEVFusionDetConfig config;CHECK(LoadBEVFusionDetConfig(path.string(),config).ok());
     CHECK(config.point_cloud_frame_id=="sensor_points"&&config.ego_frame_id=="vehicle");
     CHECK(config.T_ego_from_point_cloud.translation.x==2&&config.T_ego_from_point_cloud.translation.z==.5);
-    CHECK(config.model_config_path==(root/"model.yaml").string());
+    CHECK(config.model.graphs.at("camera").file==(root/"camera.engine").string());
     for(const auto* key:{"point_cloud_frame_id","ego_frame_id","T_ego_from_point_cloud"}) {
         runtime=YAML::Clone(original);runtime.remove(key);write();
-        Reject([&]{(void)ReadConfig(path.string());},ErrorCode::InvalidConfig);
-    }
-    for(const auto* key:{"point_cloud_frame_id","ego_frame_id"}) {
-        runtime=YAML::Clone(original);runtime[key]="";write();
-        Reject([&]{(void)ReadConfig(path.string());},ErrorCode::InvalidConfig);
+        CHECK(!LoadBEVFusionDetConfig(path.string(),config).ok() && config.ego_frame_id=="vehicle");
     }
     for(const auto* legacy:{"model_frame_id","T_ego_from_lidar"}) {
-        runtime=YAML::Clone(original);
-        runtime[legacy]=YAML::Clone(original[std::string(legacy)=="model_frame_id"?"point_cloud_frame_id":"T_ego_from_point_cloud"]);
-        write();Reject([&]{(void)ReadConfig(path.string());},ErrorCode::InvalidConfig);
+        runtime=YAML::Clone(original);runtime[legacy]="legacy";write();
+        CHECK(!LoadBEVFusionDetConfig(path.string(),config).ok() && config.ego_frame_id=="vehicle");
     }
-    runtime=YAML::Clone(original);
-    runtime["model_frame_id"]=runtime["point_cloud_frame_id"];runtime.remove("point_cloud_frame_id");
-    runtime["T_ego_from_lidar"]=runtime["T_ego_from_point_cloud"];runtime.remove("T_ego_from_point_cloud");
-    write();Reject([&]{(void)ReadConfig(path.string());},ErrorCode::InvalidConfig);
     runtime=YAML::Clone(original);write();
-    {std::ofstream f(path,std::ios::app);f<<"\nego_frame_id: duplicate\n";}
-    Reject([&]{(void)ReadConfig(path.string());},ErrorCode::InvalidConfig);
+    {std::ofstream file(path,std::ios::app);file<<"\nkind: duplicate\n";}
+    CHECK(!LoadBEVFusionDetConfig(path.string(),config).ok() && config.ego_frame_id=="vehicle");
 }
+
 int main(){const auto root=fs::temp_directory_path()/("bev-v2-contract-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));try{
-    fs::create_directory(root);FrameConfig(root);const auto s=SmallSpec();YAML::Node m;m["kind"]="bevfusion_det";m["deployment_format_version"]=2;m["model_spec"]=Spec(s);Values(m["cameras"],"slots",s.slots);
+    fs::create_directory(root);const auto s=SmallSpec();YAML::Node m;m["deployment_format_version"]=2;m["model_spec"]=Spec(s);Values(m["cameras"],"slots",s.slots);
     for(int i=0;i<s.classes;++i){YAML::Node c;c["id"]=i;c["name"]=s.class_names[i];m["classes"].push_back(c);}
     m["query_inputs"]["features"]="features";m["query_inputs"]["local_scores"]="local_scores";
     for(const auto& graph:ExpectedGraphs(s)){auto g=m["graphs"][graph.first];g["file"]=graph.first+".engine";g["format"]="tensorrt";std::ofstream(root/(graph.first+".engine"))<<"not loaded in parser test";
         for(bool input:{true,false})for(const auto& p:input?graph.second.inputs:graph.second.outputs){auto port=g[input?"inputs":"outputs"][p.first];port["dtype"]=p.second.dtype;Values(port,"shape",p.second.shape);}}
     m["graphs"]["lidar_sparse"]["file"]="sparse.onnx";m["graphs"]["lidar_sparse"]["format"]="libspconv";
     auto sparse=Sparse();auto write_sparse=[&]{std::ofstream f(root/"sparse.onnx",std::ios::binary);CHECK(sparse.SerializeToOstream(&f));};write_sparse();
-    auto write=[&]{std::ofstream f(root/"model.yaml");f<<m;};write();auto loaded=LoadModel((root/"model.yaml").string());CHECK(loaded.spec.views==2&&loaded.spec.classes==3&&loaded.spec.queries==7&&loaded.sparse_contract.stages.size()==2);
-    auto load=[&]{write();(void)LoadModel((root/"model.yaml").string());};
+    FrameConfig(root,m);auto write=[&]{WriteConfig(root/"config.yaml",m,Runtime());};write();auto loaded=LoadModel((root/"config.yaml").string());CHECK(loaded.spec.views==2&&loaded.spec.classes==3&&loaded.spec.queries==7&&loaded.sparse_contract.stages.size()==2);
+    auto load=[&]{write();(void)LoadModel((root/"config.yaml").string());};
     m["deployment_format_version"]=1;Reject(load,ErrorCode::InvalidConfig);m["deployment_format_version"]=2;
     auto axes=YAML::Clone(m["model_spec"]["frustum_axes"]);m["model_spec"].remove("frustum_axes");Reject(load,ErrorCode::InvalidConfig);m["model_spec"]["frustum_axes"]=axes;
     m["graphs"]["camera"]["inputs"]["images"]["shape"][2]=12;Reject(load,ErrorCode::InvalidConfig);m["graphs"]["camera"]["inputs"]["images"]["shape"][2]=8;

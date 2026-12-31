@@ -35,7 +35,7 @@ int ProbeModules(const std::string& package,const fs::path& reference,const fs::
         auto& f=sparse->output(0)->features();Require(f.device()&&f.dtype()==spconv::DataType::Float16&&f.bytes()>=std::size_t(s.lidar_channels*s.BevPixels()*2)&&(f.shape==std::vector<std::int64_t>{1,s.lidar_channels,s.bev[0],s.bev[1]}||f.shape==std::vector<std::int64_t>(s.sparse_dense.begin(),s.sparse_dense.end())),"Bad sparse probe output");
         HalfToFloat(f.ptr(),bev.as<float>(),s.lidar_channels*s.BevPixels(),stream);std::vector<float> host(s.lidar_channels*s.BevPixels());PERCEPTION_CUDA(cudaMemcpyAsync(host.data(),bev.data(),host.size()*4,cudaMemcpyDeviceToHost,stream));PERCEPTION_CUDA(cudaStreamSynchronize(stream));save("lidar_bev",host,{1,s.lidar_channels,s.bev[0],s.bev[1]});
         for(const std::string id:{"camera","bev_features","query_decoder"}) {
-            Engine e(model.files.at(id),model.manifest["graphs"][id]);std::vector<std::vector<char>> storage;
+            Engine e(model.files.at(id),model.graphs.at(id));std::vector<std::vector<char>> storage;
             for(auto& p:e.ports)if(p.second.input){storage.push_back(read(p.first,p.second.bytes));e.Upload(p.first,storage.back().data(),stream);}
             e.Run(stream);for(auto& p:e.ports)if(!p.second.input){auto a=e.Download(p.first,stream);save(id+"."+p.first,a,p.second.shape);}
         }

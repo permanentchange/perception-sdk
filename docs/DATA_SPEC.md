@@ -32,7 +32,7 @@ XYZ 必需且为 Float32/m。Intensity、Time、Ring、has_intensity 等由模�
 
 stride>0，字段不越界；即使点数为0也提供有效布局。非空缓冲区至少覆盖 `point_count*point_stride`，乘法检查溢出。超出模型接受点数默认拒绝，不能静默截断。非有限值如何处理属于算法明确的预处理策略。
 
-CenterPoint 根据 manifest 的模型字段顺序打包，只有显式声明 default 的缺失非XYZ字段才允许补值。连续 Float32且无需坐标转换时使用直接路径；其他支持布局在CPU/GPU各自重排。原始文件读取和PCD/BIN整理属于应用工具，不属于核心API；直接读取 Recording 不改变 SDK 的字段、坐标、同步和缓冲区要求。
+CenterPoint 根据 配置 model 的字段顺序打包，只有显式声明 default 的缺失非XYZ字段才允许补值。连续 Float32且无需坐标转换时使用直接路径；其他支持布局在CPU/GPU各自重排。原始文件读取和PCD/BIN整理属于应用工具，不属于核心API；直接读取 Recording 不改变 SDK 的字段、坐标、同步和缓冲区要求。
 
 ## 4. 图像、标定与上下文
 
@@ -52,7 +52,7 @@ Object Classes 用完整有符号 int32_t ID（包括负数），Detection与绑
 
 OCC：0=Free，255=Unknown，1..254=占用语义类别。Unknown不是Free；栅格外无数据不代表Free；语义占用也不直接等于不可通行。模型不具有可见性/未知估计能力时不得伪造此能力。
 
-CenterPoint 内部分清 Task-local→模型global→公共ID。NMS分组、逐类阈值按模型ID定义，之后才映射到公共ID；映射null表示不对外输出。被过滤的模型类仍可能按配置参与前面的NMS，不能擅自移动处理顺序。BEVFusionDet 输出 manifest 中模型类别索引；GRAE 按已绑定输入业务类别映射到模型索引，输出保留业务 ID。
+CenterPoint 内部分清 Task-local→模型global→公共ID。NMS分组、逐类阈值按模型ID定义，之后才映射到公共ID；映射null表示不对外输出。被过滤的模型类仍可能按配置参与前面的NMS，不能擅自移动处理顺序。BEVFusionDet 输出 model 模块中模型类别索引；GRAE 按已绑定输入业务类别映射到模型索引，输出保留业务 ID。
 
 ## 6. Detection、Occupancy、Tracking
 

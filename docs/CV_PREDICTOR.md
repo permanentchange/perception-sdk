@@ -13,13 +13,14 @@ history:
 
 所有 Tracker 入口使用此配置，默认 6 秒，0 关闭。历史保存每个成功帧的 Header、EgoPose 和完整目标数组；使用真实时间窗口 `[t-duration,t)`，当前帧在 objects 中。包括空帧和窗口内已经消失的 ID。此缓存不改变模型 M、关联、删除或漏检规则。原算法速度直接输出，不附加速度平滑或静止判定。
 
-CV 配置独立于 Tracker，模板为 [deployment.example.yaml](../models/cv_predictor/deployment.example.yaml)：
+CV 配置独立于 Tracker，模板为 [config.example.yaml](../models/cv_predictor/config.example.yaml)：
 
 ```yaml
-schema_version: 1
+schema_version: 2
 kind: cv_predictor
-horizon_sec: 6.0
-rate_hz: 10.0
+prediction:
+  horizon_sec: 6.0
+  rate_hz: 10.0
 ```
 
 默认为 +0.1 秒至 +6 秒的 60 个未来采样，不包含当前点。horizon_sec=0 关闭未来；频率须有限且为正。步长 `round(1e9/rate_hz)`、时域 `round(1e9*horizon_sec)` 均以整数纳秒计算，保留不超过时域的完整步数。正时域无采样、不可表示的步长或时间溢出明确拒绝。
@@ -32,11 +33,7 @@ CV 使用当前跟踪目标的原生 XY 速度，`p(τ)=(x+vx*τ,y+vy*τ,z)`。�
 #include <perception/centerpoint_grae_cv_predictor.hpp>
 
 perception::CenterPointGRAETrackerCVPredictorConfig config;
-auto status = perception::LoadCenterPointVoxelConfig("detector.yaml", config.detector);
-if (!status.ok()) return status;
-status = perception::LoadGRAETrackerConfig("grae.yaml", config.tracker);
-if (!status.ok()) return status;
-status = perception::LoadCVPredictorConfig("cv.yaml", config.predictor);
+auto status = perception::LoadCenterPointGRAETrackerCVPredictorConfig("config.yaml", config);
 if (!status.ok()) return status;
 
 std::unique_ptr<perception::ICenterPointGRAETrackerCVPredictor> algorithm;
@@ -84,23 +81,23 @@ build/cv-consumer/cv_predictor_consumer
 BUILD_DIR=build/release
 NUS_ROOT=/path/to/recording_export
 
-python3 tools/centerpoint_grae_cv_predictor/benchmark_centerpoint_grae_cv_predictor.py detector.yaml \
-  --tracker-config grae.yaml --predictor-config cv.yaml --nus-root "$NUS_ROOT" \
+python3 tools/centerpoint_grae_cv_predictor/benchmark.py --config combined.yaml \
+  --nus-root "$NUS_ROOT" \
   --demo "$BUILD_DIR/centerpoint_grae_cv_predictor_demo" --profile
 
-python3 tools/bevfusion_det_grae_cv_predictor/benchmark_bevfusion_det_grae_cv_predictor.py \
-  --runtime runtime.yaml --tracker-config grae.yaml --predictor-config cv.yaml --nus-root "$NUS_ROOT" \
+python3 tools/bevfusion_det_grae_cv_predictor/benchmark.py \
+  --config config.yaml --nus-root "$NUS_ROOT" \
   --demo "$BUILD_DIR/bevfusion_det_grae_cv_predictor_demo" --profile
 
-python3 tools/centerpoint_grae_cv_predictor/visualize_centerpoint_grae_cv_predictor.py /path/to/run \
-  --range-m 50 --trail-seconds 6 --mp4 --rate 1
-python3 tools/bevfusion_det_grae_cv_predictor/visualize_bevfusion_det_grae_cv_predictor.py /path/to/run \
-  --range-m 50 --trail-seconds 6 --mp4 --rate 1
+python3 tools/centerpoint_grae_cv_predictor/visualize.py --input /path/to/run \
+  --range-m 50 --trail-sec 6 --mp4 --rate 1
+python3 tools/bevfusion_det_grae_cv_predictor/visualize.py --input /path/to/run \
+  --range-m 50 --trail-sec 6 --mp4 --rate 1
 ```
 
-省略 `--predictor-config` 时使用 6 秒、10 Hz，并在运行目录保存有效 predictor.yaml。仅实现 `--pose-mode planar`，full 明确未实现；不自动分段或按断档 Reset。`--iterations` 仅取连续序列前 N 帧，不循环、不预热。一次完整 Infer 的 pipeline_wall 包括历史快照和 CV 计算；Profile 保留 detector./tracker. 并增加 predictor. 组件。数据读取、序列组织和 JSON 输出在应用层。
+predictor.prediction 默认 6 秒、10 Hz；运行目录只保存完整 config.yaml。仅实现 `--pose-mode planar`，full 明确未实现；不自动分段或按断档 Reset。`--iterations` 仅取连续序列前 N 帧，不循环、不预热。一次完整 Infer 的 pipeline_wall 包括历史快照和 CV 计算；Profile 保留 detector./tracker. 并增加 predictor. 组件。数据读取、序列组织和 JSON 输出在应用层。
 
-结果 JSONL 包含 SDK history 与 predictions；可视化将历史快照按位姿投影为实线，未来轨迹以当前 Ego 坐标绘制为虚线。`--trail-seconds` 只限制显示，不增加 SDK 未保存的历史；旧结果可使用原来的历史累积显示。MP4 按原始时间顺序和间隔播放，`--rate` 仅控制播放速度，与预测 rate_hz 无关。
+结果 JSONL 包含 SDK history 与 predictions；可视化将历史快照按位姿投影为实线，未来轨迹以当前 Ego 坐标绘制为虚线。`--trail-sec` 只限制显示，不增加 SDK 未保存的历史；旧结果可使用原来的历史累积显示。MP4 按原始时间顺序和间隔播放，`--rate` 仅控制播放速度，与预测 rate_hz 无关。
 
 当前验证状态见 [VALIDATION](VALIDATION.md)。
 

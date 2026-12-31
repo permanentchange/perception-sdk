@@ -1,7 +1,7 @@
 #pragma once
-// Private BEVFusionDet TensorRT tensor-port adapter; no public ABI changes.
+// Private BEVFusionDet TensorRT adapter for the public typed port contract.
 #include "common/cuda.hpp"
-#include <yaml-cpp/yaml.h>
+#include <perception/bevfusion_det.hpp>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -22,7 +22,7 @@ class Engine {
     std::unique_ptr<Impl> impl_;
 public:
     std::map<std::string,Port> ports;
-    Engine(const std::string& file,const YAML::Node& graph);
+    Engine(const std::string& file,const BEVFusionDetGraphConfig& graph);
     ~Engine();
     Engine(const Engine&)=delete;
     Engine& operator=(const Engine&)=delete;

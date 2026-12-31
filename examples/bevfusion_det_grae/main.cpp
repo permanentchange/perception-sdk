@@ -13,9 +13,10 @@
 namespace {
 #ifdef PERCEPTION_DEMO_GRAE_KF
 using TrackerConfig=perception::GRAEKFTrackerConfig;
-[[maybe_unused]] constexpr auto LoadTrackerConfig=&perception::LoadGRAEKFTrackerConfig;
 using CombinedConfig=perception::BEVFusionDetGRAEKFTrackerConfig;
+[[maybe_unused]] constexpr auto LoadCombined=&perception::LoadBEVFusionDetGRAEKFTrackerConfig;
 using CombinedCVConfig=perception::BEVFusionDetGRAEKFTrackerCVPredictorConfig;
+[[maybe_unused]] constexpr auto LoadCombinedCV=&perception::LoadBEVFusionDetGRAEKFTrackerCVPredictorConfig;
 using Combined=perception::IBEVFusionDetGRAEKFTracker;
 using CombinedCV=perception::IBEVFusionDetGRAEKFTrackerCVPredictor;
 [[maybe_unused]] constexpr auto CreateCombined=&perception::CreateBEVFusionDetGRAEKFTracker;
@@ -26,9 +27,10 @@ using CombinedCV=perception::IBEVFusionDetGRAEKFTrackerCVPredictor;
 [[maybe_unused]] constexpr const char* kCVProfile="BEVFusionDetGRAEKFTrackerCVPredictor";
 #else
 using TrackerConfig=perception::GRAETrackerConfig;
-[[maybe_unused]] constexpr auto LoadTrackerConfig=&perception::LoadGRAETrackerConfig;
 using CombinedConfig=perception::BEVFusionDetGRAETrackerConfig;
+[[maybe_unused]] constexpr auto LoadCombined=&perception::LoadBEVFusionDetGRAETrackerConfig;
 using CombinedCVConfig=perception::BEVFusionDetGRAETrackerCVPredictorConfig;
+[[maybe_unused]] constexpr auto LoadCombinedCV=&perception::LoadBEVFusionDetGRAETrackerCVPredictorConfig;
 using Combined=perception::IBEVFusionDetGRAETracker;
 using CombinedCV=perception::IBEVFusionDetGRAETrackerCVPredictor;
 [[maybe_unused]] constexpr auto CreateCombined=&perception::CreateBEVFusionDetGRAETracker;
@@ -41,9 +43,9 @@ using CombinedCV=perception::IBEVFusionDetGRAETrackerCVPredictor;
 } // namespace
 
 int main(int argc,char** argv) {
-    if (argc<6) {
-        std::cerr<<"Usage: "<<argv[0]<<" (--batch|--benchmark) detector.yaml grae.yaml sequences.yaml output.jsonl "
-                   "[--static-ego] [--iterations N] [--profile] [--predictor-config CV.yaml] [--score-threshold VALUE]\n";return 2;
+    if (argc<5) {
+        std::cerr<<"Usage: "<<argv[0]<<" (--batch|--benchmark) config.yaml sequences.yaml output.jsonl "
+                   "[--static-ego] [--iterations N] [--profile] [--score-threshold VALUE]\n";return 2;
     }
     using namespace perception;using namespace tracking_example;using namespace perception::example;
     std::unique_ptr<Jsonl> output;std::string sequence_id,frame_id,operation="configuration";
@@ -51,12 +53,14 @@ int main(int argc,char** argv) {
         SelectMode(argc,argv);
         const auto options=ParseOptions(argc,argv,false);
         if (options.warmup) throw std::runtime_error("Sensor tracking requires --warmup 0");
-        BEVFusionDetConfig config;Require(LoadBEVFusionDetConfig(argv[1],config),"Load detector config");
+#ifdef PERCEPTION_DEMO_CV_PREDICTOR
+        CombinedCVConfig combined_config;Require(LoadCombinedCV(argv[1],combined_config),"Load composite config");
+#else
+        CombinedConfig combined_config;Require(LoadCombined(argv[1],combined_config),"Load composite config");
+#endif
+        auto& config=combined_config.detector;
         if (options.score_threshold) config.score_threshold=*options.score_threshold;
-        if (options.benchmark) config.diagnostic_directory.clear();
-        TrackerConfig tracker_config;Require(LoadTrackerConfig(argv[2],tracker_config),"Load tracker config");
-        if (config.ego_frame_id!=tracker_config.ego_frame_id) throw std::runtime_error("Detector/tracker Ego frame differs");
-        auto sequences=LoadSequences(argv[3],config.ego_frame_id,false,options.static_ego);
+        auto sequences=LoadSequences(argv[2],config.ego_frame_id,false,options.static_ego);
         if (options.benchmark && sequences.size()!=1) throw std::runtime_error("Benchmark requires one continuous sequence");
         std::vector<std::vector<std::pair<std::string,std::filesystem::path>>> jobs;
         for (const auto& sequence:sequences) {
@@ -87,22 +91,17 @@ int main(int argc,char** argv) {
                 bundle.context=sequences.front().frames[i].context;views.push_back(std::move(bundle));
             }
         }
-        output=std::make_unique<Jsonl>(argv[4]);
+        output=std::make_unique<Jsonl>(argv[3]);
         RunInfo info;info.algorithm=kAlgorithm;info.device=config.device_id;
         for (const auto& sequence:sequences) info.iterations+=sequence.frames.size();
 #ifdef PERCEPTION_DEMO_CV_PREDICTOR
-        CVPredictorConfig predictor_config;
-        if (!options.predictor_config.empty()) Require(LoadCVPredictorConfig(options.predictor_config,predictor_config),"Load predictor config");
         using Result=DetectionTrackingPredictionResult;
-        CombinedCVConfig combined_config{config,tracker_config,predictor_config};
         std::unique_ptr<CombinedCV> algorithm;const auto start=BenchmarkClock::now();
         operation=std::string("Create")+kCVProfile;Require(CreateCombinedCV(combined_config,algorithm),operation.c_str());
         info.composite_api=std::string("I")+kCVProfile;info.algorithm=kCVAlgorithm;
         constexpr const char* profile_algorithm=kCVProfile;
 #else
-        if (!options.predictor_config.empty()) throw std::runtime_error("Use the CV predictor demo for --predictor-config");
         using Result=DetectionTrackingResult;
-        CombinedConfig combined_config{config,tracker_config};
         std::unique_ptr<Combined> algorithm;const auto start=BenchmarkClock::now();
         operation=std::string("Create")+kProfile;Require(CreateCombined(combined_config,algorithm),operation.c_str());
         info.composite_api=std::string("I")+kProfile;
@@ -118,7 +117,7 @@ int main(int argc,char** argv) {
 #endif
         };
         output->Metadata("BEVFusionDet",algorithm->object_classes(),algorithm->supported_class_ids(),options,
-                         config.score_threshold,argv[1],argv[2],&info);
+                         config.score_threshold,argv[1],&info);
         ProfileScope profiling(options.profile);
         struct Row {std::size_t sequence,frame;Result result;Measurement measurement;};
         std::vector<Row> rows;if (options.benchmark) rows.reserve(info.iterations);

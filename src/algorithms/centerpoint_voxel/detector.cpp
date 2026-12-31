@@ -39,11 +39,11 @@ private:
 }
 Status CreateCenterPointVoxel(const CenterPointVoxelConfig& config,std::unique_ptr<ILidarDetector>& instance) {
     try {
-        if(config.device_id<0 || config.ego_frame_id.empty() || config.model_config_path.empty() ||
+        if(config.device_id<0 || config.ego_frame_id.empty() ||
            (config.score_threshold && (!std::isfinite(*config.score_threshold) || *config.score_threshold<0 || *config.score_threshold>1)))
             return {ErrorCode::InvalidConfig,"invalid CenterPoint config"};
-        centerpoint::Model model;
-        auto s=centerpoint::LoadModel(config.model_config_path,model);if(!s.ok())return s;
+        auto model=config.model;
+        auto s=centerpoint::ValidateModel(model);if(!s.ok())return s;
         if(config.score_threshold)model.final_threshold=*config.score_threshold;
         if(!std::filesystem::is_regular_file(model.sparse_onnx) || !std::filesystem::is_regular_file(model.head_engine))
             return {ErrorCode::ModelLoadFailed,"sparse ONNX or TensorRT head engine missing"};

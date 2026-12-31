@@ -1,0 +1,5 @@
+schema_version: 2
+kind: cv_predictor
+prediction:
+  horizon_sec: 6.0
+  rate_hz: 10.0

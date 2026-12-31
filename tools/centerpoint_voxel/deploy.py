@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Convert a v8.0 CenterPoint model directory into an independent SDK package."""
-import argparse
 import hashlib
 import math
 import os
@@ -14,6 +13,13 @@ try:
     import yaml
 except ImportError:
     sys.exit("Model conversion requires PyYAML (Ubuntu: sudo apt install python3-yaml)")
+
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from cli_common import ArgumentParser, add_input, add_output, add_config
+from algorithm_config import load_config, check
 
 
 class UniqueLoader(yaml.SafeLoader):
@@ -157,7 +163,7 @@ def convert(source, transform):
 
 
 def find_trtexec(explicit):
-    candidate = explicit or shutil.which("trtexec") or "/usr/src/tensorrt/bin/trtexec"
+    candidate = explicit or "trtexec"
     executable = shutil.which(candidate)
     if not executable:
         raise ValueError("trtexec not found; specify --trtexec /path/to/trtexec")
@@ -176,7 +182,7 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def build_package(source, output, transform, device=0, trtexec=None):
+def build_package(source, output, transform, config, device=None, trtexec=None):
     source = source.resolve(strict=True)
     if output.exists() or output.is_symlink():
         raise ValueError("output must not exist; choose a fresh model directory")
@@ -184,6 +190,19 @@ def build_package(source, output, transform, device=0, trtexec=None):
     if source == output or source in output.parents:
         raise ValueError("output must be outside the source model directory")
     manifest = convert(yaml.load((source/"model.yaml").read_text(encoding="utf-8"), Loader=UniqueLoader), transform)
+    check(config, "centerpoint_voxel", template=True)
+    manifest["schema_version"] = 2
+    for key, value in config.get("model", {}).items():
+        if key not in ("sparse_onnx", "head_engine", "model_to_ego") and manifest["model"].get(key) != value:
+            raise ValueError(f"Template conflicts with source model contract: {key}")
+    manifest["runtime"].update(config["runtime"])
+    manifest["postprocess"].update(config.get("postprocess", {}))
+    if "tools" in config:
+        manifest["tools"] = config["tools"]
+    device = config["runtime"].get("device_id", 0) if device is None else device
+    manifest["runtime"]["device_id"] = device
+    manifest["runtime"].setdefault("ego_frame_id", "ego")
+    check(manifest, "centerpoint_voxel")
     inputs = [source/name for name in ("centerpoint.scn.onnx", "rpn_centerhead.onnx")]
     for path in inputs:
         if not path.is_file() or path.stat().st_size == 0:
@@ -211,9 +230,8 @@ def build_package(source, output, transform, device=0, trtexec=None):
                     raise ValueError("trtexec failed; no output package published")
         if not engine.is_file() or engine.stat().st_size == 0:
             raise ValueError("trtexec did not produce a nonempty Engine")
-        write_yaml(stage/"model.yaml", manifest)
-        write_yaml(stage/"deployment.yaml", {"model_config_path": "model.yaml", "device_id": device, "ego_frame_id": "ego"})
-        paths = sorted(assets.iterdir()) + [stage/"model.yaml", stage/"deployment.yaml"]
+        write_yaml(stage/"config.yaml", manifest)
+        paths = sorted(assets.iterdir()) + [stage/"config.yaml"]
         (stage/"SHA256SUMS").write_text("".join(f"{sha256(p)}  {p.relative_to(stage)}\n" for p in paths), encoding="utf-8")
         if output.exists() or output.is_symlink():
             raise ValueError("output appeared during conversion; refusing to overwrite")
@@ -221,23 +239,24 @@ def build_package(source, output, transform, device=0, trtexec=None):
     return output
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path, help="existing v8.0 model directory (read-only)")
-    parser.add_argument("output", type=Path, help="new, nonexistent SDK model package directory")
+def main(argv=None):
+    parser = ArgumentParser(description=__doc__)
+    add_input(parser, required=True, help="Existing v8.0 model directory (read-only)")
+    add_output(parser, required=True, help="New, nonexistent SDK model package directory")
+    add_config(parser, required=True, help="Schema-2 target config template; source model fields are generated")
     coordinates = parser.add_mutually_exclusive_group(required=True)
     coordinates.add_argument("--assume-ego", action="store_true", help="confirm the model frame is already Ego")
     coordinates.add_argument("--model-to-ego", type=float, nargs=4, metavar=("X", "Y", "Z", "YAW"), help="explicit model-to-Ego translation (m) and yaw (rad)")
-    parser.add_argument("--device", type=int, default=0, help="logical CUDA device for Engine build and deployment")
-    parser.add_argument("--trtexec", help="target-device TensorRT trtexec executable")
-    args = parser.parse_args()
+    parser.add_argument("--device", type=int, help="logical CUDA device for Engine build and deployment")
+    parser.add_argument("--trtexec", default="trtexec", help="target-device TensorRT trtexec executable")
+    args = parser.parse_args(argv)
     try:
-        result = build_package(args.source, args.output, [0, 0, 0, 0] if args.assume_ego else args.model_to_ego, args.device, args.trtexec)
+        result = build_package(args.input, args.output, [0, 0, 0, 0] if args.assume_ego else args.model_to_ego, load_config(args.config, "centerpoint_voxel", template=True), args.device, args.trtexec)
     except (OSError, ValueError, TypeError, OverflowError, yaml.YAMLError) as exc:
         print(f"Conversion failed: {exc}", file=sys.stderr)
         return 1
     print("Package:", result)
-    print("SDK deployment:", result/"deployment.yaml")
+    print("SDK deployment:", result/"config.yaml")
     print("Velocity unavailable; grouped score-priority NMS and capacity rules follow the SDK. Run a real inference smoke test before deployment.")
     return 0
 

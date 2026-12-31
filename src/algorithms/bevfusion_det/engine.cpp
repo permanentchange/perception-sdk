@@ -26,7 +26,7 @@ struct Engine::Impl {
     std::unique_ptr<nvinfer1::ICudaEngine> engine;
     std::unique_ptr<nvinfer1::IExecutionContext> context;
 };
-Engine::Engine(const std::string& file,const YAML::Node& graph):impl_(std::make_unique<Impl>()) {
+Engine::Engine(const std::string& file,const BEVFusionDetGraphConfig& graph):impl_(std::make_unique<Impl>()) {
         auto& logger=impl_->logger;auto& runtime=impl_->runtime;auto& engine=impl_->engine;auto& context=impl_->context;
         std::ifstream in(file,std::ios::binary|std::ios::ate);Require(bool(in),"Cannot read engine",ErrorCode::ModelLoadFailed);
         auto bytes=in.tellg();Require(bytes>0 && bytes<1024LL*1024*1024,"Invalid engine size",ErrorCode::ModelLoadFailed);
@@ -34,12 +34,13 @@ Engine::Engine(const std::string& file,const YAML::Node& graph):impl_(std::make_
         runtime.reset(nvinfer1::createInferRuntime(logger));Require(bool(runtime),"TensorRT runtime failed",ErrorCode::ModelLoadFailed);
         engine.reset(runtime->deserializeCudaEngine(data.data(),data.size()));Require(bool(engine),"Deserialize failed: "+logger.Error(),ErrorCode::ModelLoadFailed);
         context.reset(engine->createExecutionContext());Require(bool(context),"Context failed",ErrorCode::ModelLoadFailed);
-        Require(engine->getNbOptimizationProfiles()==1 && engine->getNbIOTensors()==int(graph["inputs"].size()+graph["outputs"].size()),"Engine port/profile count mismatch",ErrorCode::ModelLoadFailed);
+        Require(engine->getNbOptimizationProfiles()==1 && engine->getNbIOTensors()==int(graph.inputs.size()+graph.outputs.size()),"Engine port/profile count mismatch",ErrorCode::ModelLoadFailed);
         for(int i=0;i<engine->getNbIOTensors();++i) {
             std::string name=engine->getIOTensorName(i);bool input=engine->getTensorIOMode(name.c_str())==nvinfer1::TensorIOMode::kINPUT;
-            auto spec=graph[input?"inputs":"outputs"][name];Require(bool(spec),"Unexpected engine port: "+name,ErrorCode::ModelLoadFailed);
+            const auto& specs=input?graph.inputs:graph.outputs;const auto found=specs.find(name);
+            Require(found!=specs.end(),"Unexpected engine port: "+name,ErrorCode::ModelLoadFailed);const auto& spec=found->second;
             const auto type=engine->getTensorDataType(name.c_str());std::string dtype=type==nvinfer1::DataType::kFLOAT?"float32":type==nvinfer1::DataType::kINT64?"int64":"unsupported";
-            Require(spec["dtype"].as<std::string>()==dtype,"Engine dtype mismatch: "+name,ErrorCode::ModelLoadFailed);
+            Require(spec.dtype==dtype,"Engine dtype mismatch: "+name,ErrorCode::ModelLoadFailed);
             Require(dtype!="unsupported","Unsupported engine dtype: "+name,ErrorCode::ModelLoadFailed);
             const auto dims=engine->getTensorShape(name.c_str());
             std::vector<std::int64_t> shape;
@@ -51,7 +52,7 @@ Engine::Engine(const std::string& file,const YAML::Node& graph):impl_(std::make_
                 shape.push_back(dims.d[k]);
                 size*=axis;
             }
-            RequireTensorShape(shape,spec["shape"].as<std::vector<std::int64_t>>(),name);
+            RequireTensorShape(shape,spec.shape,name);
             Require(engine->getTensorFormat(name.c_str())==nvinfer1::TensorFormat::kLINEAR && engine->getTensorLocation(name.c_str())==nvinfer1::TensorLocation::kDEVICE,"Engine shape/format mismatch: "+name,ErrorCode::ModelLoadFailed);
             Require(size<=SIZE_MAX/(dtype=="int64"?8:4),"Engine tensor byte overflow",ErrorCode::ModelLoadFailed);
             auto& p=ports[name];p.shape=shape;p.dtype=dtype;p.input=input;p.bytes=size*(dtype=="int64"?8:4);p.storage.Reserve(p.bytes);

@@ -1,25 +1,11 @@
 #pragma once
-#include <array>
-#include <cstdint>
-#include <map>
-#include <string>
-#include <vector>
+#include <perception/bevfusion_det.hpp>
 
 namespace perception::bevfusion_det {
-// Model-owned immutable parameters. No implicit legacy model defaults.
-struct ModelSpec {
-    std::array<float,6> point_range{},post_range{};
-    std::array<float,3> voxel{},dbound{};
-    std::array<std::array<double,3>,3> pool_bounds{};
+// Derived geometry is private; authored contract values are public.
+struct ModelSpec : BEVFusionDetModelSpec {
     std::array<float,3> pool_origin{},pool_step{};
-    std::array<int,3> grid{},sparse_shape{},pool_grid{};
-    std::array<int,2> image{},feature{},bev{},max_voxels{};
-    std::array<int,5> sparse_dense{};
-    std::array<float,2> pc_range{};
-    int views{},camera_channels{},classes{},queries{},hidden{},lidar_channels{},max_points{},stride{},nms_kernel{};
-    float score_threshold{};
-    std::vector<float> frustum_x,frustum_y,frustum_depth;
-    std::vector<std::string> class_names,slots;
+    std::array<int,3> pool_grid{};
     int Depth() const {return static_cast<int>(frustum_depth.size());}
     std::int64_t ImagePixels() const {return std::int64_t(image[0])*image[1];}
     std::int64_t FeaturePixels() const {return std::int64_t(feature[0])*feature[1];}

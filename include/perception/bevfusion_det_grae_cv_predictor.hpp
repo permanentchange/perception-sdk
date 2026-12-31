@@ -36,4 +36,7 @@ protected:
 [[nodiscard]] PERCEPTION_API Status CreateBEVFusionDetGRAETrackerCVPredictor(
     const BEVFusionDetGRAETrackerCVPredictorConfig&, std::unique_ptr<IBEVFusionDetGRAETrackerCVPredictor>&);
 
+// Single-file configuration; no model/tracker/predictor config references.
+[[nodiscard]] PERCEPTION_API Status LoadBEVFusionDetGRAETrackerCVPredictorConfig(const std::string&, BEVFusionDetGRAETrackerCVPredictorConfig&);
+
 } // namespace perception

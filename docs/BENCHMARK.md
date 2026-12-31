@@ -8,12 +8,12 @@ Benchmark 复用正式算法与已有部署资产。检测器默认预热 10 次
 BUILD_DIR=/path/to/build
 NUS_ROOT=/path/to/recording_export
 
-python3 tools/centerpoint_voxel/benchmark_centerpoint_voxel.py \
-  /path/to/deployment.yaml --nus-root "$NUS_ROOT" \
+python3 tools/centerpoint_voxel/benchmark.py \
+  --config /path/to/config.yaml --nus-root "$NUS_ROOT" \
   --demo "$BUILD_DIR/centerpoint_voxel_demo" --profile
 
-python3 tools/bevfusion_det/benchmark_bevfusion_det.py \
-  --runtime /path/to/runtime.yaml --nus-root "$NUS_ROOT" \
+python3 tools/bevfusion_det/benchmark.py \
+  --config /path/to/config.yaml --nus-root "$NUS_ROOT" \
   --demo "$BUILD_DIR/bevfusion_det_demo" --profile
 ~~~
 
@@ -21,32 +21,34 @@ python3 tools/bevfusion_det/benchmark_bevfusion_det.py \
 
 | 选项 | 检测行为 |
 |---|---|
+| --config / -c | 唯一完整配置；--score-threshold 覆盖最终输出门槛；保存有效配置，不改原文件 |
+| --frame | 可重复指定 ID、点云文件名或唯一 stem；先筛帧，再应用 mode 和 iterations |
 | --mode | Recording 默认 sequence，文件/目录默认 single |
 | --iterations | sequence 默认全部所选帧一次；显式 N 仅选前 N 帧，不能超过帧数；single 默认重复首帧 100 次 |
 | --warmup | 默认 10，总预热调用次数，结果不计入测量；不消耗 sequence 的测量前缀 |
 | --profile | 开启公共 CPU/CUDA Event Profile；默认关闭 |
 | --demo | 指定真实 C++ Demo；默认 build/release/ 下对应程序 |
-| --output-dir | 新唯一运行目录的父目录；默认 test_outputs/算法名/benchmark |
+| --output | 实际新运行目录；省略时在 test_outputs/算法名/benchmark 下自动创建唯一目录 |
 | --keep-library-env | 保留 LD_LIBRARY_PATH/LD_PRELOAD；默认清除，避免混入其他运行库 |
 
 Recording 使用整数纳秒时间排序，重复时间戳、重复点云、非法时刻或缺失文件会拒绝。CenterPoint 不需要定位；BEVFusion 还需 sample/sensor/calibration token 关系，但纯检测同样不要求 EgoPose。`--device-input` 仅用于 CenterPoint，在测量前上传点云，因此不能与 Host 输入的 Infer 时间直接比较。
 
-C++ 在计时前读取、解码所选输入并构造借用 View，测量时保留输入所有者；计时后写结果。输入较长时需容纳所选帧的主机内存，可用 --iterations 缩小范围。报告保存 measurements.jsonl/CSV、report.json、runtime.log、配置快照及 inputs.yaml；BEVFusion 另保存引用原文件的 jobs/frame 描述。成功检测记录含帧标识、真实 Header、检测框和可选速度；metadata.classes 来自实际检测器，不能跨模型猜 ID。
+C++ 在计时前读取、解码所选输入并构造借用 View，测量时保留输入所有者；计时后写结果。输入较长时需容纳所选帧的主机内存，可用 --iterations 缩小范围。报告保存 measurements.jsonl/CSV、report.json、runtime.log、唯一 config.yaml 配置快照及 inputs.yaml；BEVFusion 另保存引用原文件的 jobs/frame 描述。成功检测记录含帧标识、真实 Header、检测框和可选速度；metadata.classes 来自实际检测器，不能跨模型猜 ID。
 
 ## 检测可视化
 
 ~~~bash
-python3 tools/centerpoint_voxel/visualize_centerpoint_voxel.py \
-  /path/to/centerpoint_run --range-m 50 --mp4 --rate 1
-python3 tools/bevfusion_det/visualize_bevfusion_det.py \
-  /path/to/bevfusion_run --range-m 50 --mp4 --rate 1
+python3 tools/centerpoint_voxel/visualize.py \
+  --input /path/to/centerpoint_run --range-m 50 --mp4 --rate 1
+python3 tools/bevfusion_det/visualize.py \
+  --input /path/to/bevfusion_run --range-m 50 --mp4 --rate 1
 ~~~
 
 visualize 只消费保存结果，重复测量取同一帧的首次结果。输出 PNG 和 HTML，`--frame` 可筛选；输入点云绘到 Ego，检测框已经在 Ego，不重复变换。新结果用保存的输入索引恢复时间和路径；旧结果保留原描述读取方式。
 
 `--mp4` 额外生成对应算法名的 MP4，需要 FFmpeg/libx264；`--rate` 为有限正播放倍速，默认 1。按采集时间排序，用真实间隔除以 rate，保留长停顿；最后一帧使用源时间间隔正值中位数，单帧采用 0.1 秒。无采集时间的单文件/目录输入不能推测原速视频。
 
-`--reuse-images DIR` 与 --mp4 配合，复用原筛选下的 PNG，不重新绘图；不与 --output-dir 混用。BEVFusion 同时拒绝指定新的显示阈值；CenterPoint 的渲染参数不重新应用。编码兼容 FFmpeg 4.4，使用微秒 PTS、H.264/yuv420p 和偶数补边。已有完整 MP4 不覆盖；失败清理未完成视频，保留图像、HTML、清单与日志。
+`--reuse-images DIR` 与 --mp4 配合，复用原筛选下的 PNG，不重新绘图；不与 --output 混用。BEVFusion 同时拒绝指定新的显示阈值；CenterPoint 的渲染参数不重新应用。编码兼容 FFmpeg 4.4，使用微秒 PTS、H.264/yuv420p 和偶数补边。已有完整 MP4 不覆盖；失败清理未完成视频，保留图像、HTML、清单与日志。
 
 ## BEVFusionDet 阶段
 
@@ -71,25 +73,25 @@ GPU 容量路径复用 VFE 元数据同步，不另行下载坐标；gpu.sparse_
 ```bash
 DEPLOY=/path/to/grae.yaml
 DEMO=/path/to/build/grae_3dmot_demo
-python3 tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
+python3 tools/grae_3dmot/benchmark.py --config "$DEPLOY" \
   --detections-dir /path/to/detector_run --nus-root /path/to/recording \
   --demo "$DEMO" --profile
 
 # 构造固定检测数的连续输入，仍执行真实 SDK
-python3 tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
+python3 tools/grae_3dmot/benchmark.py --config "$DEPLOY" \
   --demo "$DEMO" --objects 64 --warmup 10 --iterations 100
-python3 tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
+python3 tools/grae_3dmot/benchmark.py --config "$DEPLOY" \
   --demo "$DEMO" --objects 0 --seed-objects 32 --warmup 0 --iterations 15 --profile
 
 # 外部 DetectionResult/EgoPose JSONL，消费真实前缀预热，不轮转
-python3 tools/grae_3dmot/benchmark_grae_3dmot.py "$DEPLOY" \
+python3 tools/grae_3dmot/benchmark.py --config "$DEPLOY" \
   --demo "$DEMO" --sequence /path/to/replay.jsonl --sequence-id drive_a \
   --warmup 10 --iterations 100
 ```
 
 --objects/--seed-objects 范围 0..128，实际 Engine 容量更小则失败而不截断。Synthetic 使用静止 Ego、固定目标、100ms 递增时间戳及配置中的首个支持类，Python 生成显式输入，再通过普通 Update 建立状态。种子和预热推进历史但不计入测量。已有 sequence 模式默认 warmup=10、iterations=100；Recording 模式默认 warmup=0、全部唯一帧，不按时间断档重置，--iterations 只截取前缀。--pose-mode 只实现 planar。
 
-GRAE 部署配置为单文件，内嵌 model 与可选 history/association/lifecycle。运行目录保存 tracker.yaml，Engine 路径转为绝对路径；report.assets 记录部署配置、两个 Engine 和 demo 的指纹，不再读取单独模型 YAML。历史结果目录不迁移，可视化继续读取已有结果。
+GRAE 部署配置为单文件，内嵌 model 与可选 history/association/lifecycle。运行目录保存 config.yaml，Engine 路径转为绝对路径；report.assets 记录部署配置、两个 Engine 和 demo 的指纹，不再读取单独模型 YAML。历史结果目录不迁移，可视化继续读取已有结果。
 
 replay 每行 frame 含 sequence、id、timestamp_ns、sequence_id、frame_id、ego_pose（reference_frame_id、timestamp_ns、translation xyz、rotation wxyz）及 detections（class_id、score、box、可选 velocity）。可选首行 metadata 声明 object_classes/detector_classes，存在时核对类别表；只选择一个连续序列，不使用保存的 tracks 作为输入状态。公共 Profile 不暴露实际 N/M，常规报告不输出这些内部维度或按它们分组，也不以输入/输出数量替代。
 

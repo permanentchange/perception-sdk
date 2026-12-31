@@ -10,17 +10,17 @@
 
 实例独立持有 Stream、Context 和工作区，容量按配置分配复用；正常或可恢复返回前同步。公共错误与所有权遵循 [API 规范](API_SPEC.md)。
 
-## Manifest schema 1
+## 单文件配置 schema 2
 
-部署 YAML：model_config_path、device_id、ego_frame_id、可选最终 score_threshold。模型 manifest 固定 schema_version: 1、kind: centerpoint_voxel，包含 model/runtime/postprocess。未知或重复键、错误数组长度、类别与容量冲突拒绝。
+配置顶层为 schema_version: 2、kind: centerpoint_voxel，内嵌 model/runtime/postprocess。runtime 还包含 device_id 和 ego_frame_id，最终门槛为 postprocess.final_threshold。公共配置以强类型 model 拥有模型参数，不再引用模型 YAML。未知/重复键、错误形状及类别/容量冲突拒绝。迁移见 [配置规范](CONFIGURATION.md)。
 
-[deployment.example.yaml](../models/centerpoint_voxel/deployment.example.yaml) 默认指向 [model.v8.example.yaml](../models/centerpoint_voxel/model.v8.example.yaml)（v8.0 语义端口）。[model.example.yaml](../models/centerpoint_voxel/model.example.yaml) 为另一编号端口/网格布局的配置示例，不能与 v8.0 资产混用。模板不含权重；实际使用推荐由下述 v8.0 转换器生成所需 YAML。
+[v8.0 模板](../models/centerpoint_voxel/config.example.yaml) 与 [另一端口/网格布局模板](../models/centerpoint_voxel/config.alternate.example.yaml) 都是独立完整配置，不能与不匹配的资产混用。模板不含模型权重。
 
 ### model
 
 | 字段 | 约定 |
 |---|---|
-| sparse_onnx / head_engine | 相对 manifest 目录或绝对路径 |
+| sparse_onnx / head_engine | 相对配置目录或绝对路径 |
 | head_input / head_input_shape | 精确输入 Tensor 名；动态输入提供正整数形状 |
 | features | 有序 {name, default?}；前三项 x/y/z，不允许补默认 XYZ |
 | range / post_range | 模型系 [xmin,ymin,zmin,xmax,ymax,zmax]（m）；体素化上界开区间，post_range 闭区间 |
@@ -39,6 +39,7 @@ v8.0 实测 Head 为 FP16 [1,256,40,60] 输入及 36 个 FP32 输出，Tensor �
 
 | 字段 | 含义 |
 |---|---|
+| device_id / ego_frame_id | 进程可见 GPU 索引、输入/输出 Ego 名称 |
 | max_points / max_voxels | 输入及体素容量，超限拒绝 |
 | max_points_per_voxel | 每体素最多保留的到达点数 |
 | topk / decode_threshold | 候选数量和解码分数门槛 |
@@ -71,20 +72,20 @@ NMS 始终优先高分；同分按来源序号。映射 null 的类不输出，�
 | tools/compare_detections.py | 离线逐帧匹配与几何/分数差异 |
 
 ~~~bash
-"$BUILD_DIR/centerpoint_reference" model.yaml model_ordered_ego.bin dumps
+"$BUILD_DIR/centerpoint_reference" config.yaml model_ordered_ego.bin dumps
 
-"$BUILD_DIR/centerpoint_voxel_demo" deployment.yaml points.bin \
+"$BUILD_DIR/centerpoint_voxel_demo" config.yaml points.bin \
     x,y,z,intensity,has_intensity --verify-inputs --warmup 3 --iterations 20
 
-"$BUILD_DIR/centerpoint_voxel_demo" deployment.yaml points.bin \
+"$BUILD_DIR/centerpoint_voxel_demo" config.yaml points.bin \
     x,y,z,intensity,has_intensity --warmup 20 --diagnose-inputs 20 \
     > repeats.jsonl 2> repeats.log
 
-bash tools/centerpoint_voxel/run_hardware_checks.sh "$BUILD_DIR" deployment.yaml points.bin \
+bash tools/centerpoint_voxel/run_hardware_checks.sh "$BUILD_DIR" config.yaml points.bin \
     x,y,z,intensity,has_intensity hardware-report
 ~~~
 
-reference 输入为 manifest features 同序的 Float32 Ego BIN，逻辑设备 0；保存 Head f32、layout.txt、cpu.tsv/gpu.tsv，同 Head 1e-4 绝对+相对容差，空体素返回 77。不是独立训练参考验证。
+reference 输入为 model.features 同序的 Float32 Ego BIN，逻辑设备 0；保存 Head f32、layout.txt、cpu.tsv/gpu.tsv，同 Head 1e-4 绝对+相对容差，空体素返回 77。不是独立训练参考验证。
 
 demo 支持 `--device-input`，`--verify-inputs` 比较 Host/Device，1e-3 绝对+相对容差，Yaw 周期绝对差 1e-3 rad；不匹配返回失败。`--diagnose-inputs N` 交替记录每轮 Host/Device JSON，保留全部成功结果并统计相邻同类型、同轮跨类型差异，出现不匹配返回 1；不用于性能计时。GPU skip 或严格比较失败不算通过。
 
@@ -95,17 +96,17 @@ PCD 读取位于示例层，支持标量 XYZ Float32 及可选 intensity/has_int
 按 [构建指南](BUILD_AND_RUN.md) 安装 SDK。v8.0 源包包含 centerpoint.scn.onnx、rpn_centerhead.onnx 和原 model.yaml；在目标机生成独立部署包：
 
 ~~~bash
-python3 -B tools/centerpoint_voxel/convert_centerpoint_model.py \
-  /path/to/v8_export /path/to/new_model_package \
+python3 -B tools/centerpoint_voxel/deploy.py \
+  --input /path/to/v8_export --config models/centerpoint_voxel/config.example.yaml --output /path/to/new_model_package \
   --assume-ego --trtexec /usr/src/tensorrt/bin/trtexec
 ~~~
 
-仅确认模型系等于 Ego 时使用 --assume-ego，否则显式 --model-to-ego X Y Z YAW。转换工具保留 ONNX、重建 Head Engine、生成 model.yaml/deployment.yaml；不支持任意导出布局，也不修改源资产。部署配置 model_config_path 指向 manifest。模板在 models/centerpoint_voxel/，不包含权重。
+仅确认模型系等于 Ego 时使用 --assume-ego，否则显式 --model-to-ego X Y Z YAW。转换工具保留 ONNX、重建 Head Engine、生成唯一 config.yaml；不支持任意导出布局，也不修改源资产。配置直接包含模型契约及运行/后处理参数。模板在 models/centerpoint_voxel/，不包含权重。
 
 ~~~bash
 BUILD_DIR=/absolute/path/to/build-directory
 MODEL_DIR=/path/to/centerpoint_model
-"$BUILD_DIR/centerpoint_pcd_batch" "$MODEL_DIR/deployment.yaml" /path/to/ego.pcd --assume-ego --warmup 3
+"$BUILD_DIR/centerpoint_pcd_batch" "$MODEL_DIR/config.yaml" /path/to/ego.pcd --assume-ego --warmup 3
 ~~~
 
 `--assume-ego` 是对已经在 Ego 坐标系中的输入作显式声明，不执行坐标变换。PCD 支持 ASCII/小端非压缩 Binary Float32 XYZ 和可选 intensity/has_intensity；BIN 示例使用连续 Float32 XYZIH（每点 20 字节）。
@@ -113,11 +114,11 @@ MODEL_DIR=/path/to/centerpoint_model
 ~~~cpp
 #include <perception/centerpoint_voxel.hpp>
 perception::CenterPointVoxelConfig config;
-auto status = perception::LoadCenterPointVoxelConfig("deployment.yaml", config);
+auto status = perception::LoadCenterPointVoxelConfig("config.yaml", config);
 std::unique_ptr<perception::ILidarDetector> detector;
 if (status.ok()) status = perception::CreateCenterPointVoxel(config, detector);
 perception::DetectionResult output;
 if (status.ok()) status = detector->Infer(cloud, output); // cloud: 已准备的 PointCloudView
 ~~~
 
-独立工程使用 `find_package(Perception 0.4.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)`，链接 `Perception::perception`，完整示例在 `examples/minimal_centerpoint/`。输入借用、结果拥有，失败不覆盖旧结果，检测类别通过 `object_classes()` 查询。原始 Recording 可直接通过 `benchmark_centerpoint_voxel.py DEPLOYMENT --nus-root RECORDING` 执行，无需传感器文件准备；默认按时间完整测量一次。保存结果可用 `visualize_centerpoint_voxel.py RUN --mp4 --rate 1` 绘制，见 [Benchmark](BENCHMARK.md)。长序列与参考对照可用 `tools/centerpoint_voxel/benchmark_centerpoint_voxel.py`、`tools/compare_detections.py`。
+独立工程使用 `find_package(Perception 0.4.0 EXACT CONFIG REQUIRED COMPONENTS CenterPointVoxel)`，链接 `Perception::perception`，完整示例在 `examples/minimal_centerpoint/`。输入借用、结果拥有，失败不覆盖旧结果，检测类别通过 `object_classes()` 查询。原始 Recording 可直接通过 `benchmark.py --config DEPLOYMENT --nus-root RECORDING` 执行，无需传感器文件准备；默认按时间完整测量一次。保存结果可用 `visualize.py --input RUN --mp4 --rate 1` 绘制，见 [Benchmark](BENCHMARK.md)。长序列与参考对照可用 `tools/centerpoint_voxel/benchmark.py`、`tools/compare_detections.py`。

@@ -34,7 +34,7 @@ PCD 支持 ASCII/未压缩 binary，由相邻的 `../pcd_reader.hpp` 解析；BE
 
 ## 文件描述
 
-BEVFusion benchmark 在运行目录保存 runtime.yaml、jobs.yaml、frames/*.frame.yaml 和 inputs.yaml。最小/持续示例直接使用这些描述；文件内容是路径与时刻，没有复制传感器数据。独立复制示例时，保持本目录及相邻 pcd_reader.hpp 的相对布局。
+BEVFusion benchmark 在运行目录保存 config.yaml、jobs.yaml、frames/*.frame.yaml 和 inputs.yaml。最小/持续示例直接使用这些描述；文件内容是路径与时刻，没有复制传感器数据。独立复制示例时，保持本目录及相邻 pcd_reader.hpp 的相对布局。
 
 单帧描述如下，路径相对该 YAML，时间为整数纳秒：
 

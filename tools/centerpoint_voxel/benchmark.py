@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Benchmark CenterPointVoxel with Ego PCD files, a directory or a Recording export."""
-import argparse
+import math
 import yaml
 from pathlib import Path
 import sys
@@ -9,7 +9,11 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from benchmark_common import add_arguments, execute, prepare_run
-from recording_data import lidar_frames, select_detection_frames, write_inputs, read_yaml, resolve_path
+from recording_data import lidar_frames, select_detection_frames, write_inputs
+
+
+from cli_common import ArgumentParser, add_config
+from algorithm_config import load_config, save_snapshot, set_score
 
 
 def load_nus_inputs(root):
@@ -17,16 +21,21 @@ def load_nus_inputs(root):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("deployment", type=Path, help="Existing deployment.yaml")
+    parser = ArgumentParser(description=__doc__)
+    add_config(parser, required=True, help="Existing CenterPoint deployment YAML")
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--pcd-file", type=Path, help="One Ego .pcd file")
     inputs.add_argument("--pcd-dir", type=Path, help="Directory of Ego .pcd files (filename order, nonrecursive)")
     inputs.add_argument("--nus-root", type=Path,
                         help="Local Recording export root; read sample_data.json in timestamp_ns order")
     parser.add_argument("--device-input", action="store_true", help="Upload before warmup and use existing CudaDevice input API")
+    parser.add_argument("--score-threshold", type=float, help="Override final public detection threshold")
+    parser.add_argument("--frame", action="append", help="Select frame ID, PCD filename or unique stem; repeatable")
     add_arguments(parser, "centerpoint_voxel")
     args = parser.parse_args(argv)
+    if args.score_threshold is not None and (not math.isfinite(args.score_threshold) or not 0 <= args.score_threshold <= 1):
+        parser.error("--score-threshold must be finite and in [0,1]")
+    args.config = args.config.resolve()
     stamps = None
     if args.nus_root is not None:
         args.nus_root = args.nus_root.expanduser().resolve()
@@ -53,10 +62,12 @@ def main(argv=None):
         if path in seen:
             parser.error(f"Duplicate input PCD path: {path}")
         seen.add(path)
-    if not args.deployment.is_file():
-        parser.error(f"Missing deployment config: {args.deployment}")
-    config = read_yaml(args.deployment) or {}
-    ego = config.get("ego_frame_id", "ego")
+    if not args.config.is_file():
+        parser.error(f"Missing deployment config: {args.config}")
+    config = load_config(args.config, "centerpoint_voxel")
+    if args.score_threshold is not None:
+        set_score(config, args.score_threshold)
+    ego = config["runtime"].get("ego_frame_id", "ego")
     indexed = ([{**row, "id": row["points"], "frame_id": ego,
                  "T_ego_from_point_cloud": [0, 0, 0, 1, 0, 0, 0]} for row in indexed]
                if args.nus_root is not None else
@@ -71,14 +82,12 @@ def main(argv=None):
     print(f"Selected {len(paths)} PCD frame(s); mode={args.mode}", flush=True)
     if stamps is not None:
         print(f"Timestamp range (ns): {stamps[0]} .. {stamps[-1]}", flush=True)
-    output = prepare_run(args, parser)
+    output = prepare_run(args, parser, "centerpoint_voxel")
     write_inputs(output, indexed)
-    if config:
-        config["model_config_path"] = str(resolve_path(args.deployment.resolve().parent, config["model_config_path"]))
-        (output / "detector.yaml").write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    saved_config = save_snapshot(output, config)
     # The C++ benchmark requires a BIN-layout argument, but reads PCD layouts
     # from each file's header. This placeholder does not change the PCD fields.
-    command = [str(args.demo), "--benchmark", str(args.deployment.resolve()), "x,y,z,intensity,has_intensity",
+    command = [str(args.demo), "--benchmark", str(saved_config), "x,y,z,intensity,has_intensity",
                str(output / "measurements.jsonl"), str(args.warmup), str(args.iterations), "--inputs", str(output / "inputs.yaml")]
     if args.profile:
         command.append("--profile")

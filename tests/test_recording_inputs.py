@@ -48,7 +48,7 @@ class RecordingTest(unittest.TestCase):
         self.model.write_text(yaml.safe_dump(manifest(deployment=True)))
         self.slot_map = self.root / "slots.yaml"
         self.slot_map.write_text("left: CAM_LEFT\nright: CAM_RIGHT\n")
-        self.runtime = dict(model_config="model.yaml", point_cloud_frame_id="sensor_points", ego_frame_id="vehicle",
+        self.runtime = dict(point_cloud_frame_id="sensor_points", ego_frame_id="vehicle",
                             T_ego_from_point_cloud=[2, 1, .5, math.sqrt(.5), 0, 0, math.sqrt(.5)],
                             max_time_delta_ns=0, cameras=[])
         for slot in ("left", "right"):
@@ -58,9 +58,9 @@ class RecordingTest(unittest.TestCase):
                                    normalize=dict(mean=[1, 2, 3], std=[2, 4, 8]))))
 
     def index(self):
-        runtime_path = self.root / "runtime.yaml"
-        runtime_path.write_text(yaml.safe_dump(self.runtime))
-        return recording_inputs(self.data, runtime_path, self.model, self.slot_map)
+        model = yaml.safe_load(self.model.read_text());model.pop("kind")
+        return recording_inputs(self.data, dict(schema_version=2, kind="bevfusion_det", model=model,
+            runtime=self.runtime, tools={"recording": {"slot_map": yaml.safe_load(self.slot_map.read_text())}}))
 
     def test_raw_paths_and_independent_frames_preserve_runtime(self):
         runtime, frames = self.index()

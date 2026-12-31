@@ -75,4 +75,5 @@ struct GRAETrackerConfig {
 [[nodiscard]] PERCEPTION_API Status CreateGRAETracker(const GRAETrackerConfig& config,
                                        std::unique_ptr<ITracker>& instance);
 
+[[nodiscard]] PERCEPTION_API Status LoadGRAETrackerConfig(const std::string&, GRAETrackerConfig&, const std::string& section);
 }  // namespace perception

@@ -34,4 +34,7 @@ protected:
 [[nodiscard]] PERCEPTION_API Status CreateCenterPointGRAETracker(
     const CenterPointGRAETrackerConfig&, std::unique_ptr<ICenterPointGRAETracker>&);
 
+// Single-file configuration; no model/tracker/predictor config references.
+[[nodiscard]] PERCEPTION_API Status LoadCenterPointGRAETrackerConfig(const std::string&, CenterPointGRAETrackerConfig&);
+
 } // namespace perception

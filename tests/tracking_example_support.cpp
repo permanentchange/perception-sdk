@@ -53,7 +53,7 @@ void Run() {
     // Output is actual SDK detections/tracks, optional velocity remains null.
     const auto outpath=temp.path/"tracks.jsonl";
     Jsonl out(outpath);Options options;options.static_ego=true;
-    out.Metadata("test",{{-42,"car"},{7,"barrier"}},{-42},options,0,"detector","tracker");
+    out.Metadata("test",{{-42,"car"},{7,"barrier"}},{-42},options,0,"config");
     perception::DetectionResult detections{frame.context.header,{{{{1,2,3},4,2,1,0},-42,.9f,std::nullopt}}};
     perception::TrackingResult tracks{frame.context.header,{{1,detections.objects[0].box,-42,.9f,std::nullopt}}};
     Sequence sequence;sequence.id="quote\"line\n";

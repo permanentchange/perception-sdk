@@ -1,15 +1,11 @@
 #include "model.hpp"
+#include "common/config_yaml.hpp"
 #include <algorithm>
 #include <cmath>
 #include <set>
 namespace perception::bevfusion_det {
 namespace fs=std::filesystem;
 namespace {
-void Unique(const YAML::Node& n) {
-    if(n.IsMap()) {std::set<std::string> seen;for(auto it:n){Require(it.first.IsScalar()&&seen.insert(it.first.as<std::string>()).second,"Duplicate manifest key",ErrorCode::InvalidConfig);Unique(it.second);}}
-    else if(n.IsSequence()) for(auto v:n)Unique(v);
-}
-YAML::Node Read(const std::string& path) {auto n=YAML::LoadFile(path);Unique(n);return n;}
 RigidTransform Pose(const YAML::Node& n) {
     auto a=n.as<std::vector<double>>();Require(a.size()==7,"Transform needs tx ty tz qw qx qy qz",ErrorCode::InvalidConfig);
     RigidTransform t;t.translation={a[0],a[1],a[2]};t.rotation={a[3],a[4],a[5],a[6]};(void)Transform(t);return t;
@@ -56,74 +52,86 @@ ModelSpec ReadSpec(const YAML::Node& n){
 }
 }
 
-Model LoadModel(const std::string& path) {
-    Model m;m.root=fs::absolute(fs::path(path)).parent_path();m.manifest=Read(path);const auto& n=m.manifest;
-    // The runtime consumes a model configuration, not a sealed release package.
-    // Optional export provenance, checksums and validation reports are not used.
-    Require(n["kind"].as<std::string>()=="bevfusion_det" && n["deployment_format_version"].as<int>()==2,
-            "Expected BEVFusionDet deployment format 2; V1 is unsupported",ErrorCode::InvalidConfig);
-    m.spec=ReadSpec(n["model_spec"]);
-    Require(n["graphs"] && n["graphs"].IsMap() && n["graphs"].size()==4,"Expected four V2 graphs",ErrorCode::InvalidConfig);
+namespace {
+Model Contract(const BEVFusionDetModelConfig& config) {
+    Model m;static_cast<BEVFusionDetModelSpec&>(m.spec)=config.spec;ValidateSpec(m.spec);
+    m.graphs=config.graphs;m.classes=config.classes;m.slots=config.slots;m.query_inputs=config.query_inputs;
+    Require(m.graphs.size()==4,"Expected four V2 graphs",ErrorCode::InvalidConfig);
     for(const std::string id:{"camera","bev_features","query_decoder","lidar_sparse"}) {
-        auto g=n["graphs"][id];const bool sparse=id=="lidar_sparse";
-        Require(g.IsMap() && g["format"].as<std::string>()==(sparse?"libspconv":"tensorrt"),
-                "Missing or unsupported graph: "+id,ErrorCode::InvalidConfig);
-        auto file=fs::path(g["file"].as<std::string>());
-        Require(!file.empty(),"Empty model asset path: "+id,ErrorCode::InvalidConfig);
-        if(file.is_relative())file=m.root/file;
-        Require(fs::is_regular_file(file),"Missing model asset: "+file.string(),ErrorCode::ModelLoadFailed);
-        m.files[id]=file.lexically_normal().string();
-        if(!sparse)Require(g["inputs"].IsMap()&&g["outputs"].IsMap(),
-                          "Missing tensor ports: "+id,ErrorCode::InvalidConfig);
+        const auto it=m.graphs.find(id);const bool sparse=id=="lidar_sparse";
+        Require(it!=m.graphs.end(),"Missing graph: "+id,ErrorCode::InvalidConfig);
+        Require(!it->second.file.empty() && it->second.format==(sparse?"libspconv":"tensorrt"),
+                "Missing asset/unsupported graph format: "+id,ErrorCode::InvalidConfig);
+        m.files[id]=it->second.file;
     }
-    // New runtime configs specify only the BEV outputs feeding the query decoder.
-    // Existing full export manifests can supply the same mapping via execution_plan.
-    if(n["query_inputs"]) {
-        m.query_inputs=n["query_inputs"].as<std::map<std::string,std::string>>();
-    } else {
-        for(auto stage:n["execution_plan"])if(stage["id"].as<std::string>()=="query_decoder") {
-            for(auto port:stage["inputs"]) {
-                auto target=port.first.as<std::string>(),source=port.second.as<std::string>();
-                if(target=="query_ids")continue;
-                Require(source.rfind("bev_features.",0)==0,"Unsupported query connection: "+target,ErrorCode::InvalidConfig);
-                Require(m.query_inputs.emplace(target,source.substr(13)).second,"Duplicate query input: "+target,ErrorCode::InvalidConfig);
-            }
-        }
-    }
-    auto query=n["graphs"]["query_decoder"]["inputs"];
-    auto bev=n["graphs"]["bev_features"]["outputs"];
-    Require(bool(query["query_ids"])&&m.query_inputs.size()+1==query.size(),
-            "Incomplete query decoder inputs",ErrorCode::InvalidConfig);
-    for(auto& connection:m.query_inputs)
-        Require(connection.first!="query_ids"&&bool(query[connection.first])&&bool(bev[connection.second]),
-                "Unknown query connection: "+connection.first,ErrorCode::InvalidConfig);
-
     const auto expected=ExpectedGraphs(m.spec);
     for(const auto& graph:expected)for(bool input:{true,false}) {
-        auto actual=n["graphs"][graph.first][input?"inputs":"outputs"];
+        const auto& actual=input?m.graphs.at(graph.first).inputs:m.graphs.at(graph.first).outputs;
         const auto& ports=input?graph.second.inputs:graph.second.outputs;
         Require(actual.size()==ports.size(),"Unexpected graph ports: "+graph.first,ErrorCode::InvalidConfig);
-        for(const auto& port:ports){auto p=actual[port.first];
-            Require(p&&p["dtype"].as<std::string>()==port.second.dtype&&p["shape"].as<std::vector<std::int64_t>>()==port.second.shape,"Port/spec mismatch: "+graph.first+"."+port.first,ErrorCode::InvalidConfig);
+        for(const auto& port:ports) {
+            const auto it=actual.find(port.first);
+            Require(it!=actual.end() && it->second.dtype==port.second.dtype && it->second.shape==port.second.shape,
+                    "Port/spec mismatch: "+graph.first+"."+port.first,ErrorCode::InvalidConfig);
         }
     }
-    Require(m.query_inputs==std::map<std::string,std::string>{{"features","features"},{"local_scores","local_scores"}},"Unsupported query connection mapping",ErrorCode::InvalidConfig);
-    Require(n["classes"].size()==std::size_t(m.spec.classes),"Class count/spec mismatch",ErrorCode::InvalidConfig);
-    for(int i=0;i<m.spec.classes;++i){auto c=n["classes"][i];Require(c["id"].as<int>()==i&&c["name"].as<std::string>()==m.spec.class_names[i],"Class table/spec mismatch",ErrorCode::InvalidConfig);m.classes.push_back({i,m.spec.class_names[i]});}
-    m.slots=n["cameras"]["slots"].as<std::vector<std::string>>();
+    Require(m.query_inputs==std::map<std::string,std::string>{{"features","features"},{"local_scores","local_scores"}},
+            "Unsupported query connection mapping",ErrorCode::InvalidConfig);
+    Require(m.classes.size()==std::size_t(m.spec.classes),"Class count/spec mismatch",ErrorCode::InvalidConfig);
+    for(int i=0;i<m.spec.classes;++i)Require(m.classes[i].id==i && m.classes[i].name==m.spec.class_names[i],
+            "Class table/spec mismatch",ErrorCode::InvalidConfig);
     Require(m.slots==m.spec.slots,"Camera table/spec mismatch",ErrorCode::InvalidConfig);
-    m.sparse_contract=LoadSparseContract(m.files.at("lidar_sparse"),m.spec);
     return m;
 }
-BEVFusionDetConfig ReadConfig(const std::string& path) {
-    auto n=Read(path);BEVFusionDetConfig c;
-    Require(!n["model_frame_id"]&&!n["T_ego_from_lidar"],
-            "Legacy frame fields: model_frame_id -> point_cloud_frame_id, T_ego_from_lidar -> T_ego_from_point_cloud; "
-            "migrate explicitly: python3 tools/bevfusion_det/migrate_bevfusion_det_runtime.py --runtime OLD --output NEW",
-            ErrorCode::InvalidConfig);
+BEVFusionDetModelConfig ReadModel(const YAML::Node& n,const fs::path& base) {
+    config_yaml::Keys(n,{"deployment_format_version","graphs","model_spec","query_inputs","classes","cameras","source_provenance"});
+    Require(n["deployment_format_version"].as<int>()==2,"Expected model deployment format 2",ErrorCode::InvalidConfig);
+    BEVFusionDetModelConfig model;
+    model.spec=ReadSpec(n["model_spec"]);
+    for(const auto& entry:n["graphs"]) {
+        const auto id=entry.first.as<std::string>();const auto node=entry.second;
+        config_yaml::Keys(node,{"file","format","inputs","outputs"});
+        BEVFusionDetGraphConfig graph;
+        graph.file=config_yaml::Resolve(base,node["file"].as<std::string>());
+        graph.format=node["format"].as<std::string>();
+        for(bool input:{true,false}) {
+            auto& ports=input?graph.inputs:graph.outputs;
+            for(const auto& port:node[input?"inputs":"outputs"]) {
+                config_yaml::Keys(port.second,{"dtype","shape"});
+                ports.emplace(port.first.as<std::string>(),BEVFusionDetTensorConfig{
+                    port.second["dtype"].as<std::string>(),port.second["shape"].as<std::vector<std::int64_t>>()});
+            }
+        }
+        model.graphs.emplace(id,std::move(graph));
+    }
+    model.query_inputs=n["query_inputs"].as<std::map<std::string,std::string>>();
+    for(const auto& entry:n["classes"]) {
+        config_yaml::Keys(entry,{"id","name"});
+        model.classes.push_back({entry["id"].as<std::int32_t>(),entry["name"].as<std::string>()});
+    }
+    config_yaml::Keys(n["cameras"],{"slots"});
+    model.slots=n["cameras"]["slots"].as<std::vector<std::string>>();
+    (void)Contract(model);
+    return model;
+}
+} // namespace
+Model LoadModel(const BEVFusionDetModelConfig& config) {
+    auto model=Contract(config);
+    for(const auto& file:model.files)Require(fs::is_regular_file(file.second),"Missing model asset: "+file.second,ErrorCode::ModelLoadFailed);
+    model.sparse_contract=LoadSparseContract(model.files.at("lidar_sparse"),model.spec);
+    return model;
+}
+Model LoadModel(const std::string& path) {return LoadModel(ReadConfig(path).model);}
+BEVFusionDetConfig ReadConfig(const std::string& path,const std::string& section) {
+    const auto root=config_yaml::Read(path,section,"bevfusion_det");
+    config_yaml::Keys(root,{"schema_version","kind","model","runtime","tools"});
+    const auto base=fs::absolute(path).parent_path();
+    BEVFusionDetConfig c;c.model=ReadModel(root["model"],base);
+    const auto n=root["runtime"];
+    config_yaml::Keys(n,{"device_id","point_cloud_frame_id","ego_frame_id","T_ego_from_point_cloud","cameras",
+                         "disabled_camera_ids","max_time_delta_ns","score_threshold","diagnostic_directory"});
     Require(n["point_cloud_frame_id"]&&n["ego_frame_id"]&&n["T_ego_from_point_cloud"],
-            "Required frame fields: point_cloud_frame_id, ego_frame_id, T_ego_from_point_cloud",ErrorCode::InvalidConfig);
-    auto base=fs::absolute(fs::path(path)).parent_path();auto p=fs::path(n["model_config"].as<std::string>());c.model_config_path=(p.is_absolute()?p:base/p).lexically_normal().string();
+            "Required runtime frame fields: point_cloud_frame_id, ego_frame_id, T_ego_from_point_cloud",ErrorCode::InvalidConfig);
     if(n["device_id"])c.device_id=n["device_id"].as<int>();
     c.point_cloud_frame_id=n["point_cloud_frame_id"].as<std::string>();c.ego_frame_id=n["ego_frame_id"].as<std::string>();
     Require(!c.point_cloud_frame_id.empty()&&!c.ego_frame_id.empty(),"Frame IDs must be nonempty",ErrorCode::InvalidConfig);
@@ -138,7 +146,10 @@ BEVFusionDetConfig ReadConfig(const std::string& path) {
     for(auto item:n["cameras"]) {
         BEVFusionDetCameraConfig a;a.camera_id=item["id"].as<std::string>();
         if(std::find(c.disabled_camera_ids.begin(),c.disabled_camera_ids.end(),a.camera_id)!=c.disabled_camera_ids.end()){c.cameras.push_back(a);continue;}
+        config_yaml::Keys(item,{"id","T_ego_from_camera","source","preprocessing","native_calibration"});
         auto src=item["source"];auto pre=item["preprocessing"];
+        config_yaml::Keys(src,{"model","width","height","intrinsic","distortion"});
+        config_yaml::Keys(pre,{"undistort","crop","resize","normalize"});
         a.source.width=src["width"].as<unsigned>();a.source.height=src["height"].as<unsigned>();
         auto model=src["model"].as<std::string>();
         Require(model=="pinhole"||model=="opencv_fisheye","Unsupported source camera model",ErrorCode::InvalidConfig);
@@ -146,6 +157,7 @@ BEVFusionDetConfig ReadConfig(const std::string& path) {
         if(item["native_calibration"]) {
             Require(!item["T_ego_from_camera"]&&!src["intrinsic"]&&model=="pinhole","Native calibration requires pinhole source and no duplicate intrinsic/pose",ErrorCode::InvalidConfig);
             BEVFusionDetCameraCalibration native;auto v=item["native_calibration"];
+            config_yaml::Keys(v,{"cam2img","cam2lidar","lidar2img"});
             ReadArray(v["cam2img"],native.cam2img);ReadArray(v["cam2lidar"],native.cam2lidar);ReadArray(v["lidar2img"],native.lidar2img);
             a.native_calibration=native;
             a.source.intrinsic={native.cam2img[0],native.cam2img[5],native.cam2img[2],native.cam2img[6]};
@@ -155,6 +167,7 @@ BEVFusionDetConfig ReadConfig(const std::string& path) {
         if(model=="opencv_fisheye")ReadArray(src["distortion"],a.source.distortion);
         else Require(!src["distortion"],"Pinhole source cannot specify distortion",ErrorCode::InvalidConfig);
         if(auto v=pre["undistort"]) {
+            config_yaml::Keys(v,{"width","height","intrinsic","balance","fov_scale","border_rgb"});
             BEVFusionDetUndistort u;u.width=v["width"].as<unsigned>();u.height=v["height"].as<unsigned>();
             if(v["intrinsic"]){std::array<double,4> k;ReadArray(v["intrinsic"],k);u.intrinsic=k;}
             if(v["balance"])u.balance=v["balance"].as<double>();
@@ -163,14 +176,18 @@ BEVFusionDetConfig ReadConfig(const std::string& path) {
                 for(int i=0;i<3;++i){Require(rgb[i]>=0&&rgb[i]<=255,"Invalid border_rgb",ErrorCode::InvalidConfig);u.border_rgb[i]=static_cast<std::uint8_t>(rgb[i]);}}
             a.preprocessing.undistort=u;
         }
-        if(auto v=pre["crop"])a.preprocessing.crop=BEVFusionDetCrop{v["left"].as<unsigned>(),v["top"].as<unsigned>(),v["width"].as<unsigned>(),v["height"].as<unsigned>()};
+        if(auto v=pre["crop"]) {config_yaml::Keys(v,{"left","top","width","height"});a.preprocessing.crop=BEVFusionDetCrop{v["left"].as<unsigned>(),v["top"].as<unsigned>(),v["width"].as<unsigned>(),v["height"].as<unsigned>()};}
+        config_yaml::Keys(pre["resize"],{"width","height","interpolation","antialias"});
+        config_yaml::Keys(pre["normalize"],{"mean","std"});
         auto resize=pre["resize"];a.preprocessing.resize.width=resize["width"].as<unsigned>();a.preprocessing.resize.height=resize["height"].as<unsigned>();
         Require(resize["interpolation"].as<std::string>()=="bilinear","Only fused bilinear sampling supported",ErrorCode::InvalidConfig);
         if(resize["antialias"])a.preprocessing.resize.antialias=resize["antialias"].as<bool>();
         ReadArray(pre["normalize"]["mean"],a.preprocessing.normalize.mean);
         ReadArray(pre["normalize"]["std"],a.preprocessing.normalize.stddev);
         c.cameras.push_back(a);
-    }return c;
+    }
+    ValidateConfig(c,Contract(c.model));
+    return c;
 }
 void ValidateConfig(const BEVFusionDetConfig& c,const Model& m) {
     Require(c.device_id>=0 && !c.point_cloud_frame_id.empty()&&!c.ego_frame_id.empty()&&c.max_time_delta_ns>=0,"Invalid device/frame/time config",ErrorCode::InvalidConfig);
@@ -200,3 +217,15 @@ void ValidateConfig(const BEVFusionDetConfig& c,const Model& m) {
     for(auto id:m.slots) Require(disabled.count(id)||cal.count(id),"Missing camera calibration: "+id,ErrorCode::InvalidConfig);
 }
 }
+
+namespace perception {
+Status LoadBEVFusionDetConfig(const std::string& path,BEVFusionDetConfig& result) {
+    return LoadBEVFusionDetConfig(path,result,{});
+}
+Status LoadBEVFusionDetConfig(const std::string& path,BEVFusionDetConfig& result,const std::string& section) {
+    try {auto next=bevfusion_det::ReadConfig(path,section);result=std::move(next);return {};}
+    catch(const bevfusion_det::Failure& e){return {e.code,e.what()};}
+    catch(const std::bad_alloc&){return {ErrorCode::OutOfMemory,"BEVFusionDet config allocation failed"};}
+    catch(const std::exception& e){return {ErrorCode::InvalidConfig,e.what()};}
+}
+} // namespace perception

@@ -1,6 +1,6 @@
-# GRAE-3DMOT deployment (requires real GRAE backend and matching Engine assets).
-schema_version: 1
-kind: grae_3dmot
+# GRAEKF deployment (requires real GRAE backend and matching Engine assets).
+schema_version: 2
+kind: grae_kf
 model:
   # Absolute paths or relative to this deployment YAML; no separate manifest.
   spatial_engine: assets/grae_spatial.engine
@@ -13,8 +13,9 @@ model:
   feature_dimension: 128
   classes: [car, pedestrian, bicycle, bus, motorcycle, trailer, truck]
 
-device_id: 0                     # Process-visible CUDA device; nonnegative.
-ego_frame_id: ego                # Must match DetectionResult and FrameContext headers.
+runtime:
+  device_id: 0                     # Process-visible CUDA device; nonnegative.
+  ego_frame_id: ego                # Must match DetectionResult and FrameContext headers.
 
 # Required input business class table. Copy actual detector object_classes() IDs/names.
 # IDs are unique signed int32; names are unique and not necessarily model classes.
@@ -57,4 +58,13 @@ lifecycle:
   prediction_output_frames: 1  # Only on frames with supported detections.
   predicted_score_scale: 0.1
 # Model class order and feature dimensions are fixed, not tuning parameters.
-# See docs/GRAE_3DMOT.md for parameter semantics and validation.
+# See docs/GRAE_KF.md for parameter semantics and validation.
+
+# KF standard deviations; squared internally to construct covariance matrices.
+kalman:
+  acceleration_std_mps2: 2.0
+  position_measurement_std_m: 0.3
+  velocity_measurement_std_mps: 1.0
+  initial_position_std_m: 0.3
+  initial_velocity_std_mps: 5.0
+  use_detection_velocity: false

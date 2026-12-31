@@ -1,18 +1,28 @@
 #!/usr/bin/env python3
 """Build GRAE Spatial/Temporal TensorRT Engines with target-device trtexec.
 
-Input: --onnx-dir containing grae_spatial.onnx and grae_temporal.onnx.
-Output: a new --output-dir with both .engine files, per-model build logs and
+Input: --input containing grae_spatial.onnx and grae_temporal.onnx.
+Output: a new --output with both .engine files, per-model build logs and
 build.json. FP32 or mixed FP16 computation always retains FP32/LINEAR IO.
 Requires Python ONNX and a compatible TensorRT 10.3+ trtexec (major 10).
-This tool builds assets only; it does not run inference or create tracker YAML.
+This tool writes both Engines and the complete config.yaml; it does not run inference.
 """
 import argparse
 import hashlib
 import json
+import copy
+import yaml
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from cli_common import ArgumentParser, add_input, add_output, add_config, output_path
+from algorithm_config import load_config
 
 
 BOUNDS = ("min", "opt", "max")
@@ -81,35 +91,45 @@ def shapes(inputs, profiles, bound):
 
 
 def build(args):
-    if args.output_dir.exists() or args.output_dir.is_symlink():
-        raise ValueError(f"Output must not exist: {args.output_dir}")
-    if not args.onnx_dir.is_dir():
-        raise ValueError(f"ONNX directory not found: {args.onnx_dir}")
-    for name, values, limit in (("N", args.n_profile, 128), ("M", args.m_profile, 256)):
+    if args.output.exists() or args.output.is_symlink():
+        raise ValueError(f"Output must not exist: {args.output}")
+    if not args.input.is_dir():
+        raise ValueError(f"ONNX directory not found: {args.input}")
+    config = load_config(args.config)
+    if config["kind"] not in ("grae_3dmot", "grae_kf"):
+        raise ValueError("GRAE deploy requires a grae_3dmot or grae_kf config")
+    model = config["model"]
+    if (model.get("feature_dimension") != 128 or model.get("classes") !=
+            ["car", "pedestrian", "bicycle", "bus", "motorcycle", "trailer", "truck"]):
+        raise ValueError("GRAE config must declare the fixed feature dimension and seven-class order")
+    profiles = model["profiles"]
+    device = config["runtime"].get("device_id", 0) if args.device is None else args.device
+    config["runtime"]["device_id"] = device
+    for name, values, limit in (("N", [profiles["N"][key] for key in BOUNDS], 128),
+                                ("M", [profiles["M"][key] for key in BOUNDS], 256)):
         if not (values[0] == 1 and values[0] <= values[1] <= values[2] <= limit):
             raise ValueError(f"Invalid {name} profile: require min=1 and 1 <= opt <= max <= {limit}")
-    if args.workspace_mib < 1 or not 0 <= args.optimization_level <= 5 or args.device < 0:
+    if args.workspace_mib < 1 or not 0 <= args.optimization_level <= 5 or device < 0:
         raise ValueError("Require workspace-mib >= 1, optimization-level in [0,5], device >= 0")
     executable = shutil.which(str(Path(args.trtexec).expanduser()))
     if executable is None:
         raise ValueError(f"trtexec not executable: {args.trtexec}; use --trtexec /path/to/trtexec")
     executable = str(Path(executable).resolve())
-    profiles = {"N": dict(zip(BOUNDS, args.n_profile)), "M": dict(zip(BOUNDS, args.m_profile))}
     sources = {}
     # Check both graphs before starting either build or creating the output.
     for name, spec in GRAPHS.items():
-        path = args.onnx_dir / f"grae_{name}.onnx"
+        path = args.input / f"grae_{name}.onnx"
         if not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"Missing/empty ONNX: {path}")
         check_onnx(path, spec)
         sources[name] = {"path": str(path), "sha256": sha256(path)}
-    args.output_dir.mkdir(parents=True, exist_ok=False)
+    args.output.mkdir(parents=True, exist_ok=False)
     graphs = {}
     for name, spec in GRAPHS.items():
-        engine = args.output_dir / f"grae_{name}.engine"
-        log = args.output_dir / f"{name}.build.log"
+        engine = args.output / f"grae_{name}.engine"
+        log = args.output / f"{name}.build.log"
         command = [executable, f"--onnx={sources[name]['path']}", f"--saveEngine={engine}",
-                   "--noTF32", "--skipInference", f"--device={args.device}",
+                   "--noTF32", "--skipInference", f"--device={device}",
                    f"--memPoolSize=workspace:{args.workspace_mib}",
                    f"--builderOptimizationLevel={args.optimization_level}",
                    "--inputIOFormats=" + ",".join("fp32:chw" for _ in spec["inputs"]),
@@ -132,37 +152,39 @@ def build(args):
                                   for key, shape in spec[role].items()}
                            for role in ("inputs", "outputs")}}
     report = {"schema_version": 1, "kind": "grae_tensorrt_build", "status": "BUILT",
-              "numerical_validation": "NOT RUN", "trtexec": executable, "device": args.device,
+              "numerical_validation": "NOT RUN", "trtexec": executable, "device": device,
               "precision": args.precision, "tf32": False, "profiles": profiles,
               "workspace_mib": args.workspace_mib, "optimization_level": args.optimization_level,
               "graphs": graphs}
-    pending = args.output_dir / "build.json.partial"
+    deployed = copy.deepcopy(config)
+    for name in GRAPHS:
+        deployed["model"][name + "_engine"] = f"grae_{name}.engine"
+    with (args.output / "config.yaml").open("x", encoding="utf-8") as stream:
+        yaml.safe_dump(deployed, stream, sort_keys=False)
+    pending = args.output / "build.json.partial"
     with pending.open("x", encoding="utf-8") as stream:
         json.dump(report, stream, indent=2, allow_nan=False)
         stream.write("\n")
-    pending.rename(args.output_dir / "build.json")
-    print(f"Built both Engines: {args.output_dir / 'build.json'}", flush=True)
+    pending.rename(args.output / "build.json")
+    print(f"Built both Engines: {args.output / 'build.json'}", flush=True)
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--onnx-dir", type=Path, required=True, help="Directory with grae_spatial.onnx and grae_temporal.onnx")
-    parser.add_argument("--output-dir", type=Path, required=True, help="New Engine directory; existing paths are refused")
+    parser = ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_input(parser, required=True, help="Directory with grae_spatial.onnx and grae_temporal.onnx")
+    add_output(parser, required=True, help="New Engine directory; existing paths are refused")
+    add_config(parser, required=True, help="Complete GRAE/GRAEKF config; N/M profiles come from model.profiles")
     parser.add_argument("--trtexec", default="trtexec", help="Target TensorRT trtexec executable (default: find on PATH)")
     parser.add_argument("--precision", choices=("fp32", "fp16"), default="fp32", help="Internal computation; IO remains FP32/LINEAR")
-    parser.add_argument("--n-profile", type=int, nargs=3, default=(1, 64, 128), metavar=("MIN", "OPT", "MAX"))
-    parser.add_argument("--m-profile", type=int, nargs=3, default=(1, 48, 256), metavar=("MIN", "OPT", "MAX"))
     parser.add_argument("--workspace-mib", type=int, default=2048)
     parser.add_argument("--optimization-level", type=int, default=3)
-    parser.add_argument("--device", type=int, default=0)
+    parser.add_argument("--device", type=int)
     args = parser.parse_args(argv)
     try:
-        args.onnx_dir = args.onnx_dir.expanduser().resolve()
-        # Resolve the parent while retaining the final component for symlink rejection.
-        output = args.output_dir.expanduser().absolute()
-        args.output_dir = output.parent.resolve() / output.name
+        args.input = args.input.expanduser().resolve()
+        args.output = output_path(args.output)
         build(args)
-    except (OSError, ValueError, RuntimeError, ImportError) as exc:
+    except (OSError, ValueError, RuntimeError, ImportError, KeyError, TypeError, yaml.YAMLError) as exc:
         parser.exit(1, f"Error: {exc}\n")
 
 

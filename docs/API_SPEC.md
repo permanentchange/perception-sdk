@@ -43,36 +43,31 @@ Status CreateBEVFusionDetGRAETracker(const BEVFusionDetGRAETrackerConfig&, std::
 
 ## 2. 配置与元数据
 
-`Load*Config` 读取算法自己的部署 YAML，填充强类型配置；失败保留原配置。CenterPoint 与 BEVFusionDet 的模型 manifest 独立于部署配置。GRAE 使用单文件 YAML，model 节点直接包含 Engine 和模型契约，另含设备、坐标、业务类别及算法参数。
+`Load*Config` 读取算法自己的 schema-2 单文件配置，填充拥有式强类型配置；失败保留原配置。独立算法与八种固定组合均只需一个文件。结构、模板、部署及一次性迁移见 [算法配置](CONFIGURATION.md)。
 
-| 配置 | 部署 YAML 中的模型声明 | 部署参数 |
+| 配置 | 模型声明 | 运行与调参 |
 |---|---|---|
-| `CenterPointVoxelConfig` | `model_config_path` | `device_id`、`ego_frame_id`、可选最终 `score_threshold` |
-| `BEVFusionDetConfig` | `model_config` | 点云/Ego 坐标关系、每路相机 source/标定/preprocessing、禁用槽、时间容差、最终阈值与可选诊断目录 |
-| `CVPredictorConfig` | 无模型 | `horizon_sec`、`rate_hz` |
-| `GRAETrackerConfig` | 内嵌 `model` | `device_id`、`ego_frame_id`、必填 `object_classes`、可选 `class_mapping`、`history`、`association`、`lifecycle` |
+| CenterPointVoxelConfig | CenterPointVoxelModelConfig model，含特征、资产、解码与 NMS 参数 | device_id、ego_frame_id、可选最终 score_threshold 覆盖 |
+| BEVFusionDetConfig | BEVFusionDetModelConfig model，含强类型 spec、graphs、query_inputs、类别与相机槽 | 点云/Ego 坐标、逐相机标定/预处理、时间容差、最终阈值和诊断目录 |
+| GRAETrackerConfig / GRAEKFTrackerConfig | GRAEModelConfig model，含 Spatial/Temporal Engine、N/M Profile、固定维度与类别 | 设备、坐标、输入类别映射、历史、关联、生命周期；KF 另含 kalman |
+| CVPredictorConfig | 无模型 | horizon_sec、rate_hz |
+| 八种组合 Config | detector、tracker，预测组合另含 predictor，均为已有强类型配置 | 每个子模块沿用独立算法参数 |
 
-CenterPoint 和 BEVFusionDet 的 C++ 模型路径成员为 `model_config_path`；GRAE 使用 `GRAEModelConfig model`，不再提供 model_config_path 或旧 YAML model_config 引用。其两个 Engine 路径成员为 spatial_engine_path、temporal_engine_path，n/m 为 GRAEOptimizationProfile（min/opt/max），另含固定 feature_dimension=128 与 classes 声明；默认 N={1,64,128}、M={1,48,256}，创建时核对实际 Engine。
+两个检测器不再使用 model_config_path；完整模型契约随配置拥有，工厂不读取第二份模型配置。公共模型值类型只依赖标准库，不暴露 TensorRT、YAML 或后端工作区。YAML 的 runtime 分组不要求 C++ 增加无关的配置包装类型。
 
-YAML 相对路径以所属 YAML 目录解析；直接构造 C++ 配置中的相对路径以进程工作目录解析，检测器模型资产相对 manifest 目录解析。GRAE 顶层须为 schema_version=1、kind=grae_3dmot，全部模型声明放在 model 内。
+独立加载器保留 `LoadXConfig(path, config)`，另提供 `LoadXConfig(path, config, section)` 从同一文件的顶层模块读取。八种组合分别提供与其 Config 类型对应的 Load*Config；组合加载只跨公共接口。相对资产路径以完整 YAML 所在目录解析；直接构造 C++ 配置时以进程工作目录解析。
 
-GRAE 的 history、association、lifecycle 分别为 GRAEHistoryConfig、GRAEAssociationConfig、GRAELifecycleConfig。历史窗口默认 6 秒，关联/保留规则采用算法默认值，速度直接使用原算法输出。修改参数需要重建实例，Reset 保留配置；参数、范围及默认值见 [GRAE 算法参数](GRAE_3DMOT.md#算法参数)。本次修改改变公共配置结构布局，旧二进制调用方需使用匹配的 SDK 头文件和共享库重新编译。
+GRAE 模型固定 feature_dimension=128、固定七类顺序；默认 N={1,64,128}、M={1,48,256}，实际 Engine 必须匹配。GRAEHistoryConfig、GRAEAssociationConfig、GRAELifecycleConfig 分别控制输出历史、关联和轨迹保留；默认历史 6 秒，不增加速度平滑。参数详见 [GRAE](GRAE_3DMOT.md) 与 [GRAEKF](GRAE_KF.md)。
 
-BEVFusionDet 的 `point_cloud_frame_id` 匹配点云 Header，`ego_frame_id` 匹配 Context 和输出 Header；名称不转换坐标。`T_ego_from_point_cloud` 表示输入点云到 Ego 的实际平移与 Yaw 变换，用于相机几何和检测输出，不预先变换模型输入。模型槽位、类别和几何由 V2 manifest 声明。完整配置见 [BEVFusionDet](BEVFUSION_DET.md#3-runtime-配置和输入)。
+BEVFusionDet 的 point_cloud_frame_id 匹配点云 Header，ego_frame_id 匹配 Context 和结果；名称不转换坐标。T_ego_from_point_cloud 用于相机几何和输出转换，不预先转换模型输入。最终 score_threshold 默认 0.3，和模型解码门槛不同。CenterPoint 的可选 score_threshold 只覆盖 NMS 后最终过滤；YAML 的有效值保存在 postprocess.final_threshold。
 
-CenterPoint 的可选分数覆盖仅作用于 NMS 后的最终输出；BEVFusionDet 的 `score_threshold` 默认 0.3，也只作用于最终过滤。GRAE 输入类别表和显式映射见 [GRAE](GRAE_3DMOT.md#输入类别适配)。预留的 BEVFusion 配置另有固定 cameras 和 occupancy_memory_type，其正式加载器返回 NotSupported。
+组合工厂在副本中以检测器实际 object_classes() 绑定 Tracker，保留 class_mapping；独立 Tracker 配置仍要求 object_classes。双方 device_id、ego_frame_id 必须相同，否则 InvalidConfig。检测、跟踪及固定组合提供 object_classes()，Tracker/组合提供 supported_class_ids()，融合接口另有 required_camera_ids()。这些 const 引用在实例生命期内稳定；独立 CV 不绑定类别表。
+
+CVPredictor 默认 horizon_sec=6、rate_hz=10。Predict 不要求预调用 PrepareOutput；后者为有状态组合预留输出，检查时间范围和容量，准备结果不是成功预测。预测组合持有现有公共检测跟踪组合和 ICVPredictor；一次 Infer 发布拥有式 DetectionTrackingPredictionResult，不访问子算法私有实现。调用见 [CV 预测](CV_PREDICTOR.md)。
+
+此次改变公共配置布局并增加组合加载符号，消费者须使用匹配头文件与共享库重新编译。预留 Detection+Occupancy 的 BEVFusionConfig 不在此次配置迁移范围，其正式加载器仍返回 NotSupported。
 
 SDK 0.4.0 的共享库 SOVERSION 为 1。消费者必须使用匹配版本的公共头文件与共享库编译链接。
-
-检测、跟踪及固定组合接口提供object_classes()；独立 ICVPredictor 不绑定类别表。BEVFusionDet 另提供 required_camera_ids()，BEVFusion 另提供 occupancy_classes()/required_camera_ids()，Tracker 提供 supported_class_ids()。const引用在实例生命期内稳定；销毁后需要使用则自行拷贝。相机按ID匹配，不按输入vector位置猜槽位。
-
-两种固定组合分别在 `<perception/centerpoint_grae_tracker.hpp>`、`<perception/bevfusion_det_grae_tracker.hpp>` 声明。`CenterPointGRAETrackerConfig` 包含 `CenterPointVoxelConfig detector` 和 `GRAETrackerConfig tracker`；融合组合对应 `BEVFusionDetConfig detector` 和 `GRAETrackerConfig tracker`。继续使用现有两个 YAML 加载器，无组合 YAML 或新增加载器。独立 GRAE YAML 加载器仍要求有效 object_classes；直接构造组合的 C++ 配置时，tracker.object_classes 可留空。工厂始终在副本中用检测器实际类别表替换该成员，再校验 class_mapping、创建 Tracker；不修改调用方配置。双方 device_id、ego_frame_id 必须一致，否则返回 InvalidConfig。
-
-组合接口提供 object_classes()/supported_class_ids()；融合组合另有 required_camera_ids()，引用生命期与上面的查询一致。两种组合不继承独立检测器或 Tracker 接口，一次 Infer 同时完成检测和跟踪。
-
-独立 CV 接口位于 `<perception/cv_predictor.hpp>`，只使用当前跟踪目标、无跨帧状态；`LoadCVPredictorConfig` 加载 schema_version=1、kind=cv_predictor 的独立 YAML。horizon_sec 默认 6，rate_hz 默认 10。`Predict` 无需预调用 `PrepareOutput`；后者为有状态组合准备临时输出，检查时间戳范围并预留对象/采样容量，准备后的内容不是预测结果。匹配 Header 且有效目标数不超过预留上限时，Predict 成功路径不分配内存。非法输入检查在修改输出前完成。
-
-新增组合分别位于 `<perception/centerpoint_grae_cv_predictor.hpp>` 和 `<perception/bevfusion_det_grae_cv_predictor.hpp>`，配置为平级 detector、tracker、predictor 三个强类型成员。一份实例在一次 Infer 内依次执行检测、GRAE 跟踪、CV 外推，输出 DetectionTrackingPredictionResult。元数据和 Reset 沿用对应检测跟踪组合。它们持有现有公共检测跟踪组合与独立 ICVPredictor，不访问子算法私有实现。使用方式见 [CV 预测](CV_PREDICTOR.md)。
 
 GRAEKFTracker 在 `<perception/grae_kf.hpp>` 声明，复用公开 GRAE 模型、类别、历史、关联与生命周期配置类型，并增加 GRAEKalmanConfig kalman。独立 YAML 的 kind=grae_kf。Update 在连续固定参考系 XY 上先预测、用预测状态参与 GRAE 关联、再用原始匹配观测校正；KF、ID、Feature、时间和历史统一提交。原 GRAE 不增加 KF 行为。
 

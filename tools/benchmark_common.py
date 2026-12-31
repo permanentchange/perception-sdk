@@ -9,7 +9,7 @@ from pathlib import Path
 import platform
 import statistics
 import subprocess
-import tempfile
+from cli_common import add_output, create_output_dir
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -23,27 +23,24 @@ def count(value):
 
 def add_arguments(parser, algorithm):
     parser.add_argument("--warmup", type=count, default=10, help="Total warmup calls (default: 10)")
-    parser.add_argument("--iterations", type=count, default=None, help="Measured calls: sequence defaults to all frames, single to 100")
+    parser.add_argument("--iterations", "-n", type=count, default=None, help="Measured calls: sequence defaults to all frames, single to 100")
     parser.add_argument("--mode", choices=("single", "sequence"), default=None,
                         help="single repeats the first frame; sequence visits each selected frame once")
     parser.add_argument("--profile", action="store_true", help="Enable CPU/CUDA Event stage timing")
-    parser.add_argument("--output-dir", type=Path, default=Path(f"test_outputs/{algorithm}/benchmark"),
-                        help="Parent for a new unique run directory; defaults under current working directory")
+    add_output(parser, help=f"New exact run directory; default: unique directory under test_outputs/{algorithm}/benchmark")
     binary = "centerpoint_voxel_demo" if algorithm == "centerpoint_voxel" else "bevfusion_det_demo"
     parser.add_argument("--demo", type=Path, default=REPO / "build/release" / binary)
     parser.add_argument("--keep-library-env", action="store_true", help="Keep LD_LIBRARY_PATH/LD_PRELOAD")
 
 
-def prepare_run(args, parser):
+def prepare_run(args, parser, algorithm):
     if args.iterations == 0:
         parser.error("--iterations must be positive")
-    args.demo = args.demo.resolve()
+    args.demo = args.demo.expanduser().resolve()
     if not args.demo.is_file() or not os.access(args.demo, os.X_OK):
         parser.error(f"Demo executable not found: {args.demo}; build the real backend first")
-    parent = args.output_dir.resolve()
-    parent.mkdir(parents=True, exist_ok=True)
     prefix = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ-")
-    return Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
+    return create_output_dir(args.output, parent=Path("test_outputs") / algorithm / "benchmark", prefix=prefix)
 
 
 def stats(values):

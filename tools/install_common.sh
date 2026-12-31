@@ -362,23 +362,23 @@ fi
 printf 'Manual link check: ldd -r %q\n' "$INSTALL_PREFIX/lib/libperception.so"
 
 if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" == ON ]]; then
-    printf 'CenterPoint benchmark: python3 %q DEPLOYMENT.yaml --pcd-file POINTS.pcd --demo %q --profile\n' \
-        "$SDK_ROOT/tools/centerpoint_voxel/benchmark_centerpoint_voxel.py" "$BUILD_DIR/centerpoint_voxel_demo"
+    printf 'CenterPoint benchmark: python3 %q --config CONFIG.yaml --pcd-file POINTS.pcd --demo %q --profile\n' \
+        "$SDK_ROOT/tools/centerpoint_voxel/benchmark.py" "$BUILD_DIR/centerpoint_voxel_demo"
 fi
 if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON ]]; then
-    printf 'BEVFusionDet benchmark: python3 %q --runtime RUNTIME.yaml --nus-root RECORDING --demo %q --profile\n' \
-        "$SDK_ROOT/tools/bevfusion_det/benchmark_bevfusion_det.py" "$BUILD_DIR/bevfusion_det_demo"
+    printf 'BEVFusionDet benchmark: python3 %q --config CONFIG.yaml --nus-root RECORDING --demo %q --profile\n' \
+        "$SDK_ROOT/tools/bevfusion_det/benchmark.py" "$BUILD_DIR/bevfusion_det_demo"
 fi
 if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_GRAE_3DMOT" == ON ]]; then
-    printf 'GRAE benchmark: python3 %q DEPLOYMENT.yaml --detections-dir DETECTOR_RUN --nus-root RECORDING --demo %q --profile\n' \
-        "$SDK_ROOT/tools/grae_3dmot/benchmark_grae_3dmot.py" "$BUILD_DIR/grae_3dmot_demo"
+    printf 'GRAE benchmark: python3 %q --config CONFIG.yaml --detections-dir DETECTOR_RUN --nus-root RECORDING --demo %q --profile\n' \
+        "$SDK_ROOT/tools/grae_3dmot/benchmark.py" "$BUILD_DIR/grae_3dmot_demo"
     if [[ "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" == ON ]]; then
-        printf 'CenterPoint + GRAE: python3 %q DETECTOR.yaml --tracker-config GRAE.yaml --nus-root RECORDING --demo %q --profile\n' \
-            "$SDK_ROOT/tools/centerpoint_grae/benchmark_centerpoint_grae.py" "$BUILD_DIR/centerpoint_grae_demo"
+        printf 'CenterPoint + GRAE: python3 %q --config CONFIG.yaml --nus-root RECORDING --demo %q --profile\n' \
+            "$SDK_ROOT/tools/centerpoint_grae/benchmark.py" "$BUILD_DIR/centerpoint_grae_demo"
     fi
     if [[ "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON ]]; then
-        printf 'BEVFusionDet + GRAE: python3 %q --runtime RUNTIME.yaml --nus-root RECORDING --tracker-config GRAE.yaml --demo %q --profile\n' \
-            "$SDK_ROOT/tools/bevfusion_det_grae/benchmark_bevfusion_det_grae.py" "$BUILD_DIR/bevfusion_det_grae_demo"
+        printf 'BEVFusionDet + GRAE: python3 %q --config CONFIG.yaml --nus-root RECORDING --demo %q --profile\n' \
+            "$SDK_ROOT/tools/bevfusion_det_grae/benchmark.py" "$BUILD_DIR/bevfusion_det_grae_demo"
     fi
 fi
 
@@ -391,14 +391,14 @@ if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_GRAE_3DMOT" == O
 fi
 
 if [[ "$PERCEPTION_BUILD_EXAMPLES" == ON && "$PERCEPTION_ENABLE_GRAE_KF" == ON ]]; then
-    printf 'GRAEKF benchmark: python3 %q GRAEKF.yaml --detections-dir DETECTOR_RUN --nus-root RECORDING --demo %q --profile\n' \
-        "$SDK_ROOT/tools/grae_kf/benchmark_grae_kf.py" "$BUILD_DIR/grae_kf_demo"
+    printf 'GRAEKF benchmark: python3 %q --config CONFIG.yaml --detections-dir DETECTOR_RUN --nus-root RECORDING --demo %q --profile\n' \
+        "$SDK_ROOT/tools/grae_kf/benchmark.py" "$BUILD_DIR/grae_kf_demo"
     if [[ "$PERCEPTION_ENABLE_CENTERPOINT_VOXEL" == ON ]]; then
-        printf 'CenterPoint + GRAEKF: python3 %q DETECTOR.yaml --tracker-config GRAEKF.yaml --nus-root RECORDING --demo %q --profile\n' \
-            "$SDK_ROOT/tools/centerpoint_grae_kf/benchmark_centerpoint_grae_kf.py" "$BUILD_DIR/centerpoint_grae_kf_demo"
+        printf 'CenterPoint + GRAEKF: python3 %q --config CONFIG.yaml --nus-root RECORDING --demo %q --profile\n' \
+            "$SDK_ROOT/tools/centerpoint_grae_kf/benchmark.py" "$BUILD_DIR/centerpoint_grae_kf_demo"
     fi
     if [[ "$PERCEPTION_ENABLE_BEVFUSION_DET" == ON ]]; then
-        printf 'BEVFusionDet + GRAEKF: python3 %q --runtime RUNTIME.yaml --tracker-config GRAEKF.yaml --nus-root RECORDING --demo %q --profile\n' \
-            "$SDK_ROOT/tools/bevfusion_det_grae_kf/benchmark_bevfusion_det_grae_kf.py" "$BUILD_DIR/bevfusion_det_grae_kf_demo"
+        printf 'BEVFusionDet + GRAEKF: python3 %q --config CONFIG.yaml --nus-root RECORDING --demo %q --profile\n' \
+            "$SDK_ROOT/tools/bevfusion_det_grae_kf/benchmark.py" "$BUILD_DIR/bevfusion_det_grae_kf_demo"
     fi
 fi

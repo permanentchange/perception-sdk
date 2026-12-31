@@ -1,4 +1,5 @@
 #include "model.hpp"
+#include <yaml-cpp/yaml.h>
 #include "engine.hpp"
 #include "kernels.hpp"
 #include "static_plan.hpp"
@@ -71,9 +72,9 @@ public:
             Require(getInferLibMajorVersion()==10&&getInferLibMinorVersion()>=3,
                     "BEVFusionDet requires TensorRT 10.3 or later within major 10",ErrorCode::ModelLoadFailed);
             EnsureTensorRTPlugins();
-            camera=std::make_unique<Engine>(model.files.at("camera"),model.manifest["graphs"]["camera"]);
-            bev=std::make_unique<Engine>(model.files.at("bev_features"),model.manifest["graphs"]["bev_features"]);
-            query=std::make_unique<Engine>(model.files.at("query_decoder"),model.manifest["graphs"]["query_decoder"]);
+            camera=std::make_unique<Engine>(model.files.at("camera"),model.graphs.at("camera"));
+            bev=std::make_unique<Engine>(model.files.at("bev_features"),model.graphs.at("bev_features"));
+            query=std::make_unique<Engine>(model.files.at("query_decoder"),model.graphs.at("query_decoder"));
             for(const auto& graph:ExpectedGraphs(s)) {
                 auto* e=graph.first=="camera"?camera.get():graph.first=="bev_features"?bev.get():query.get();
                 for(const auto& port:graph.second.inputs)e->Expect(port.first,true,port.second.dtype,port.second.shape);
@@ -307,16 +308,10 @@ public:
 
 } // namespace perception::bevfusion_det
 namespace perception {
-Status LoadBEVFusionDetConfig(const std::string& path,BEVFusionDetConfig& result) {
-    try {auto next=bevfusion_det::ReadConfig(path);result=std::move(next);return {};}
-    catch(const bevfusion_det::Failure& e){return {e.code,e.what()};}
-    catch(const std::exception& e){return {ErrorCode::InvalidConfig,e.what()};}
-}
 Status CreateBEVFusionDet(const BEVFusionDetConfig& config,std::unique_ptr<IBEVFusionDet>& result) {
-    try {auto model=bevfusion_det::LoadModel(config.model_config_path);auto next=std::make_unique<bevfusion_det::Detector>(config,std::move(model));result=std::move(next);return {};}
+    try {auto model=bevfusion_det::LoadModel(config.model);auto next=std::make_unique<bevfusion_det::Detector>(config,std::move(model));result=std::move(next);return {};}
     catch(const bevfusion_det::Failure& e){return {e.code,e.what()};}
     catch(const gpu::CudaFailure& e){return {e.code,e.what()};}
-    catch(const YAML::Exception& e){return {ErrorCode::InvalidConfig,e.what()};}
     catch(const std::bad_alloc&){return {ErrorCode::OutOfMemory,"BEVFusionDet initialization allocation failed"};}
     catch(const std::exception& e){return {ErrorCode::ModelLoadFailed,e.what()};}
 }

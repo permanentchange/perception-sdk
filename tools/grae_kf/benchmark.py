@@ -5,7 +5,7 @@ import sys
 import yaml
 if not __package__:
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from grae_3dmot.benchmark_grae_3dmot import main as benchmark
+from grae_3dmot.benchmark import main as benchmark
 
 def main(argv=None):
     return benchmark(argv,tracker_kind="grae_kf")

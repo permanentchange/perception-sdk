@@ -11,14 +11,14 @@ import numpy as np
 from PIL import Image
 import yaml
 
-from bevfusion_det_fixture import model_spec
+from bevfusion_det_fixture import model_spec, manifest
 from bevfusion_det.bevfusion_det_contract import read_yaml, validate_runtime_frames
-from bevfusion_det.migrate_bevfusion_det_runtime import migrate, migrate_frames
-from bevfusion_det.visualize_bevfusion_det import draw_bev
-from bevfusion_det.visualize_bevfusion_det import transform_points
+from bevfusion_det.migrate import migrate, migrate_frames
+from bevfusion_det.visualize import draw_bev
+from bevfusion_det.visualize import transform_points
 
 
-TOOL = Path(__file__).resolve().parents[1] / "tools/bevfusion_det/migrate_bevfusion_det_runtime.py"
+TOOL = Path(__file__).resolve().parents[1] / "tools/migrate_config.py"
 
 
 def runtime():
@@ -58,8 +58,8 @@ class RuntimeTest(unittest.TestCase):
         converted = migrate(original, model_spec())
         self.assertEqual(converted["point_cloud_frame_id"], "sensor_points")
         self.assertEqual(converted["T_ego_from_point_cloud"], original["T_ego_from_lidar"])
-        self.assertEqual(converted["cameras"][0]["native_calibration"]["cam2lidar"], matrix)
-        self.assertIn("preprocessing", converted["cameras"][0])
+        self.assertEqual(converted["runtime"]["cameras"][0]["native_calibration"]["cam2lidar"], matrix)
+        self.assertIn("preprocessing", converted["runtime"]["cameras"][0])
         self.assertNotIn("model_calibrations", converted)
 
     def test_invalid_and_mixed_frame_fields(self):
@@ -91,22 +91,23 @@ class RuntimeTest(unittest.TestCase):
         same.update(point_cloud_frame_id="vehicle", T_ego_from_point_cloud=[0, 0, 0, -1, 0, 0, 0])
         validate_runtime_frames(same)
 
-    def test_cli_no_model_needed_for_current_cameras_and_no_overwrite(self):
+    def test_cli_inline_model_and_current_cameras_no_overwrite(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             source = root / "old.yaml"
             original = legacy_frames(runtime())
             original["diagnostic_directory"] = "dump"
             source.write_text(yaml.safe_dump(original))
+            (root / "model.yaml").write_text(yaml.safe_dump(manifest(deployment=True)))
             before = source.read_bytes()
             output = root / "current.yaml"
-            command = [sys.executable, "-B", str(TOOL), "--runtime", str(source), "--output", str(output)]
+            command = [sys.executable, "-B", str(TOOL), "--kind", "bevfusion_det", "--config", str(source), "--output", str(output)]
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             converted = read_yaml(output)
-            self.assertEqual(converted["cameras"], original["cameras"])
-            self.assertEqual(converted["model_config"], str(root / "model.yaml"))
-            self.assertEqual(converted["diagnostic_directory"], str(root / "dump"))
+            self.assertEqual(converted["runtime"]["cameras"], original["cameras"])
+            self.assertEqual(converted["model"]["graphs"]["camera"]["file"], str(root / "camera.engine"))
+            self.assertEqual(converted["runtime"]["diagnostic_directory"], str(root / "dump"))
             saved = output.read_bytes()
             self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
             self.assertEqual(output.read_bytes(), saved)

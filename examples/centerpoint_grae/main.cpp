@@ -13,9 +13,10 @@
 namespace {
 #ifdef PERCEPTION_DEMO_GRAE_KF
 using TrackerConfig=perception::GRAEKFTrackerConfig;
-[[maybe_unused]] constexpr auto LoadTrackerConfig=&perception::LoadGRAEKFTrackerConfig;
 using CombinedConfig=perception::CenterPointGRAEKFTrackerConfig;
+[[maybe_unused]] constexpr auto LoadCombined=&perception::LoadCenterPointGRAEKFTrackerConfig;
 using CombinedCVConfig=perception::CenterPointGRAEKFTrackerCVPredictorConfig;
+[[maybe_unused]] constexpr auto LoadCombinedCV=&perception::LoadCenterPointGRAEKFTrackerCVPredictorConfig;
 using Combined=perception::ICenterPointGRAEKFTracker;
 using CombinedCV=perception::ICenterPointGRAEKFTrackerCVPredictor;
 [[maybe_unused]] constexpr auto CreateCombined=&perception::CreateCenterPointGRAEKFTracker;
@@ -26,9 +27,10 @@ using CombinedCV=perception::ICenterPointGRAEKFTrackerCVPredictor;
 [[maybe_unused]] constexpr const char* kCVProfile="CenterPointGRAEKFTrackerCVPredictor";
 #else
 using TrackerConfig=perception::GRAETrackerConfig;
-[[maybe_unused]] constexpr auto LoadTrackerConfig=&perception::LoadGRAETrackerConfig;
 using CombinedConfig=perception::CenterPointGRAETrackerConfig;
+[[maybe_unused]] constexpr auto LoadCombined=&perception::LoadCenterPointGRAETrackerConfig;
 using CombinedCVConfig=perception::CenterPointGRAETrackerCVPredictorConfig;
+[[maybe_unused]] constexpr auto LoadCombinedCV=&perception::LoadCenterPointGRAETrackerCVPredictorConfig;
 using Combined=perception::ICenterPointGRAETracker;
 using CombinedCV=perception::ICenterPointGRAETrackerCVPredictor;
 [[maybe_unused]] constexpr auto CreateCombined=&perception::CreateCenterPointGRAETracker;
@@ -41,9 +43,9 @@ using CombinedCV=perception::ICenterPointGRAETrackerCVPredictor;
 } // namespace
 
 int main(int argc,char** argv) {
-    if (argc<6) {
-        std::cerr<<"Usage: "<<argv[0]<<" (--batch|--benchmark) detector.yaml grae.yaml sequences.yaml output.jsonl "
-                   "--assume-ego [--static-ego] [--iterations N] [--profile] [--predictor-config CV.yaml] [--score-threshold VALUE]\n";return 2;
+    if (argc<5) {
+        std::cerr<<"Usage: "<<argv[0]<<" (--batch|--benchmark) config.yaml sequences.yaml output.jsonl "
+                   "--assume-ego [--static-ego] [--iterations N] [--profile] [--score-threshold VALUE]\n";return 2;
     }
     using namespace perception;using namespace tracking_example;using namespace perception::example;
     std::unique_ptr<Jsonl> output;std::string sequence_id,frame_id,operation="configuration";
@@ -51,11 +53,14 @@ int main(int argc,char** argv) {
         SelectMode(argc,argv);
         const auto options=ParseOptions(argc,argv,true);
         if (options.warmup) throw std::runtime_error("Sensor tracking requires --warmup 0");
-        CenterPointVoxelConfig config;Require(LoadCenterPointVoxelConfig(argv[1],config),"Load detector config");
+#ifdef PERCEPTION_DEMO_CV_PREDICTOR
+        CombinedCVConfig combined_config;Require(LoadCombinedCV(argv[1],combined_config),"Load composite config");
+#else
+        CombinedConfig combined_config;Require(LoadCombined(argv[1],combined_config),"Load composite config");
+#endif
+        auto& config=combined_config.detector;
         if (options.score_threshold) config.score_threshold=options.score_threshold;
-        TrackerConfig tracker_config;Require(LoadTrackerConfig(argv[2],tracker_config),"Load tracker config");
-        if (config.ego_frame_id!=tracker_config.ego_frame_id) throw std::runtime_error("Detector/tracker Ego frame differs");
-        auto sequences=LoadSequences(argv[3],config.ego_frame_id,true,options.static_ego);
+        auto sequences=LoadSequences(argv[2],config.ego_frame_id,true,options.static_ego);
         if (options.benchmark && sequences.size()!=1) throw std::runtime_error("Benchmark requires one continuous sequence");
         if (options.iterations) {
             if (sequences.size()!=1 || static_cast<std::size_t>(options.iterations)>sequences.front().frames.size())
@@ -69,22 +74,17 @@ int main(int argc,char** argv) {
         };
         std::vector<std::vector<float>> loaded;
         if (options.benchmark) for (const auto& frame:sequences.front().frames) loaded.push_back(read(frame));
-        output=std::make_unique<Jsonl>(argv[4]);
+        output=std::make_unique<Jsonl>(argv[3]);
         RunInfo info;info.algorithm=kAlgorithm;info.device=config.device_id;
         for (const auto& sequence:sequences) info.iterations+=sequence.frames.size();
 #ifdef PERCEPTION_DEMO_CV_PREDICTOR
-        CVPredictorConfig predictor_config;
-        if (!options.predictor_config.empty()) Require(LoadCVPredictorConfig(options.predictor_config,predictor_config),"Load predictor config");
         using Result=DetectionTrackingPredictionResult;
-        CombinedCVConfig combined_config{config,tracker_config,predictor_config};
         std::unique_ptr<CombinedCV> algorithm;const auto start=BenchmarkClock::now();
         operation=std::string("Create")+kCVProfile;Require(CreateCombinedCV(combined_config,algorithm),operation.c_str());
         info.composite_api=std::string("I")+kCVProfile;info.algorithm=kCVAlgorithm;
         constexpr const char* profile_algorithm=kCVProfile;
 #else
-        if (!options.predictor_config.empty()) throw std::runtime_error("Use the CV predictor demo for --predictor-config");
         using Result=DetectionTrackingResult;
-        CombinedConfig combined_config{config,tracker_config};
         std::unique_ptr<Combined> algorithm;const auto start=BenchmarkClock::now();
         operation=std::string("Create")+kProfile;Require(CreateCombined(combined_config,algorithm),operation.c_str());
         info.composite_api=std::string("I")+kProfile;
@@ -100,7 +100,7 @@ int main(int argc,char** argv) {
 #endif
         };
         output->Metadata("CenterPointVoxel",algorithm->object_classes(),algorithm->supported_class_ids(),options,
-                         config.score_threshold.value_or(0),argv[1],argv[2],&info);
+                         config.score_threshold.value_or(config.model.final_threshold),argv[1],&info);
         ProfileScope profiling(options.profile);
         struct Row {std::size_t sequence,frame;Result result;Measurement measurement;};
         std::vector<Row> rows;if (options.benchmark) rows.reserve(info.iterations);

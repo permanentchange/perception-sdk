@@ -2,6 +2,7 @@
 #include "models/grae/geometry.hpp"
 #include "common/tracking_history.hpp"
 #include <yaml-cpp/yaml.h>
+#include "common/config_yaml.hpp"
 #include <filesystem>
 #include <set>
 #include <utility>
@@ -36,14 +37,17 @@ Profile ReadProfile(const YAML::Node& node, int capacity) {
 
 namespace perception {
 Status LoadGRAETrackerConfig(const std::string& path, GRAETrackerConfig& output) {
+    return LoadGRAETrackerConfig(path,output,{});
+}
+Status LoadGRAETrackerConfig(const std::string& path, GRAETrackerConfig& output,const std::string& section) {
     try {
-        const auto root = YAML::LoadFile(path);
+        const auto root = config_yaml::Read(path,section,"grae_3dmot");
         grae::Require(!root["model_config"].IsDefined(),
                       "model_config is no longer supported; inline model in the GRAE deployment YAML",ErrorCode::InvalidConfig);
-        grae::Keys(root, {"schema_version", "kind", "model", "device_id", "ego_frame_id", "object_classes", "class_mapping",
+        grae::Keys(root, {"schema_version", "kind", "model", "runtime", "tools", "object_classes", "class_mapping",
                           "history", "association", "lifecycle"});
-        grae::Require(root["schema_version"].as<int>()==1 && root["kind"].as<std::string>()=="grae_3dmot",
-                      "Expected single-file grae_3dmot schema_version 1",ErrorCode::InvalidConfig);
+        grae::Require(root["schema_version"].as<int>()==2 && root["kind"].as<std::string>()=="grae_3dmot",
+                      "Expected single-file grae_3dmot schema_version 2",ErrorCode::InvalidConfig);
         GRAETrackerConfig config;
         const auto base=std::filesystem::absolute(path).parent_path();
         const auto model=root["model"];
@@ -83,10 +87,11 @@ Status LoadGRAETrackerConfig(const std::string& path, GRAETrackerConfig& output)
             if (lifecycle["predicted_score_scale"]) l.predicted_score_scale=lifecycle["predicted_score_scale"].as<float>();
         }
         grae::CheckParameters(config.association,config.lifecycle);
-        config.device_id = root["device_id"].as<std::int32_t>();
-        config.ego_frame_id = root["ego_frame_id"].as<std::string>();
+        config_yaml::Keys(root["runtime"],{"device_id","ego_frame_id"});
+        config.device_id = root["runtime"]["device_id"].as<std::int32_t>();
+        config.ego_frame_id = root["runtime"]["ego_frame_id"].as<std::string>();
         grae::Require(config.device_id >= 0 && !config.ego_frame_id.empty(), "Invalid device/frame", ErrorCode::InvalidConfig);
-        grae::Require(root["object_classes"].IsSequence() && root["object_classes"].size() > 0,
+        grae::Require((!section.empty() && !root["object_classes"]) || (root["object_classes"].IsSequence() && root["object_classes"].size() > 0),
                       "object_classes must be a nonempty sequence", ErrorCode::InvalidConfig);
         for (const auto& item : root["object_classes"]) {
             grae::Keys(item, {"id", "name"});
@@ -106,9 +111,11 @@ Status LoadGRAETrackerConfig(const std::string& path, GRAETrackerConfig& output)
                               "Duplicate class_mapping key: " + name, ErrorCode::InvalidConfig);
             }
         }
-        grae::ClassMapping mapping;
-        const auto checked = grae::BuildClassMapping(config.object_classes,mapping,config.class_mapping);
-        if (!checked.ok()) return {checked.code,path + ": " + checked.message};
+        if (!config.object_classes.empty()) {
+            grae::ClassMapping mapping;
+            const auto checked = grae::BuildClassMapping(config.object_classes,mapping,config.class_mapping);
+            if (!checked.ok()) return {checked.code,path + ": " + checked.message};
+        }
         const auto status = grae::ValidateModel(config.model);
         if (!status.ok()) return {status.code,path + ": " + status.message};
         output = std::move(config);

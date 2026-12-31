@@ -3,7 +3,6 @@
 PCD and FFmpeg IO use the same established formats as detector visualization.
 Only public boxes, velocities and track IDs are used; no tracker internals.
 """
-import argparse
 from collections import deque
 from fractions import Fraction
 from html import escape
@@ -14,7 +13,6 @@ import re
 import shutil
 import statistics
 import subprocess
-import tempfile
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -26,6 +24,9 @@ from tracking_data import class_table, integer, read_json, read_jsonl, validate_
 DEFAULT_FIELDS = "x,y,z,intensity,has_intensity"
 POINT_LIMIT = 2_000_000
 COLORS = ("orange", "lime", "deepskyblue", "magenta", "yellow", "cyan", "salmon", "violet")
+
+
+from cli_common import ArgumentParser, add_input, add_output, create_output_dir
 
 
 def resolve_path(base, value):
@@ -250,13 +251,13 @@ def draw_frame(points, row, classes, histories, range_m, size, show_detections, 
 
 
 def main(algorithm, argv=None):
-    parser = argparse.ArgumentParser(description="Visualize saved tracking benchmark results; never runs inference.")
-    parser.add_argument("input_dir", type=Path)
-    parser.add_argument("--output-dir", type=Path, help="New directory; default: input_dir/bev-...")
+    parser = ArgumentParser(description="Visualize saved tracking benchmark results; never runs inference.")
+    add_input(parser, required=True, help="Saved result directory")
+    add_output(parser, help="New exact directory; default: unique directory under the input")
     parser.add_argument("--frame", action="append", help="Select an exact saved frame ID; repeatable")
     parser.add_argument("--range-m", type=float, default=20.)
     parser.add_argument("--image-size", type=int, default=1200)
-    parser.add_argument("--trail-seconds", type=float, default=6., help="Display history limit; bounded by saved SDK history; 0 disables")
+    parser.add_argument("--trail-sec", type=float, default=6., help="Display history limit; bounded by saved SDK history; 0 disables")
     parser.add_argument("--score-threshold", type=float, default=0., help="Display filter only; default: 0")
     parser.add_argument("--show-detections", action="store_true", help="Overlay original detections in gray")
     parser.add_argument("--mp4", action="store_true")
@@ -264,13 +265,13 @@ def main(algorithm, argv=None):
     parser.add_argument("--reuse-images", type=Path, help="Encode existing PNGs without rendering; requires --mp4")
     args = parser.parse_args(argv)
     if (not math.isfinite(args.range_m) or args.range_m <= 0 or not 128 <= args.image_size <= 8192
-            or not math.isfinite(args.trail_seconds) or args.trail_seconds < 0
+            or not math.isfinite(args.trail_sec) or args.trail_sec < 0
             or not math.isfinite(args.rate) or args.rate <= 0
             or not math.isfinite(args.score_threshold) or not 0 <= args.score_threshold <= 1):
         parser.error("Invalid range, size, trail duration, rate or score threshold")
-    if args.reuse_images is not None and (not args.mp4 or args.output_dir is not None):
-        parser.error("--reuse-images requires --mp4 and cannot be combined with --output-dir")
-    root = args.input_dir.expanduser().resolve()
+    if args.reuse_images is not None and (not args.mp4 or args.output is not None):
+        parser.error("--reuse-images requires --mp4 and cannot be combined with --output")
+    root = args.input.expanduser().resolve()
     report = read_json(root / "report.json")
     if report.get("complete") is not True:
         raise ValueError("Expected a complete tracking benchmark report")
@@ -317,14 +318,10 @@ def main(algorithm, argv=None):
         add_gallery_video(output, video, args.rate)
         print(f"Video: {video}")
         return
-    if args.output_dir is None:
-        output = Path(tempfile.mkdtemp(prefix="bev-", dir=root))
-    else:
-        output = args.output_dir.expanduser().resolve()
-        output.mkdir(parents=True, exist_ok=False)
+    output = create_output_dir(args.output, parent=root, prefix="bev-")
     print(f"Output: {output}", flush=True)
     histories, gallery, filenames = {}, [], []
-    trail_ns = round(Fraction(str(args.trail_seconds)) * 1_000_000_000)
+    trail_ns = round(Fraction(str(args.trail_sec)) * 1_000_000_000)
     previous = -1
     reference = None
     for row in rows:
@@ -390,7 +387,7 @@ def main(algorithm, argv=None):
             'body{background:#161616;color:#eee;font-family:system-ui;margin:24px}'
             'main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:20px}'
             'figure{margin:0;min-width:0}img{width:100%;height:auto}figcaption{overflow-wrap:anywhere}'
-            f'</style><h1>{algorithm} tracking</h1><p>Saved results; capture order; history {args.trail_seconds:g} s.</p>'
+            f'</style><h1>{algorithm} tracking</h1><p>Saved results; capture order; history {args.trail_sec:g} s.</p>'
             '<main>' + "\n".join(gallery) + '</main></html>')
     (output / "index.html").write_text(page, encoding="utf-8")
     print(f"Generated {len(filenames)} BEV images. Gallery: {output / 'index.html'}")

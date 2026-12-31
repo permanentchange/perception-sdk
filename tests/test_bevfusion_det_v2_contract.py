@@ -48,17 +48,19 @@ class V2ContractTest(unittest.TestCase):
     def test_prepare_png_disabled_and_safe_paths(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);package=root/'package';source=package/'source';case=source/'case';case.mkdir(parents=True)
-            m=manifest(True);(package/'model.yaml').write_text(yaml.safe_dump(m))
+            m=manifest(True)
+            cfg=dict(schema_version=2,kind='bevfusion_det',model={k:v for k,v in m.items() if k!='kind'},runtime=dict(cameras=[dict(id='left',preprocessing=dict(resize=dict(width=12,height=8,interpolation='bilinear'),normalize=dict(mean=[1,2,3],std=[2,4,8])))]))
+            (package/'config.yaml').write_text(yaml.safe_dump(cfg))
             cases=[dict(id='test',metadata='case/case.json',tensors='case/tensors.npz',camera_valid_mask=[True,False])]
             (source/'validation').mkdir();(source/'validation/cases.json').write_text(json.dumps(cases))
             Image.new('RGB',(16,9),(12,23,34)).save(case/'original.png');(case/'points.bin').write_bytes(b'points')
             metadata=dict(camera_names=['left','right'],original_sources=[dict(role='points',file='points.bin'),dict(role='camera_0',file='original.png')])
             (case/'case.json').write_text(json.dumps(metadata))
             matrices=np.broadcast_to(np.eye(4),(1,2,4,4));np.savez(case/'tensors.npz',cam2img=matrices,cam2lidar=matrices,lidar2img=matrices)
-            tool=Path(__file__).resolve().parents[1]/'tools/bevfusion_det/prepare_bevfusion_det_cases.py'
-            cmd=[sys.executable,str(tool),'--package',str(package),'--output-dir',str(root/'out')]
+            tool=Path(__file__).resolve().parents[1]/'tools/bevfusion_det/prepare_cases.py'
+            cmd=[sys.executable,str(tool),'--input',str(package),'--config',str(package/'config.yaml'),'--output',str(root/'out')]
             subprocess.run(cmd,check=True,capture_output=True)
-            config=yaml.safe_load((root/'out/test.config.yaml').read_text());self.assertEqual(config['disabled_camera_ids'],['right'])
+            config=yaml.safe_load((root/'out/test.config.yaml').read_text())['runtime'];self.assertEqual(config['disabled_camera_ids'],['right'])
             self.assertEqual(config['point_cloud_frame_id'], 'lidar')
             self.assertEqual(config['T_ego_from_point_cloud'], [0, 0, 0, 1, 0, 0, 0])
             frame=yaml.safe_load((root/'out/test.frame.yaml').read_text());self.assertTrue(frame['images'][0]['file'].endswith('original.png'))

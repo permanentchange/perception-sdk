@@ -21,9 +21,9 @@ int main() {
     CHECK(LoadGRAETrackerConfig("anything",tc).code==ErrorCode::NotSupported && tc.model.spatial_engine_path=="keep");
 #endif
 #ifdef PERCEPTION_TEST_NO_CENTERPOINT
-    std::unique_ptr<ILidarDetector> d;CenterPointVoxelConfig dc;dc.model_config_path="keep";
+    std::unique_ptr<ILidarDetector> d;CenterPointVoxelConfig dc;dc.model.sparse_onnx="keep";
     CHECK(CreateCenterPointVoxel(dc,d).code==ErrorCode::NotSupported && !d);
-    CHECK(LoadCenterPointVoxelConfig("anything",dc).code==ErrorCode::NotSupported && dc.model_config_path=="keep");
+    CHECK(LoadCenterPointVoxelConfig("anything",dc).code==ErrorCode::NotSupported && dc.model.sparse_onnx=="keep");
 #endif
     std::cout<<"production factory isolation passed; no synthetic fallback\n";
 }

@@ -3,11 +3,10 @@
 
 """Render saved BEVFusionDet results as BEV PNG/HTML and capture-timed MP4.
 
-Reads runtime.yaml plus inputs.yaml (or legacy jobs/frame descriptors), and saved
+Reads config.yaml plus inputs.yaml (or legacy runtime/jobs/frame descriptors), and saved
 measurements.jsonl/detections.jsonl. Never runs inference. --rate defaults to 1.
 """
 
-import argparse
 from html import escape
 from fractions import Fraction
 import json
@@ -17,7 +16,6 @@ import shutil
 import statistics
 import subprocess
 import sys
-import tempfile
 
 from pathlib import Path
 from urllib.parse import quote
@@ -40,6 +38,9 @@ EXECUTABLE_NAME = "bevfusion_det_demo"
 
 DEFAULT_RANGE_M = 20.0
 DEFAULT_IMAGE_SIZE = 1200
+
+
+from cli_common import ArgumentParser, add_input, add_output, create_output_dir
 
 
 def resolve_path(base, path):
@@ -376,17 +377,7 @@ def load_results(path):
 
 
 def make_output_dir(input_dir, requested):
-    if requested is not None:
-        output = requested.resolve()
-        output.mkdir(parents=True, exist_ok=False)
-        return output
-
-    return Path(
-        tempfile.mkdtemp(
-            prefix="bev-",
-            dir=input_dir,
-        )
-    )
+    return create_output_dir(requested, parent=input_dir, prefix="bev-")
 
 
 def video_timeline(frames, selected, rate):
@@ -495,9 +486,9 @@ def encode_mp4(ffmpeg, output, filenames, durations_us):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Visualize saved BEVFusionDet detections; never runs inference.")
-    parser.add_argument("input_dir", type=Path, help="Saved benchmark or batch run directory")
-    parser.add_argument("--output-dir", type=Path, help="New output directory; default: input_dir/bev-...")
+    parser = ArgumentParser(description="Visualize saved BEVFusionDet detections; never runs inference.")
+    add_input(parser, required=True, help="Saved result directory")
+    add_output(parser, help="New exact directory; default: unique directory under the input")
     parser.add_argument("--score-threshold", type=float, help="Additional display filter; default from saved runtime")
     parser.add_argument("--range-m", type=float, default=DEFAULT_RANGE_M)
     parser.add_argument("--image-size", type=int, default=DEFAULT_IMAGE_SIZE)
@@ -512,10 +503,12 @@ def main(argv=None):
         parser.error("--image-size must be in [128,8192]")
     if not math.isfinite(args.rate) or args.rate <= 0:
         parser.error("--rate must be positive and finite")
-    if args.reuse_images is not None and (not args.mp4 or args.output_dir is not None or args.score_threshold is not None):
-        parser.error("--reuse-images requires --mp4 and uses existing rendering; omit --output-dir/--score-threshold")
-    input_dir = args.input_dir.expanduser().resolve()
-    config = read_yaml(input_dir / "runtime.yaml")
+    if args.reuse_images is not None and (not args.mp4 or args.output is not None or args.score_threshold is not None):
+        parser.error("--reuse-images requires --mp4 and uses existing rendering; omit --output/--score-threshold")
+    input_dir = args.input.expanduser().resolve()
+    saved_config = input_dir / "config.yaml"
+    complete = read_yaml(saved_config) if saved_config.is_file() else None
+    config = complete["runtime"] if complete is not None else read_yaml(input_dir / "runtime.yaml")
     validate_runtime_frames(config)
     frames = load_jobs(input_dir)
     saved_threshold = float(config.get("score_threshold", .3))
@@ -527,7 +520,7 @@ def main(argv=None):
     results_path = next((input_dir / name for name in ("measurements.jsonl", "detections.jsonl")
                          if (input_dir / name).is_file()), None)
     if results_path is None:
-        parser.error("No saved detection results; run benchmark_bevfusion_det.py first")
+        parser.error("No saved detection results; run benchmark.py first")
     metadata, results = load_results(results_path)
     selected = list(frames)
     if args.frame:
@@ -555,9 +548,10 @@ def main(argv=None):
         return
     classes = metadata.get("classes")
     if not classes:
-        classes = read_yaml(resolve_path(input_dir, config["model_config"]))["classes"]
+        classes = (complete["model"]["classes"] if complete is not None else
+                   read_yaml(resolve_path(input_dir, config["model_config"]))["classes"])
     classes = {int(row["id"]): row["name"] for row in classes}
-    output = make_output_dir(input_dir, args.output_dir)
+    output = make_output_dir(input_dir, args.output)
     filenames = []
     for key in selected:
         row = results[key]

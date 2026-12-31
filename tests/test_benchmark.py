@@ -13,8 +13,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_common import stats, write_report, prepare_run
-from bevfusion_det import benchmark_bevfusion_det
-from centerpoint_voxel import benchmark_centerpoint_voxel
+from bevfusion_det import benchmark as benchmark_bevfusion_det
+from centerpoint_voxel import benchmark as benchmark_centerpoint_voxel
 import yaml
 
 
@@ -22,9 +22,9 @@ class BenchmarkTest(unittest.TestCase):
     def test_direct_cli_from_other_directory(self):
         root = Path(__file__).resolve().parents[1]
         for path in (
-            "tools/bevfusion_det/benchmark_bevfusion_det.py",
-            "tools/centerpoint_voxel/benchmark_centerpoint_voxel.py",
-            "tools/grae_3dmot/benchmark_grae_3dmot.py",
+            "tools/bevfusion_det/benchmark.py",
+            "tools/centerpoint_voxel/benchmark.py",
+            "tools/grae_3dmot/benchmark.py",
         ):
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
                 env = dict(os.environ)
@@ -69,40 +69,64 @@ class BenchmarkTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 write_report(output, args, [], metadata, rows[:1])
 
-    def test_unique_directory(self):
-        import argparse
+    def test_explicit_directory_is_exact_and_exclusive(self):
+        from cli_common import ArgumentParser
         with tempfile.TemporaryDirectory() as tmp:
-            args = SimpleNamespace(iterations=1, demo=Path(sys.executable), output_dir=Path(tmp))
-            first = prepare_run(args, argparse.ArgumentParser())
+            target = Path(tmp) / "run"
+            args = SimpleNamespace(iterations=1, demo=Path(sys.executable), output=target)
+            first = prepare_run(args, ArgumentParser(), "test")
+            self.assertEqual(first, target)
             (first / "keep").write_text("keep")
-            second = prepare_run(args, argparse.ArgumentParser())
-            self.assertNotEqual(first, second)
+            with self.assertRaises(FileExistsError):
+                prepare_run(args, ArgumentParser(), "test")
             self.assertEqual((first / "keep").read_text(), "keep")
+
+    def test_default_directory_is_unique(self):
+        from cli_common import create_output_dir
+        with tempfile.TemporaryDirectory() as tmp:
+            first = create_output_dir(None, parent=Path(tmp), prefix="run-")
+            second = create_output_dir(None, parent=Path(tmp), prefix="run-")
+            self.assertNotEqual(first, second)
+            self.assertEqual(first.parent, Path(tmp))
+
+    def test_cli_aliases_and_no_implicit_abbreviations(self):
+        from cli_common import ArgumentParser, add_config, add_input, add_output
+        parser = ArgumentParser()
+        sub = parser.add_subparsers(dest="command", required=True).add_parser("run")
+        add_config(sub, required=True)
+        add_input(sub, required=True)
+        add_output(sub)
+        sub.add_argument("--iterations", "-n", type=int)
+        short = parser.parse_args(["run", "-c", "a", "-i", "b", "-o", "c", "-n", "2"])
+        long = parser.parse_args(["run", "--config", "a", "--input", "b", "--output", "c", "--iterations", "2"])
+        self.assertEqual(vars(short), vars(long))
+        for invalid in ("--conf", "--runtime"):
+            with self.subTest(option=invalid), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                parser.parse_args(["run", invalid, "a", "-i", "b"])
 
     def test_bev_cli_reads_recording_and_disables_dumps(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             prepared = root / "prepared";prepared.mkdir()
-            original = {"model_config": "model.yaml", "score_threshold": .05, "diagnostic_directory": "dump",
+            runtime = {"score_threshold": .05, "diagnostic_directory": "dump",
                         "point_cloud_frame_id": "lidar", "ego_frame_id": "ego",
                         "T_ego_from_point_cloud": [0, 0, 0, 1, 0, 0, 0]}
-            (prepared / "runtime.yaml").write_text(yaml.safe_dump(original))
-            runtime = dict(original)
-            runtime.pop("diagnostic_directory")
-            runtime["model_config"] = str(prepared / "model.yaml")
+            original = dict(schema_version=2, kind="bevfusion_det", model={"classes": [{"id": 0, "name": "car"}]}, runtime=runtime)
+            (prepared / "config.yaml").write_text(yaml.safe_dump(original))
             frames = [{"id": str(i), "timestamp_ns": i, "lidar_timestamp_ns": i,
                        "sequence_id": i, "points": str(root / f"{i}.pcd"), "images": []} for i in range(2)]
             with patch.object(benchmark_bevfusion_det, "execute", return_value=None) as execute, \
                  patch.object(benchmark_bevfusion_det, "recording_inputs", return_value=(runtime, frames)):
-                benchmark_bevfusion_det.main(["--runtime", str(prepared / "runtime.yaml"),
+                benchmark_bevfusion_det.main(["--config", str(prepared / "config.yaml"),
                     "--nus-root", str(root), "--demo", sys.executable, "--score-threshold", ".3",
-                    "--output-dir", str(root / "runs"), "--mode", "sequence", "--profile"])
+                    "--output", str(root / "runs"), "--mode", "sequence", "--profile"])
             args, output, cmd = execute.call_args.args
-            runtime = yaml.safe_load((output / "runtime.yaml").read_text())
+            saved = yaml.safe_load((output / "config.yaml").read_text())
+            runtime = saved["runtime"]
             self.assertEqual(runtime["score_threshold"], .3)
             self.assertNotIn("diagnostic_directory", runtime)
-            self.assertEqual(runtime["model_config"], str(prepared / "model.yaml"))
-            self.assertEqual(yaml.safe_load((prepared / "runtime.yaml").read_text()), original)
+            self.assertEqual(saved["model"], original["model"])
+            self.assertEqual(yaml.safe_load((prepared / "config.yaml").read_text()), original)
             jobs = yaml.safe_load((output / "jobs.yaml").read_text())
             self.assertEqual(len(jobs), 2)
             self.assertTrue(all(Path(j["frame"]).is_absolute() for j in jobs))
@@ -111,19 +135,42 @@ class BenchmarkTest(unittest.TestCase):
     def test_centerpoint_cli_single_sequence_device(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            deployment = root / "deployment.yaml";deployment.touch()
+            deployment = root / "deployment.yaml"
+            deployment.write_text(yaml.safe_dump({"schema_version": 2, "kind": "centerpoint_voxel", "model": {"sparse_onnx": "sparse.onnx", "head_engine": "head.engine"}, "runtime": {"ego_frame_id": "ego"}, "postprocess": {"final_threshold": .1}}))
             inputs = root / "inputs";inputs.mkdir()
             for name in ("b.pcd", "a.pcd", "ignore.bin", "ignore.txt"):
                 (inputs / name).touch()
             for mode, expected in (("single", 1), ("sequence", 2)):
                 with patch.object(benchmark_centerpoint_voxel, "execute", return_value=None) as execute:
-                    benchmark_centerpoint_voxel.main([str(deployment), "--pcd-dir", str(inputs), "--demo", sys.executable,
-                        "--output-dir", str(root / "runs"), "--mode", mode, "--device-input"])
+                    benchmark_centerpoint_voxel.main(["-c", str(deployment), "--pcd-dir", str(inputs), "--demo", sys.executable,
+                        "--output", str(root / mode), "--mode", mode, "--device-input"])
                 command = execute.call_args.args[2]
                 self.assertIn("--device-input", command)
                 selected = command[command.index("--device-input")+1:]
                 self.assertEqual(len(selected), expected)
                 self.assertEqual(Path(selected[0]).name, "a.pcd")
+
+    def test_centerpoint_overrides_use_snapshot_and_frame_filter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            deployment = root / "deployment.yaml"
+            original = yaml.safe_dump({"schema_version": 2, "kind": "centerpoint_voxel", "model": {"sparse_onnx": "sparse.onnx", "head_engine": "head.engine"}, "runtime": {"ego_frame_id": "ego"}, "postprocess": {"final_threshold": .1}})
+            deployment.write_text(original)
+            inputs = root / "inputs"
+            inputs.mkdir()
+            for name in ("a.pcd", "b.pcd"):
+                (inputs / name).touch()
+            with patch.object(benchmark_centerpoint_voxel, "execute", return_value=None) as execute:
+                benchmark_centerpoint_voxel.main(["-c", str(deployment), "--pcd-dir", str(inputs),
+                    "--demo", sys.executable, "-o", str(root / "run"),
+                    "--score-threshold", ".3", "--frame", "b", "--mode", "sequence"])
+            args, output, command = execute.call_args.args
+            self.assertEqual(command[2], str(output / "config.yaml"))
+            effective = yaml.safe_load(Path(command[2]).read_text())
+            self.assertEqual(effective["postprocess"]["final_threshold"], .3)
+            self.assertEqual(command[-1], str(inputs / "b.pcd"))
+            self.assertEqual(args.iterations, 1)
+            self.assertEqual(deployment.read_text(), original)
 
 
 if __name__ == "__main__":

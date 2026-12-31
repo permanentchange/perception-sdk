@@ -129,7 +129,7 @@ else()
     target_sources(perception PRIVATE src/algorithms/grae_kf/disabled.cpp)
 endif()
 target_sources(perception PRIVATE $<TARGET_OBJECTS:perception_profiling>
-    src/composition/detection_grae.cpp src/composition/detection_grae_cv.cpp
+    src/composition/config.cpp src/composition/detection_grae.cpp src/composition/detection_grae_cv.cpp
     src/composition/detection_grae_kf.cpp src/composition/detection_grae_kf_cv.cpp
     src/algorithms/cv_predictor/predictor.cpp)
 if(PERCEPTION_ENABLE_CV_PREDICTOR)

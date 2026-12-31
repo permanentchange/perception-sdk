@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Offline comparison of public CenterPoint results; not an accuracy metric."""
-import argparse
 import json
 import math
 import sys
 from collections import deque
 from pathlib import Path
+
+
+from cli_common import ArgumentParser, add_input, add_output
 
 
 def unique_object(items):
@@ -189,26 +191,32 @@ def compare(left, right, min_iou=0.5, max_center=0.5, expected_frames=None):
     return result
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("reference", help="Legacy sequence JSONL or SDK batch JSONL")
-    parser.add_argument("candidate", help="Legacy sequence JSONL or SDK batch JSONL")
+def main(argv=None):
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--reference", required=True, type=Path, help="Reference detection JSONL")
+    add_input(parser, required=True, help="Candidate detection JSONL")
+    add_output(parser, help="New JSON report file; default: stdout only")
     parser.add_argument("--min-iou", type=float, default=0.5, help="BEV IoU association gate")
     parser.add_argument("--max-center-m", type=float, default=0.5, help="3D center association gate")
     parser.add_argument("--timestamp-from-stem", action="store_true", help="require exact int64 ns timestamps matching filenames in both inputs")
     parser.add_argument("--expected-frames", type=int)
     parser.add_argument("--require-all-matched", action="store_true", help="exit 1 on unmatched detections; not an accuracy acceptance test")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not 0 < args.min_iou <= 1 or not math.isfinite(args.max_center_m) or args.max_center_m < 0 or (args.expected_frames is not None and args.expected_frames <= 0):
         parser.error("invalid association gates or expected frame count")
     try:
         result = compare(load_frames(args.reference, args.timestamp_from_stem),
-                         load_frames(args.candidate, args.timestamp_from_stem),
+                         load_frames(args.input, args.timestamp_from_stem),
                          args.min_iou, args.max_center_m, args.expected_frames)
         result.update(min_iou_gate=args.min_iou, max_center_gate_m=args.max_center_m,
                       timestamp_checked=args.timestamp_from_stem,
                       note="Association diagnostics only; assumes identical Ego/box semantics and mapped class IDs; velocity not compared; not ground truth.")
-        print(json.dumps(result, indent=2, allow_nan=False))
+        serialized = json.dumps(result, indent=2, allow_nan=False)
+        if args.output is not None:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            with args.output.open("x", encoding="utf-8") as stream:
+                stream.write(serialized + "\n")
+        print(serialized)
     except (OSError, ValueError, TypeError, OverflowError, ZeroDivisionError) as exc:
         print(f"Comparison failed: {exc}", file=sys.stderr)
         return 2

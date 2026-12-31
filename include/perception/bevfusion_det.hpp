@@ -4,6 +4,7 @@
 #include <perception/types/results.hpp>
 #include <perception/types/sensor.hpp>
 #include <memory>
+#include <map>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -51,11 +52,37 @@ struct BEVFusionDetCameraConfig {
     // Pinhole reference only; mutually exclusive with T_ego_from_camera in YAML.
     std::optional<BEVFusionDetCameraCalibration> native_calibration;
 };
+struct BEVFusionDetModelSpec {
+    std::array<float,6> point_range{},post_range{};
+    std::array<float,3> voxel{},dbound{};
+    std::array<std::array<double,3>,3> pool_bounds{};
+    std::array<int,3> grid{},sparse_shape{};
+    std::array<int,2> image{},feature{},bev{},max_voxels{};
+    std::array<int,5> sparse_dense{};
+    std::array<float,2> pc_range{};
+    int views{},camera_channels{},classes{},queries{},hidden{},lidar_channels{},max_points{},stride{},nms_kernel{};
+    float score_threshold{};
+    std::vector<float> frustum_x,frustum_y,frustum_depth;
+    std::vector<std::string> class_names,slots;
+};
+struct BEVFusionDetTensorConfig {std::string dtype;std::vector<std::int64_t> shape;};
+struct BEVFusionDetGraphConfig {
+    std::string file, format;
+    std::map<std::string,BEVFusionDetTensorConfig> inputs, outputs;
+};
+struct BEVFusionDetModelConfig {
+    BEVFusionDetModelSpec spec;
+    std::map<std::string,BEVFusionDetGraphConfig> graphs;
+    std::map<std::string,std::string> query_inputs;
+    ClassTable classes;
+    std::vector<std::string> slots;
+};
+
 // BEVFusionDet detection only. Host RGB8 images and host Float32 point fields.
 // Input XYZ must already match the model's trained coordinate convention.
 // No synchronization/deskew or input point coordinate conversion is performed.
 struct BEVFusionDetConfig {
-    std::string model_config_path;
+    BEVFusionDetModelConfig model;
     std::int32_t device_id{0};
     std::string point_cloud_frame_id{"lidar"}; // Matches PointCloudView::header.frame_id.
     std::string ego_frame_id{"ego"}; // Context and DetectionResult frame; Ego FLU.
@@ -86,5 +113,6 @@ protected:
     IBEVFusionDet& operator=(const IBEVFusionDet&) = delete;
 };
 [[nodiscard]] PERCEPTION_API Status LoadBEVFusionDetConfig(const std::string&, BEVFusionDetConfig&);
+[[nodiscard]] PERCEPTION_API Status LoadBEVFusionDetConfig(const std::string&, BEVFusionDetConfig&, const std::string& section);
 [[nodiscard]] PERCEPTION_API Status CreateBEVFusionDet(const BEVFusionDetConfig&, std::unique_ptr<IBEVFusionDet>&);
 } // namespace perception

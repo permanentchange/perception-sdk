@@ -24,7 +24,7 @@ KF、协方差、ID、Feature、生命周期、时间和历史一并提交。可
 
 ## 单文件配置与调参
 
-使用 [配置模板](../models/grae_kf/deployment.example.yaml)：`schema_version: 1`、`kind: grae_kf`，内嵌 model，并包含设备、Ego、业务类别、class_mapping、history、association 和 lifecycle。GRAE 与 GRAEKF 配置的 kind 不可混用。模型维度、类别顺序及 N/M Profile 必须匹配原 Engine，不需要因本次改动重新转换模型。
+使用 [配置模板](../models/grae_kf/config.example.yaml)：`schema_version: 2`、`kind: grae_kf`，内嵌 model，并包含设备、Ego、业务类别、class_mapping、history、association 和 lifecycle。GRAE 与 GRAEKF 配置的 kind 不可混用。模型维度、类别顺序及 N/M Profile 必须匹配原 Engine，不需要因本次改动重新转换模型。
 
 新增的 kalman 分组全部可省略，默认：
 
@@ -78,30 +78,30 @@ BUILD_DIR=build/release
 NUS_ROOT=/path/to/recording_export
 
 # 已有检测结果 → GRAEKF
-python3 tools/grae_kf/benchmark_grae_kf.py grae_kf.yaml \
+python3 tools/grae_kf/benchmark.py --config grae_kf.yaml \
   --detections-dir /path/to/detector_run --nus-root "$NUS_ROOT" \
   --demo "$BUILD_DIR/grae_kf_demo" --profile
 
 # CenterPoint 检测 → GRAEKF
-python3 tools/centerpoint_grae_kf/benchmark_centerpoint_grae_kf.py detector.yaml \
-  --tracker-config grae_kf.yaml --nus-root "$NUS_ROOT" \
+python3 tools/centerpoint_grae_kf/benchmark.py --config combined.yaml \
+  --nus-root "$NUS_ROOT" \
   --demo "$BUILD_DIR/centerpoint_grae_kf_demo" --profile
 
 # BEVFusionDet 检测 → GRAEKF
-python3 tools/bevfusion_det_grae_kf/benchmark_bevfusion_det_grae_kf.py \
-  --runtime runtime.yaml --tracker-config grae_kf.yaml --nus-root "$NUS_ROOT" \
+python3 tools/bevfusion_det_grae_kf/benchmark.py \
+  --config config.yaml --nus-root "$NUS_ROOT" \
   --demo "$BUILD_DIR/bevfusion_det_grae_kf_demo" --profile
 
 # 检测 → GRAEKF → CV（同样提供 BEVFusionDet 对应入口）
-python3 tools/centerpoint_grae_kf_cv_predictor/benchmark_centerpoint_grae_kf_cv_predictor.py detector.yaml \
-  --tracker-config grae_kf.yaml --nus-root "$NUS_ROOT" --predictor-config cv.yaml \
+python3 tools/centerpoint_grae_kf_cv_predictor/benchmark.py --config combined.yaml \
+  --nus-root "$NUS_ROOT" \
   --demo "$BUILD_DIR/centerpoint_grae_kf_cv_predictor_demo" --profile
 
-python3 tools/centerpoint_grae_kf_cv_predictor/visualize_centerpoint_grae_kf_cv_predictor.py /path/to/run \
-  --range-m 50 --trail-seconds 6 --mp4 --rate 1
+python3 tools/centerpoint_grae_kf_cv_predictor/visualize.py --input /path/to/run \
+  --range-m 50 --trail-sec 6 --mp4 --rate 1
 ```
 
-五个工具目录为 grae_kf、centerpoint_grae_kf、bevfusion_det_grae_kf、centerpoint_grae_kf_cv_predictor、bevfusion_det_grae_kf_cv_predictor；每个目录都有 benchmark_目录名.py 和 visualize_目录名.py，对应 目录名_demo。省略 --predictor-config 使用默认 CV 配置。
+五个工具目录为 grae_kf、centerpoint_grae_kf、bevfusion_det_grae_kf、centerpoint_grae_kf_cv_predictor、bevfusion_det_grae_kf_cv_predictor；每个目录都有 benchmark.py 和 visualize.py，对应 目录名_demo。CV 组合在 predictor.prediction 中配置采样，默认 6 秒/10 Hz。
 
 Recording 使用真实时间，仅实现 --pose-mode planar；full 明确未实现，不按断档自动 Reset。报告区分独立 GRAEKF 和各组合；Profile 包含 kalman_predict、kalman_correct，组合继续使用 detector./tracker./predictor. 前缀。历史实线、未来虚线、MP4 采集时间与 --rate 播放语义沿用现有工具。输入读取、序列、序列化和可视化留在应用层。
 

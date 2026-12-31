@@ -37,12 +37,12 @@ ldd build/minimal_centerpoint | grep libperception
 
 ~~~bash
 ./build/minimal_centerpoint \
-    /absolute/path/to/deployment.yaml \
+    /absolute/path/to/config.yaml \
     /absolute/path/to/points.xyzih.bin \
     0
 ~~~
 
-参数：deployment.yaml points.bin [timestamp_ns]；时间戳可省略（默认 0），单帧 sequence_id 为 0。
+参数：config.yaml points.bin [timestamp_ns]；时间戳可省略（默认 0），单帧 sequence_id 为 0。
 
 BIN 必须为小端、交错 Float32 XYZIH：`[x,y,z,intensity,has_intensity]`，每点 20 字节，已在 Ego 坐标。程序不读 PCD、不猜字段或转换坐标/强度。输出类别表、帧信息、检测框和可选速度；v8.0 示例速度为 unavailable。
 

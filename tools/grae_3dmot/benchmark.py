@@ -19,9 +19,13 @@ if not __package__:
 from benchmark_common import count, execute, prepare_run
 from tracking_benchmark import (add_tracking_arguments, copy_tracker_config, fingerprint,
                                 require_planar, tracker_assets, write_report)
-from tracking_data import (class_table, detection_frames, planar_pose, read_yaml, resolve_path,
+from tracking_data import (class_table, detection_frames, planar_pose, resolve_path,
                            recording_frames, select_prefix, validate_continuous,
                            validate_object, unique_keys, reject_constant, write_jsonl)
+
+
+from cli_common import ArgumentParser, add_config
+from algorithm_config import load_config
 
 
 def object_count(value):
@@ -82,11 +86,11 @@ def read_sequence(source, sequence_id, required, config):
         stamp = integer(row["timestamp_ns"], 0, 2**63 - 1, "timestamp_ns")
         integer(row["sequence_id"], 0, 2**64 - 1, "sequence_id")
         if (not isinstance(frame_id, str) or not frame_id or frame_id in ids or stamp <= previous
-                or row["frame_id"] != config["ego_frame_id"]):
+                or row["frame_id"] != config["runtime"]["ego_frame_id"]):
             raise ValueError("Invalid/duplicate frame or non-increasing time/Ego frame mismatch")
         pose = row["ego_pose"]
         ref = pose["reference_frame_id"]
-        if (not isinstance(ref, str) or not ref or ref == config["ego_frame_id"]
+        if (not isinstance(ref, str) or not ref or ref == config["runtime"]["ego_frame_id"]
                 or integer(pose["timestamp_ns"], 0, 2**63 - 1, "pose timestamp") != stamp
                 or (reference is not None and ref != reference)):
             raise ValueError("Missing/mismatched reference EgoPose")
@@ -128,7 +132,7 @@ def synthetic_frames(args, config):
                        "box": [(j % 16) * 8., (j // 16) * 8., 1., 4., 2., 1.5, 0.],
                        "velocity": None} for j in range(objects)]
         result.append({"record_type": "frame", "sequence": "synthetic", "id": str(index),
-                       "timestamp_ns": stamp, "sequence_id": index, "frame_id": config["ego_frame_id"],
+                       "timestamp_ns": stamp, "sequence_id": index, "frame_id": config["runtime"]["ego_frame_id"],
                        "pose_source": "explicit_synthetic_fixture",
                        "ego_pose": {"timestamp_ns": stamp, "reference_frame_id": "synthetic_reference",
                                     "translation": [0, 0, 0], "rotation": [1, 0, 0, 0]},
@@ -137,8 +141,8 @@ def synthetic_frames(args, config):
 
 
 def main(argv=None, tracker_kind="grae_3dmot"):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("deployment", type=Path, help="GRAE deployment with explicit object_classes/class_mapping")
+    parser = ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_config(parser, required=True, help="GRAE deployment with explicit object_classes/class_mapping")
     sources = parser.add_mutually_exclusive_group(required=True)
     sources.add_argument("--detections-dir", type=Path, help="Existing detector benchmark directory")
     sources.add_argument("--sequence", type=Path, help="DetectionResult/EgoPose frame JSONL")
@@ -156,8 +160,8 @@ def main(argv=None, tracker_kind="grae_3dmot"):
     if args.nus_root is not None and args.detections_dir is None:
         parser.error("--nus-root is used with --detections-dir")
     args.warmup = args.warmup if args.warmup is not None else (0 if args.detections_dir else 10)
-    args.deployment = args.deployment.expanduser().resolve()
-    config = read_yaml(args.deployment)
+    args.config = args.config.expanduser().resolve()
+    config = load_config(args.config, tracker_kind)
     class_table(config["object_classes"])
     if args.detections_dir is not None:
         if args.nus_root is None or args.warmup:
@@ -165,7 +169,7 @@ def main(argv=None, tracker_kind="grae_3dmot"):
         args.nus_root = args.nus_root.expanduser().resolve()
         args.detections_dir = args.detections_dir.expanduser().resolve()
         frames = detection_frames(args.detections_dir,
-                                  recording_frames(args.nus_root, config["ego_frame_id"]), config)
+                                  recording_frames(args.nus_root, config["runtime"]["ego_frame_id"]), config)
         frames = select_prefix(frames, args.iterations)
         args.iterations = len(frames)
     else:
@@ -186,17 +190,17 @@ def main(argv=None, tracker_kind="grae_3dmot"):
                     row["points"] = str(resolve_path(args.sequence.parent, row["points"]))
                 for item in row["detections"]:
                     validate_object(item)
-    validate_continuous(frames, config["ego_frame_id"])
+    validate_continuous(frames, config["runtime"]["ego_frame_id"])
     args.demo = args.demo.expanduser().resolve()
-    args.assets = tracker_assets(args.deployment, config, args.demo, tracker_kind)
+    args.assets = tracker_assets(args.config, config, args.demo, tracker_kind)
     if args.detections_dir is not None:
         args.assets["detections"] = fingerprint(args.detections_dir / "measurements.jsonl")
         for name in ("sample", "sample_data", "ego_pose"):
             args.assets[name] = fingerprint(args.nus_root / (name + ".json"))
     if args.sequence is not None:
         args.assets["sequence"] = fingerprint(args.sequence)
-    output = prepare_run(args, parser)
-    tracker = copy_tracker_config(args.deployment, config, output, tracker_kind)
+    output = prepare_run(args, parser, tracker_kind)
+    tracker = copy_tracker_config(args.config, config, output, tracker_kind)
     replay = output / "replay.jsonl"
     write_jsonl(replay, frames)
     command = [str(args.demo), "--benchmark", str(tracker), str(replay), str(output / "measurements.jsonl"),

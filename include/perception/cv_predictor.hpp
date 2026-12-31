@@ -32,4 +32,5 @@ protected:
 };
 [[nodiscard]] PERCEPTION_API Status LoadCVPredictorConfig(const std::string&, CVPredictorConfig&);
 [[nodiscard]] PERCEPTION_API Status CreateCVPredictor(const CVPredictorConfig&, std::unique_ptr<ICVPredictor>&);
+[[nodiscard]] PERCEPTION_API Status LoadCVPredictorConfig(const std::string&, CVPredictorConfig&, const std::string& section);
 } // namespace perception

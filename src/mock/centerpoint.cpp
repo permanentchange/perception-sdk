@@ -29,9 +29,10 @@ private:
 Status LoadCenterPointVoxelConfig(const std::string&,CenterPointVoxelConfig&) {
     return {ErrorCode::NotSupported,"construct typed config for TEST-ONLY Mock"};
 }
+Status LoadCenterPointVoxelConfig(const std::string& path,CenterPointVoxelConfig& output,const std::string&) {return LoadCenterPointVoxelConfig(path,output);}
 Status CreateCenterPointVoxel(const CenterPointVoxelConfig& c,std::unique_ptr<ILidarDetector>& out) {
     try {
-        if(c.model_config_path!="mock://centerpoint_voxel" || c.device_id<0 || c.ego_frame_id.empty() ||
+        if(c.model.sparse_onnx!="mock://centerpoint_voxel" || c.device_id<0 || c.ego_frame_id.empty() ||
            (c.score_threshold && (!std::isfinite(*c.score_threshold) || *c.score_threshold<0 || *c.score_threshold>1)))
             return {ErrorCode::InvalidConfig,"mock requires mock://centerpoint_voxel and valid config"};
         auto next=std::make_unique<MockLidarDetector>(c);out=std::move(next);return {};

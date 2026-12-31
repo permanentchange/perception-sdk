@@ -5,7 +5,6 @@ Always writes an honest report. Exit 1 means strict end-to-end acceptance is
 not established, even if all modules execute and isolated numerical gates pass.
 No model asset is changed; outputs must be a new directory.
 """
-import argparse
 import json
 import pathlib
 import subprocess
@@ -18,7 +17,11 @@ from scipy.optimize import linear_sum_assignment
 if not __package__:
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from bevfusion_det.bevfusion_det_contract import read_yaml, validate_contract
+from bevfusion_det.bevfusion_det_contract import validate_contract
+
+
+from algorithm_config import load_config, bevfusion_model
+from cli_common import ArgumentParser, add_input, add_output, add_config, output_path
 
 
 def metric(actual, expected):
@@ -76,22 +79,25 @@ def matches(boxes, scores, labels, ref):
                 matching='Hungarian, class-constrained geometric-center distance; NO runtime score filter')
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--package', required=True, type=pathlib.Path)
+def main(argv=None):
+    parser = ArgumentParser(description=__doc__)
+    add_input(parser, required=True, help="Frozen deployment/reference package directory")
     parser.add_argument('--build-dir', required=True, type=pathlib.Path)
-    parser.add_argument('--output-dir', required=True, type=pathlib.Path)
-    parser.add_argument('--preprocess-config', type=pathlib.Path)
+    add_output(parser, required=True, help="New output directory")
+    add_config(parser, required=True, help="Complete schema-2 pinhole reference config")
     parser.add_argument('--device', default=0, type=int)
-    args = parser.parse_args()
-    package, build, output = args.package.resolve(), args.build_dir.resolve(), args.output_dir.resolve()
-    model=validate_contract(read_yaml(package/'model.yaml'), deployment=True)
+    args = parser.parse_args(argv)
+    package, build, output = args.input.resolve(), args.build_dir.resolve(), output_path(args.output)
+    complete=load_config(args.config, 'bevfusion_det')
+    model=validate_contract(bevfusion_model(complete), deployment=True)
     spec=model['model_spec']
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(f"Output must not exist: {output}")
     output.mkdir(parents=True, exist_ok=False)
     tools = pathlib.Path(__file__).resolve().parent
-    run([sys.executable, '-B', tools/'prepare_bevfusion_det_cases.py', '--package', package,
-         '--output-dir', output/'cases', '--device', args.device,
-         '--score-threshold', 0.0]+(['--preprocess-config',args.preprocess_config] if args.preprocess_config else []), output/'prepare.log')
+    run([sys.executable, '-B', tools/'prepare_cases.py', '--input', package,
+         '--output', output/'cases', '--device', args.device,
+         '--score-threshold', 0.0]+(['--config',args.config] if args.config else []), output/'prepare.log')
     cases = json.loads((package/'source/validation/cases.json').read_text())
     report = dict(format_version=1, package=str(package), device=args.device, cases={},
         criteria=dict(dense='FP32 allclose atol=rtol=1e-4',
@@ -122,7 +128,7 @@ def main():
             for key in keys:
                 ref[key].tofile(inp/(key+'.bin'))
             mod = output/'module-outputs'/identity
-            run([build/'bevfusion_det_module_probe', package/'model.yaml', inp, mod, args.device], output/(identity+'.module.log'))
+            run([build/'bevfusion_det_module_probe', args.config, inp, mod, args.device], output/(identity+'.module.log'))
             result = dict(preprocessing={}, modules={}, propagation={})
             preprocess_ok = True
             for key in ['points','coors','num_points','voxel_features','images','camera_mask']:

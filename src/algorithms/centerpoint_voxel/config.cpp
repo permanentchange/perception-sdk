@@ -1,4 +1,5 @@
 #include "core.hpp"
+#include "common/config_yaml.hpp"
 #include <yaml-cpp/yaml.h>
 #include <filesystem>
 #include <set>
@@ -29,19 +30,14 @@ std::string resolve(const std::filesystem::path& base,const std::string& value) 
     return (p.is_absolute()?p:base/p).lexically_normal().string();
 }
 } // namespace
-Status LoadModel(const std::string& path,Model& output) {
+Status ReadModel(const YAML::Node& root,const std::filesystem::path& base,Model& output) {
     try {
-        const auto absolute=std::filesystem::absolute(path);
-        const auto root=YAML::LoadFile(absolute.string());
-        keys(root,{"schema_version","kind","model","runtime","postprocess"});
-        if(required<int>(root,"schema_version")!=1 || required<std::string>(root,"kind")!="centerpoint_voxel")
-            throw std::invalid_argument("expected CenterPoint-Voxel schema 1; legacy manifests require explicit conversion");
         Model m;
         const auto n=root["model"];
         keys(n,{"sparse_onnx","head_engine","head_input","head_input_shape","features","range","post_range","voxel_size", "sparse_shape",
                 "model_to_ego","stride","log_dimensions","has_velocity","velocity_semantics","model_labels","public_classes","label_mapping","tasks"});
-        m.sparse_onnx=resolve(absolute.parent_path(),required<std::string>(n,"sparse_onnx"));
-        m.head_engine=resolve(absolute.parent_path(),required<std::string>(n,"head_engine"));
+        m.sparse_onnx=resolve(base,required<std::string>(n,"sparse_onnx"));
+        m.head_engine=resolve(base,required<std::string>(n,"head_engine"));
         m.head_input=required<std::string>(n,"head_input");
         if(n["head_input_shape"]) m.head_input_shape=n["head_input_shape"].as<std::vector<std::int64_t>>();
         if(!n["features"].IsSequence()) throw std::invalid_argument("features must be a sequence");
@@ -67,7 +63,7 @@ Status LoadModel(const std::string& path,Model& output) {
             task.labels=required<std::vector<int>>(t,"labels"); task.tensors=array<std::string,6>(t["tensors"]);m.tasks.push_back(std::move(task));
         }
         const auto r=root["runtime"];
-        keys(r,{"max_points","max_voxels","max_points_per_voxel","topk","topk_policy","decode_threshold"});
+        keys(r,{"max_points","max_voxels","max_points_per_voxel","topk","topk_policy","decode_threshold","device_id","ego_frame_id"});
         m.max_points=required<int>(r,"max_points");m.max_voxels=required<int>(r,"max_voxels");
         m.max_points_per_voxel=required<int>(r,"max_points_per_voxel");m.topk=required<int>(r,"topk");
         m.decode_threshold=required<float>(r,"decode_threshold");
@@ -96,25 +92,35 @@ Status LoadModel(const std::string& path,Model& output) {
         const auto s=ValidateModel(m);if(!s.ok())return s;
         output=std::move(m);return {};
     } catch(const std::bad_alloc&) {return {ErrorCode::OutOfMemory,"model configuration allocation failed"};}
-      catch(const std::exception& e) {return {ErrorCode::InvalidConfig,path+": "+e.what()};}
+      catch(const std::exception& e) {return {ErrorCode::InvalidConfig,std::string("CenterPoint model: ")+e.what()};}
 }
 } // namespace perception::centerpoint
 
 namespace perception {
 Status LoadCenterPointVoxelConfig(const std::string& path,CenterPointVoxelConfig& output) {
+    return LoadCenterPointVoxelConfig(path,output,{});
+}
+Status LoadCenterPointVoxelConfig(const std::string& path,CenterPointVoxelConfig& output,const std::string& section) {
     try {
-        const auto absolute=std::filesystem::absolute(path);
-        const auto n=YAML::LoadFile(absolute.string());
-        centerpoint::keys(n,{"model_config_path","device_id","ego_frame_id","score_threshold"});
+        const auto root=config_yaml::Read(path,section,"centerpoint_voxel");
+        config_yaml::Keys(root,{"schema_version","kind","model","runtime","postprocess","tools"});
+        const auto base=std::filesystem::absolute(path).parent_path();
         CenterPointVoxelConfig c;
-        c.model_config_path=centerpoint::resolve(absolute.parent_path(),centerpoint::required<std::string>(n,"model_config_path"));
+        auto status=centerpoint::ReadModel(root,base,c.model);if(!status.ok()) return status;
+        const auto n=root["runtime"];
         if(n["device_id"])c.device_id=n["device_id"].as<std::int32_t>();
         if(n["ego_frame_id"])c.ego_frame_id=n["ego_frame_id"].as<std::string>();
-        if(n["score_threshold"])c.score_threshold=n["score_threshold"].as<float>();
-        if(c.device_id<0 || c.ego_frame_id.empty() || (c.score_threshold && !(*c.score_threshold>=0 && *c.score_threshold<=1)))
-            return {ErrorCode::InvalidConfig,"invalid deployment device/frame/threshold"};
+        if(c.device_id<0 || c.ego_frame_id.empty())
+            return {ErrorCode::InvalidConfig,"invalid deployment device/frame"};
         output=std::move(c);return {};
     } catch(const std::bad_alloc&) {return {ErrorCode::OutOfMemory,"configuration allocation failed"};}
       catch(const std::exception& e) {return {ErrorCode::InvalidConfig,path+": "+e.what()};}
 }
 } // namespace perception
+namespace perception::centerpoint {
+Status LoadModel(const std::string& path,Model& output) {
+    CenterPointVoxelConfig config;const auto status=LoadCenterPointVoxelConfig(path,config);
+    if(status.ok())output=std::move(config.model);
+    return status;
+}
+} // namespace perception::centerpoint

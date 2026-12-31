@@ -13,7 +13,7 @@
 
 Runtime 核对实际 TensorRT Engine 的唯一 optimization profile、名称/方向、dtype、device/linear 格式及动态输出形状；输出原始 Logits，Sigmoid 在 Association。N 为有效检测数，M 为关联前历史数。N=0 不执行网络；N>0/M=0 仅执行 Spatial，motion 等于 instance，affinity 为 [N,0]。零轴不提交 Engine。
 
-配置只使用一份 [部署 YAML](../models/grae_3dmot/deployment.example.yaml)：顶层 `schema_version: 1`、`kind: grae_3dmot`；`model` 内声明 Spatial/Temporal Engine、N/M Profile、feature_dimension=128 和固定类别顺序 `car, pedestrian, bicycle, bus, motorcycle, trailer, truck`；同文件声明 device_id、ego_frame_id、object_classes、可选 class_mapping 及算法参数。旧 model_config 引用格式不支持。
+配置只使用一份 [部署 YAML](../models/grae_3dmot/config.example.yaml)：顶层 `schema_version: 2`、`kind: grae_3dmot`；`model` 内声明 Spatial/Temporal Engine、N/M Profile、feature_dimension=128 和固定类别顺序 `car, pedestrian, bicycle, bus, motorcycle, trailer, truck`；runtime 声明 device_id/ego_frame_id，同文件另含 object_classes、可选 class_mapping 及算法参数。旧 model_config 引用格式不支持。
 
 Engine 路径相对当前 YAML 解析；CenterPoint 和 BEVFusion 的跟踪配置可以引用同一组 Engine。N/M 支持 min=1、1≤opt≤max、N≤128、M≤256，声明必须匹配实际 Engine；超限拒绝，不截断检测或删除额外历史。模型类别、维度及特征构造是固定契约，不能通过修改配置适配其他网络。
 
@@ -21,29 +21,28 @@ C++ 使用 `GRAETrackerConfig::model`（GRAEModelConfig），成员为 spatial_e
 
 ### 从 ONNX 构建 TensorRT Engine
 
-使用 [tools/grae_3dmot/deploy.py](../tools/grae_3dmot/deploy.py)，在目标 GPU 上将已有的两个 ONNX 构建为 Engine，原 GRAE 和 GRAEKF 均可使用。训练、checkpoint 加载、PTH→ONNX 导出由模型侧负责；此工具只接收符合本页固定 IO 契约的 ONNX。
+使用 [tools/grae_3dmot/deploy.py](../tools/grae_3dmot/deploy.py)，在目标 GPU 上将已有的两个 ONNX 构建为 Engine，原 GRAE 和 GRAEKF 均可使用。训练、checkpoint 加载、PTH→ONNX 导出由模型侧负责；此工具只接收符合本页固定 IO 契约的 ONNX。部署时读取完整配置模板，构建后写出完整 config.yaml。
 
 依赖 Python 3、ONNX 和与 SDK 运行环境匹配的 TensorRT 10.3+（主版本 10）trtexec。不需要 PyTorch、上游训练源码、ONNX Runtime 或 TensorRT Python。ONNX 如引用外部权重文件，须保留其相对路径和文件内容。
 
 ```bash
 python3 tools/grae_3dmot/deploy.py \
-  --onnx-dir /path/to/onnx \
-  --output-dir test_outputs/grae_3dmot/engines_fp16 \
+  --input /path/to/onnx --config /path/to/grae_template.yaml \
+  --output test_outputs/grae_3dmot/engines_fp16 \
   --trtexec /path/to/TensorRT/bin/trtexec \
   --precision fp16
 ```
 
 | 参数 | 含义与默认值 |
 |---|---|
-| `--onnx-dir` | 必填，目录内直接包含 grae_spatial.onnx、grae_temporal.onnx |
-| `--output-dir` | 必填，新的输出目录；拒绝已有路径，不覆盖已有模型或 Engine |
+| `--input` | 必填，目录内直接包含 grae_spatial.onnx、grae_temporal.onnx |
+| `--output` | 必填，新的输出目录；拒绝已有路径，不覆盖已有模型或 Engine |
+| `--config` | 必填，完整 schema-2 GRAE/GRAEKF 模板；N/M 读取 model.profiles |
 | `--trtexec` | 默认在 PATH 查找 trtexec；可指定目标 TensorRT 安装中的可执行文件 |
 | `--precision` | fp32 或 fp16，默认 fp32；FP16 只允许内部混合精度，IO 始终 FP32、LINEAR；关闭 TF32 |
-| `--n-profile MIN OPT MAX` | 默认 `1 64 128`；N 为有效检测数 |
-| `--m-profile MIN OPT MAX` | 默认 `1 48 256`；M 为关联前历史轨迹数 |
 | `--workspace-mib` | 构建 workspace 上限，默认 2048 MiB，必须大于零 |
 | `--optimization-level` | TensorRT 构建优化级别，默认 3，范围 0～5 |
-| `--device` | 进程可见 GPU 索引，默认 0，必须非负 |
+| `--device` | 进程可见 GPU 索引，默认取 runtime.device_id，必须非负 |
 
 脚本在构建前检查两个 ONNX 的合法性、IO 名称、FP32 类型、秩、动态轴和固定输入维度；输出维度中尚未确定的常量宽度由 TensorRT 与 SDK 加载时解析检查。N/M 的 MIN 必须为 1，MIN≤OPT≤MAX，N≤128、M≤256；为每个 Engine 生成唯一 Profile，并按本页 IO 表展开维度，Temporal 的 temporal_dist 始终为 `[M,N]`。N/M=0 由 SDK 绕过网络处理，不提交 Engine。
 
@@ -53,6 +52,7 @@ python3 tools/grae_3dmot/deploy.py \
 | `grae_temporal.engine` | 同一环境中的 Temporal Engine |
 | `spatial.build.log` | Spatial 的完整 trtexec 命令及标准输出、错误输出 |
 | `temporal.build.log` | Temporal 的完整 trtexec 命令及标准输出、错误输出 |
+| `config.yaml` | 完整算法配置，Engine 路径改为本部署目录内的相对路径 |
 | `build.json` | 两个 Engine 均成功生成后写入的构建记录：来源 ONNX 文件与 Engine SHA256、命令、精度、Profile、设备索引、IO 契约及构建状态 |
 
 构建过程使用 `--skipInference`，不生成参考张量或执行业务推理。失败返回非零退出码，保留日志及已产生的文件，不写成功 build.json；重试选择新目录。build.json 的 status=BUILT 仅表示两个构建命令成功且 Engine 文件非空；numerical_validation=NOT RUN，不代替数值一致性、SDK 加载或精度验收。TensorRT 版本及目标设备详细信息见各构建日志。
@@ -92,8 +92,9 @@ python3 tools/grae_3dmot/deploy.py \
 
 ~~~yaml
 # 类别绑定片段；完整文件还需上方模板中的 schema_version/kind/model。
-device_id: 0
-ego_frame_id: ego
+runtime:
+  device_id: 0
+  ego_frame_id: ego
 object_classes:
   - {id: -7, name: walking_person}
   - {id: 21, name: passenger_car}
@@ -157,12 +158,12 @@ Prepare 不改变历史，Apply 生成候选状态；完成容量检查及当前
 
 ## 资产、构建与运行
 
-将匹配 GPU/TensorRT 的两个 Engine 放于应用模型目录，按上方模板提供单文件 deployment.yaml，不将模型资产提交 Git。GRAE-only 需要 CUDA Runtime 开发包、TensorRT 10.3+（major 10）和 yaml-cpp，不需要 NVCC/libspconv/Protobuf/Eigen 或 nvinfer_plugin。构建通用说明见 [BUILD_AND_RUN](BUILD_AND_RUN.md)。
+将匹配 GPU/TensorRT 的两个 Engine 放于应用模型目录，按上方模板提供单文件 config.yaml，不将模型资产提交 Git。GRAE-only 需要 CUDA Runtime 开发包、TensorRT 10.3+（major 10）和 yaml-cpp，不需要 NVCC/libspconv/Protobuf/Eigen 或 nvinfer_plugin。构建通用说明见 [BUILD_AND_RUN](BUILD_AND_RUN.md)。
 
 开发构建示例（按实际路径设置；可选最后两个 CMake 变量为部署配置与参考数据路径，缺少时相应测试 SKIP）：
 
 ~~~bash
-GRAE_DEPLOY=/absolute/path/to/deployment.yaml
+GRAE_DEPLOY=/absolute/path/to/config.yaml
 GRAE_REF=/absolute/path/to/reference
 TRT_ROOT=/absolute/path/to/TensorRT/targets/x86_64-linux-gnu
 

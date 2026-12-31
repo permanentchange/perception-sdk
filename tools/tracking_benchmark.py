@@ -1,5 +1,4 @@
 """Application-level tracking benchmark IO/report helpers; no inference code."""
-import argparse
 from collections import defaultdict
 import csv
 import hashlib
@@ -15,16 +14,19 @@ from tracking_data import (class_table, integer, read_jsonl, read_yaml,
                            validate_object, write_jsonl)
 
 
+from cli_common import ArgumentParser, add_config, add_output
+from algorithm_config import load_config, save_snapshot, set_score
+
+
 def add_tracking_arguments(parser, algorithm):
     parser.add_argument("--nus-root", type=Path, help="Local ns Recording export with measured ego_pose.json")
     parser.add_argument("--pose-mode", choices=("planar", "full"), default="planar",
                         help="Keep translation/yaw (default: planar); full is not implemented")
     parser.add_argument("--warmup", type=count, default=0, help="Must be 0 for Recording replay")
-    parser.add_argument("--iterations", type=count, help="First N frames; default: all, never cycles")
+    parser.add_argument("--iterations", "-n", type=count, help="First N frames; default: all, never cycles")
     parser.add_argument("--profile", action="store_true", help="Capture public SDK CPU/GPU profiles")
     parser.add_argument("--demo", type=Path, default=REPO / "build/release" / (algorithm + "_demo"))
-    parser.add_argument("--output-dir", type=Path, default=Path("test_outputs") / algorithm / "benchmark",
-                        help="Parent of a new unique run directory")
+    add_output(parser, help=f"New exact run directory; default: unique directory under test_outputs/{algorithm}/benchmark")
     parser.add_argument("--keep-library-env", action="store_true", help="Keep LD_LIBRARY_PATH/LD_PRELOAD")
 
 
@@ -44,9 +46,9 @@ def fingerprint(path):
 
 def tracker_model(config, kind="grae_3dmot"):
     if (not isinstance(config, dict) or "model_config" in config
-            or config.get("schema_version") != 1 or config.get("kind") != kind
+            or config.get("schema_version") != 2 or config.get("kind") != kind
             or not isinstance(config.get("model"), dict)):
-        raise ValueError(f"Expected single-file YAML with schema_version: 1, kind: {kind} and inline model; model_config is unsupported")
+        raise ValueError(f"Expected single-file YAML with schema_version: 2, kind: {kind} and inline model; model_config is unsupported")
     return config["model"]
 
 
@@ -59,13 +61,8 @@ def tracker_assets(deployment, config, demo, kind="grae_3dmot"):
 
 
 def copy_tracker_config(deployment, config, output, kind="grae_3dmot"):
-    model = dict(tracker_model(config, kind))
-    for key in ("spatial_engine", "temporal_engine"):
-        model[key] = str(resolve_path(deployment.parent, model[key]))
-    resolved = dict(config, model=model)
-    target = output / "tracker.yaml"
-    target.write_text(yaml.safe_dump(resolved, sort_keys=False), encoding="utf-8")
-    return target
+    tracker_model(config, kind)
+    return save_snapshot(output, config)
 
 
 def write_report(output, args, command, metadata, rows):
@@ -228,22 +225,13 @@ def write_report(output, args, command, metadata, rows):
 
 
 def joint_main(backend, argv=None, prediction=False, kf=False):
-    parser = argparse.ArgumentParser(description=f"Benchmark the real {backend} + GRAE composite SDK Infer API.")
-    if backend == "centerpoint":
-        parser.add_argument("deployment", type=Path, help="CenterPoint deployment YAML; input PCD must be Ego")
-        algorithm = "centerpoint_grae"
-    else:
-        from bevfusion_det.recording import add_arguments as add_recording_arguments
-        add_recording_arguments(parser)
-        algorithm = "bevfusion_det_grae"
+    algorithm = ("centerpoint" if backend == "centerpoint" else "bevfusion_det") + "_grae"
     if kf:
         algorithm += "_kf"
-    tracker_kind = "grae_kf" if kf else "grae_3dmot"
     if prediction:
         algorithm += "_cv_predictor"
-        parser.add_argument("--predictor-config", type=Path,
-                            help="CV YAML; defaults to horizon_sec=6 and rate_hz=10")
-    parser.add_argument("--tracker-config", type=Path, required=True)
+    parser = ArgumentParser(description=f"Benchmark the real {algorithm} composite SDK Infer API.")
+    add_config(parser, required=True, help="Complete single-file composite config")
     parser.add_argument("--score-threshold", type=float, help="Override detector final score threshold")
     add_tracking_arguments(parser, algorithm)
     args = parser.parse_args(argv)
@@ -253,23 +241,16 @@ def joint_main(backend, argv=None, prediction=False, kf=False):
     if args.score_threshold is not None and (not math.isfinite(args.score_threshold) or not 0 <= args.score_threshold <= 1):
         parser.error("--score-threshold must be finite and in [0,1]")
     args.nus_root = args.nus_root.expanduser().resolve()
-    args.tracker_config = args.tracker_config.expanduser().resolve()
-    tracker = read_yaml(args.tracker_config)
+    args.config = args.config.expanduser().resolve()
+    config = load_config(args.config, algorithm)
+    detector, tracker = config["detector"], config["tracker"]
+    tracker_kind = "grae_kf" if kf else "grae_3dmot"
     tracker_model(tracker, tracker_kind)
-    if "object_classes" not in tracker or "ego_frame_id" not in tracker:
-        parser.error("--tracker-config requires object_classes and ego_frame_id")
-    class_table(tracker["object_classes"])
-    ego = tracker["ego_frame_id"]
+    ego = detector["runtime"].get("ego_frame_id", "ego")
     frames = recording_frames(args.nus_root, ego)
-    if backend == "centerpoint":
-        args.deployment = args.deployment.expanduser().resolve()
-        detector_path = args.deployment
-    else:
-        from bevfusion_det.recording import recording_inputs
-        detector_path = args.runtime.expanduser().resolve()
-    detector = read_yaml(detector_path)
     if backend != "centerpoint":
-        detector, sensors = recording_inputs(args.nus_root, detector_path, args.model_config, args.slot_map, args.sensor_map)
+        from bevfusion_det.recording import recording_inputs
+        _, sensors = recording_inputs(args.nus_root, detector, config.get("tools", {}))
         index = {row["sample_token"]: row for row in sensors}
         merged = []
         for frame in frames:
@@ -279,31 +260,15 @@ def joint_main(backend, argv=None, prediction=False, kf=False):
             merged.append({**frame, **{key: row[key] for key in (
                 "images", "lidar_timestamp_ns", "point_cloud_frame_id", "T_ego_from_point_cloud")}})
         frames = merged
-    if detector["ego_frame_id"] != ego:
-        parser.error("Detector and tracker ego_frame_id differ")
     frames = select_prefix(frames, args.iterations)
     validate_continuous(frames, ego)
     args.iterations = len(frames)
     args.demo = args.demo.expanduser().resolve()
-    args.assets = tracker_assets(args.tracker_config, tracker, args.demo, tracker_kind)
-    args.assets["detector_config"] = fingerprint(detector_path)
-    predictor = None
-    if prediction:
-        if args.predictor_config is not None:
-            args.predictor_config = args.predictor_config.expanduser().resolve()
-            predictor = read_yaml(args.predictor_config)
-            args.assets["predictor_config"] = fingerprint(args.predictor_config)
-        else:
-            predictor = {"schema_version": 1, "kind": "cv_predictor", "horizon_sec": 6.0, "rate_hz": 10.0}
-    output = prepare_run(args, parser)
-    tracker_path = copy_tracker_config(args.tracker_config, tracker, output, tracker_kind)
-    detector = dict(detector)
-    model_key = "model_config_path" if backend == "centerpoint" else "model_config"
-    model = args.model_config.resolve() if backend != "centerpoint" and args.model_config else resolve_path(detector_path.parent, detector[model_key])
-    detector[model_key] = str(model)
-    detector.pop("diagnostic_directory", None)
-    saved_detector = output / "detector.yaml"
-    saved_detector.write_text(yaml.safe_dump(detector, sort_keys=False), encoding="utf-8")
+    args.assets = tracker_assets(args.config, tracker, args.demo, tracker_kind)
+    if args.score_threshold is not None:
+        set_score(config, args.score_threshold)
+    output = prepare_run(args, parser, algorithm)
+    saved_config = save_snapshot(output, config)
     manifest_frames = []
     for row in frames:
         item = {"id": row["id"], "timestamp_ns": row["timestamp_ns"], "sequence_id": row["sequence_id"],
@@ -321,17 +286,10 @@ def joint_main(backend, argv=None, prediction=False, kf=False):
     manifest = output / "sequences.yaml"
     manifest.write_text(yaml.safe_dump({"sequences": [sequence]}, sort_keys=False), encoding="utf-8")
     write_jsonl(output / "replay.jsonl", frames)
-    command = [str(args.demo), "--benchmark", str(saved_detector), str(tracker_path), str(manifest),
+    command = [str(args.demo), "--benchmark", str(saved_config), str(manifest),
                str(output / "measurements.jsonl"), "--iterations", str(args.iterations)]
-    if prediction:
-        predictor_path = output / "predictor.yaml"
-        predictor_path.write_text(yaml.safe_dump(predictor, sort_keys=False), encoding="utf-8")
-        args.assets["effective_predictor_config"] = fingerprint(predictor_path)
-        command += ["--predictor-config", str(predictor_path)]
     if backend == "centerpoint":
         command.append("--assume-ego")
-    if args.score_threshold is not None:
-        command += ["--score-threshold", str(args.score_threshold)]
     if args.profile:
         command.append("--profile")
     return execute(args, output, command, report_writer=write_report)

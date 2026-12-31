@@ -4,8 +4,9 @@ from pathlib import Path
 
 import yaml
 
-from recording_data import integer, table, read_yaml, resolve_path, lidar_frames
+from recording_data import integer, table, lidar_frames
 from bevfusion_det.bevfusion_det_contract import validate_contract, validate_runtime_frames
+from algorithm_config import bevfusion_model
 
 
 # BF1111's confirmed slot order for the local Recording camera layout.
@@ -93,39 +94,32 @@ def source_file(root, directories, record, sensor_info, calibration_info, known_
             if directory in resolved.parents and (not hints or channel in hints):
                 found.add((channel, resolved))
     require(len(found) == 1, f"{record['token']}: expected one explicit file under samples/: {path}; "
-            "if ambiguous, specify --sensor-map")
+            "if ambiguous, specify tools.recording.sensor_map")
     return found.pop()
 
 
 def add_arguments(parser):
-    parser.add_argument("--runtime", type=Path, required=True, help="Confirmed runtime/calibration YAML")
-    parser.add_argument("--model-config", type=Path, help="Override runtime model manifest")
-    parser.add_argument("--slot-map", type=Path, help="YAML: model camera slot -> Recording channel")
-    parser.add_argument("--sensor-map", type=Path, help="YAML: channel -> sensor token when ambiguous")
+    from cli_common import add_config
+    add_config(parser, required=True, help="Confirmed runtime/calibration YAML")
 
 
-def recording_inputs(root, runtime_path, model_config=None, slot_map=None, sensor_map=None):
+def recording_inputs(root, config, tools=None):
     root = Path(root).expanduser().resolve(strict=True)
-    runtime_path = Path(runtime_path).expanduser().resolve(strict=True)
-    runtime = read_yaml(runtime_path)
-    require(isinstance(runtime, dict), "runtime.yaml: expected mapping")
-    runtime = dict(runtime)
+    runtime = config["runtime"]
     validate_runtime_frames(runtime)
-    model = (Path(model_config).expanduser().resolve() if model_config else
-             resolve_path(runtime_path.parent, runtime["model_config"]))
-    slots = validate_contract(read_yaml(model), deployment=True)["model_spec"]["camera_slots"]
-    mapping = read_yaml(slot_map) if slot_map else ({slot: slot for slot in slots}
+    options = (config.get("tools", {}) if tools is None else tools).get("recording", {})
+    slots = validate_contract(bevfusion_model(config), deployment=True)["model_spec"]["camera_slots"]
+    mapping = options["slot_map"] if "slot_map" in options else ({slot: slot for slot in slots}
                 if set(slots) == set(DEFAULT_SLOT_MAP.values()) else dict(DEFAULT_SLOT_MAP))
     require(isinstance(mapping, dict) and set(mapping) == set(slots)
             and all(isinstance(v, str) and v and Path(v).name == v
                     and v not in (".", "..", LIDAR_CHANNEL) for v in mapping.values())
-            and len(set(mapping.values())) == len(slots), "Expected one-to-one --slot-map")
+            and len(set(mapping.values())) == len(slots), "Expected one-to-one tools.recording.slot_map")
     mapping = {slot: mapping[slot] for slot in slots}
     channels = set(mapping.values()) | {LIDAR_CHANNEL}
     directories = {channel: (root / "samples" / channel).resolve(strict=True) for channel in channels}
     require(all(p.is_dir() and root in p.parents for p in directories.values())
             and len(set(directories.values())) == len(directories), "Invalid sensor directories")
-    runtime["model_config"] = str(model)
     runtime["max_time_delta_ns"] = integer(runtime.get("max_time_delta_ns", 0))
     integer(runtime.get("device_id", 0), name="device_id")
     threshold = runtime.get("score_threshold", .3)
@@ -135,10 +129,10 @@ def recording_inputs(root, runtime_path, model_config=None, slot_map=None, senso
     input_sizes(runtime, slots)
     samples, data = table(root, "sample"), table(root, "sample_data")
     sensors, calibrations = table(root, "sensor"), table(root, "calibrated_sensor")
-    selected = read_yaml(sensor_map) if sensor_map else {}
+    selected = options.get("sensor_map", {})
     require(isinstance(selected, dict) and set(selected) <= channels
             and all(isinstance(v, str) and v in sensors for v in selected.values())
-            and len(set(selected.values())) == len(selected), "Invalid --sensor-map")
+            and len(set(selected.values())) == len(selected), "Invalid tools.recording.sensor_map")
     require(samples and len({s.get("recording_token") for s in samples.values()}) <= 1,
             "Expected one nonempty Recording")
     grouped = {token: [] for token in samples}

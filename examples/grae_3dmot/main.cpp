@@ -68,13 +68,13 @@ namespace {
 #ifdef PERCEPTION_DEMO_GRAE_KF
 using TrackerConfig=perception::GRAEKFTrackerConfig;
 using Tracker=perception::IGRAEKFTracker;
-constexpr auto LoadTrackerConfig=&perception::LoadGRAEKFTrackerConfig;
+constexpr auto LoadTrackerConfig=static_cast<perception::Status(*)(const std::string&,TrackerConfig&)>(&perception::LoadGRAEKFTrackerConfig);
 constexpr auto CreateTracker=&perception::CreateGRAEKFTracker;
 constexpr const char* kTrackerAlgorithm="GRAEKFTracker";
 #else
 using TrackerConfig=perception::GRAETrackerConfig;
 using Tracker=perception::ITracker;
-constexpr auto LoadTrackerConfig=&perception::LoadGRAETrackerConfig;
+constexpr auto LoadTrackerConfig=static_cast<perception::Status(*)(const std::string&,TrackerConfig&)>(&perception::LoadGRAETrackerConfig);
 constexpr auto CreateTracker=&perception::CreateGRAETracker;
 constexpr const char* kTrackerAlgorithm="GRAE3DMOT";
 #endif
@@ -100,7 +100,7 @@ int main(int argc,char** argv) {
         std::unique_ptr<Tracker> tracker;const auto init=BenchmarkClock::now();
         operation=std::string("Create ")+kTrackerAlgorithm;Require(CreateTracker(config,tracker),operation.c_str());
         info.tracker_initialization_ms=Elapsed(init);
-        output->Metadata(kTrackerAlgorithm,config.object_classes,tracker->supported_class_ids(),options,0,"",argv[1],&info);
+        output->Metadata(kTrackerAlgorithm,config.object_classes,tracker->supported_class_ids(),options,0,argv[1],&info);
         ProfileScope profiling(options.profile);
         struct Row {std::size_t input;TrackingResult tracks;Measurement measurement;};
         std::vector<Row> rows;if (options.benchmark) rows.reserve(count);

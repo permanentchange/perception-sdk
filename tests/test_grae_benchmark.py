@@ -10,13 +10,13 @@ from unittest.mock import patch
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from grae_3dmot import benchmark_grae_3dmot as bench
+from grae_3dmot import benchmark as bench
 import tracking_benchmark
 from tracking_data import detection_frames
 import yaml
 
 CLASSES = [{"id": -1, "name": "car"}, {"id": 9, "name": "barrier"}]
-CONFIG = {"schema_version": 1, "kind": "grae_3dmot", "object_classes": CLASSES, "ego_frame_id": "ego",
+CONFIG = {"schema_version": 2, "kind": "grae_3dmot", "object_classes": CLASSES, "runtime": {"device_id": 0, "ego_frame_id": "ego"},
           "model": {"spatial_engine": "spatial.engine", "temporal_engine": "temporal.engine"},
           "history": {"duration_sec": 0.3}}
 
@@ -160,7 +160,7 @@ class GRAEBenchmarkTest(unittest.TestCase):
 
     def test_legacy_and_mixed_tracker_configs_are_rejected(self):
         for config in ({"model_config": "model.yaml"}, dict(CONFIG, model_config="old.yaml"),
-                       dict(CONFIG, schema_version=2), dict(CONFIG, model=None)):
+                       dict(CONFIG, schema_version=1), dict(CONFIG, model=None)):
             with self.subTest(config=config), self.assertRaisesRegex(ValueError, "single-file"):
                 tracking_benchmark.tracker_model(config)
 
@@ -174,10 +174,10 @@ class GRAEBenchmarkTest(unittest.TestCase):
             original = root / "source.jsonl"
             write_jsonl(original, [frame(i) for i in range(4)])
             source = original.read_bytes()
-            base = [str(deploy), "--demo", sys.executable, "--output-dir", str(root / "runs"),
+            base = ["-c", str(deploy), "--demo", sys.executable,
                     "--warmup", "1", "--iterations", "2", "--profile"]
             with patch.object(bench, "execute", return_value=None) as execute:
-                bench.main(base + ["--sequence", str(original)])
+                bench.main(base + ["--output", str(root / "replay_run"), "--sequence", str(original)])
                 args, output, command = execute.call_args.args
                 self.assertEqual(command[1], "--benchmark")
                 replay = Path(command[3])
@@ -188,11 +188,11 @@ class GRAEBenchmarkTest(unittest.TestCase):
                 self.assertEqual(set(args.assets), {"deployment", "spatial_engine", "temporal_engine",
                                                      "demo", "sequence"})
                 self.assertEqual(original.read_bytes(), source)
-                copied = yaml.safe_load((output / "tracker.yaml").read_text())
+                copied = yaml.safe_load((output / "config.yaml").read_text())
                 self.assertEqual(copied["model"]["spatial_engine"], str(root / "spatial.engine"))
                 self.assertEqual(copied["history"], CONFIG["history"])
                 self.assertFalse((root / "model.yaml").exists())
-                bench.main(base + ["--objects", "0", "--seed-objects", "32"])
+                bench.main(base + ["--output", str(root / "synthetic_run"), "--objects", "0", "--seed-objects", "32"])
                 args, output, command = execute.call_args.args
                 self.assertEqual(args.executed_warmup, 2)
                 saved = [json.loads(l) for l in (output / "replay.jsonl").read_text().splitlines()]

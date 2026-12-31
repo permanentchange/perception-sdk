@@ -44,16 +44,18 @@ libperception.so
 ~~~text
 训练环境：训练配置 + checkpoint
     → 模型专用导出：ONNX / 模型契约 / 可选参考数据
-    → 目标平台离线工具：TensorRT Engine + 稀疏 ONNX + 模型 manifest
+    → 目标平台离线工具：TensorRT Engine + 稀疏 ONNX + 完整算法配置
     → 创建实例：加载模型、核对端口和布局、准备资源
     → Infer / Update：仅执行已加载的模型
 ~~~
 
-模型固有参数与部署/调参字段按算法契约分别表达；GRAE 将它们分组保存在同一文件，检测器仍使用独立 manifest。Engine 需要匹配目标 GPU、CUDA 和 TensorRT。运行库不下载、导出、转换或重建模型，不依赖 Python 或训练仓库。
+模型固有参数与部署/调参字段按算法契约分组保存在同一份 schema-2 配置中。独立算法使用 model/runtime 及自身参数模块；固定组合直接内嵌 detector/tracker/predictor，不引用其他配置文件。Engine 需要匹配目标 GPU、CUDA 和 TensorRT。运行库不下载、导出、转换或重建模型，不依赖 Python 或训练仓库。
 
-- CenterPointVoxel：schema 1 manifest，稀疏 ONNX + Head Engine。
-- BEVFusionDet：只接受 `kind: bevfusion_det`、`deployment_format_version: 2` 的部署 manifest；源 `export.yaml` 由离线工具构建部署资产，`model_spec` 声明相机、类别、网格、采样轴、容量、Query 和解码语义。只支持已实现的算法族，不是任意 BEVFusion 模型执行器。
+- CenterPointVoxel：schema-2 单文件的 model/runtime/postprocess，稀疏 ONNX + Head Engine。
+- BEVFusionDet：只接受 schema-2、kind=bevfusion_det 配置，其 model 声明 deployment_format_version=2；源 `export.yaml` 由离线工具构建部署资产，`model_spec` 声明相机、类别、网格、采样轴、容量、Query 和解码语义。只支持已实现的算法族，不是任意 BEVFusion 模型执行器。
 - GRAE-3DMOT：单文件部署配置的 model 声明固定类别/维度及 Spatial/Temporal Engine Profile，其他分组声明设备、业务类别映射和输出历史/关联/生命周期参数。
+
+公共模型配置为算法专属的标准库值类型；组合配置加载通过公共子模块加载器，不引用后端私有实现。配置及迁移见 [CONFIGURATION](CONFIGURATION.md)。
 
 资产准备入口和兼容性见 [CenterPoint](CENTERPOINT_VOXEL.md)、[BEVFusionDet](BEVFUSION_DET.md)、[GRAE](GRAE_3DMOT.md) 与 [离线工具](TENSORRT_TOOLS.md)。
 

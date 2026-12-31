@@ -35,4 +35,5 @@ protected:
 };
 [[nodiscard]] PERCEPTION_API Status LoadGRAEKFTrackerConfig(const std::string&,GRAEKFTrackerConfig&);
 [[nodiscard]] PERCEPTION_API Status CreateGRAEKFTracker(const GRAEKFTrackerConfig&,std::unique_ptr<IGRAEKFTracker>&);
+[[nodiscard]] PERCEPTION_API Status LoadGRAEKFTrackerConfig(const std::string&, GRAEKFTrackerConfig&, const std::string& section);
 } // namespace perception

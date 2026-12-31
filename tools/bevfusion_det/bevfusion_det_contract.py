@@ -42,8 +42,8 @@ def reject_legacy_frame_keys(runtime):
     _require(isinstance(runtime, dict), "runtime.yaml: expected mapping")
     found = [old + " -> " + new for old, new in LEGACY_FRAME_KEYS.items() if old in runtime]
     _require(not found, "Legacy frame fields: " + ", ".join(found) +
-             "; migrate explicitly: python3 tools/bevfusion_det/migrate_bevfusion_det_runtime.py"
-             " --runtime OLD --output NEW")
+             "; migrate explicitly: python3 tools/migrate_config.py --kind bevfusion_det"
+             " --config OLD --output NEW")
 
 
 def validate_runtime_frames(runtime):

@@ -114,7 +114,7 @@ int diagnose_inputs(ILidarDetector& detector,const PointCloudView& host,const Po
 // --benchmark deployment fields output warmup iterations [options] frame...
 int benchmark(int argc,char** argv) {
     using namespace perception::example;
-    if(argc<8)throw std::invalid_argument("--benchmark deployment.yaml fields output.jsonl warmup iterations [--profile] [--device-input] [--inputs inputs.yaml] frame...");
+    if(argc<8)throw std::invalid_argument("--benchmark config.yaml fields output.jsonl warmup iterations [--profile] [--device-input] [--inputs inputs.yaml] frame...");
     const int warmup=BenchmarkCount(argv[5],0),iterations=BenchmarkCount(argv[6],1);
     bool profile=false,device_input=false;std::vector<std::string> paths;YAML::Node inputs(YAML::NodeType::Undefined);
     for(int i=7;i<argc;++i) {
@@ -175,7 +175,7 @@ int main(int argc,char** argv) {
     if(argc>1&&std::string(argv[1])=="--benchmark") {
         try{return benchmark(argc,argv);}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
     }
-    if(argc<4){std::cerr<<"Usage: centerpoint_voxel_demo deployment.yaml points.bin x,y,z,intensity,has_intensity [--warmup N] [--iterations N] [--device-input] [--verify-inputs | --diagnose-inputs N] [--timestamp-ns N]\nRaw BIN must contain the explicit interleaved float32 fields, already in Ego. No file-layout guessing.\n";return 2;}
+    if(argc<4){std::cerr<<"Usage: centerpoint_voxel_demo config.yaml points.bin x,y,z,intensity,has_intensity [--warmup N] [--iterations N] [--device-input] [--verify-inputs | --diagnose-inputs N] [--timestamp-ns N]\nRaw BIN must contain the explicit interleaved float32 fields, already in Ego. No file-layout guessing.\n";return 2;}
     try {
         int warmup=3,iterations=10,diagnose=0;bool device_input=false,verify=false;std::int64_t timestamp=0;
         for(int i=4;i<argc;++i){const std::string option=argv[i];

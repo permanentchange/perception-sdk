@@ -21,7 +21,7 @@ void dump_candidates(const std::filesystem::path& path,const std::vector<Candida
 }
 }
 int main(int argc,char** argv){
-    if(argc!=4){std::cerr<<"Usage: centerpoint_reference model.yaml ego_model_ordered_float32.bin output_directory\nBIN channels MUST follow model.features exactly; this tool does not guess channels. Device 0.\n";return 2;}
+    if(argc!=4){std::cerr<<"Usage: centerpoint_reference config.yaml ego_model_ordered_float32.bin output_directory\nBIN channels MUST follow model.features exactly; this tool does not guess channels. Device 0.\n";return 2;}
     try{
         Model m;require(LoadModel(argv[1],m));
         std::ifstream in(argv[2],std::ios::binary|std::ios::ate);if(!in)throw std::runtime_error("cannot read BIN");

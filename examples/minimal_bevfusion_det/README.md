@@ -40,7 +40,7 @@ ldd build/minimal-bevfusion-consumer/minimal_bevfusion_det | grep libperception
 ~~~bash
 RUN=/absolute/path/to/benchmark_run
 ./build/minimal-bevfusion-consumer/minimal_bevfusion_det \
-    "$RUN/runtime.yaml" "$RUN/frames/000000.frame.yaml"
+    "$RUN/config.yaml" "$RUN/frames/000000.frame.yaml"
 ~~~
 
 输出一行帧摘要及所有检测的 class_id、score、中心、尺寸、yaw 与可选速度。

@@ -94,7 +94,7 @@ class InstalledConsumerExampleTest(unittest.TestCase):
     def test_deb_consumer_verifies_real_inference_and_library_origin(self):
         script = self.read("tests/installed_bevfusion_det_consumer.py")
         for field in ('"--deb"', '"--prefix"', '"--prepared-dir"',
-                      '"--model-config"', "dpkg-deb", "PerceptionConfig.cmake",
+                      "config.yaml", "dpkg-deb", "PerceptionConfig.cmake",
                       '"ldd"', '"--cycles", "2"', "verification.json"):
             self.assertIn(field, script)
         config = self.read("cmake/PerceptionConfig.cmake.in")

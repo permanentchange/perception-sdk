@@ -10,6 +10,9 @@
 #include <utility>
 
 namespace {
+void SetFailure(perception::CenterPointVoxelConfig& config) {config.model.sparse_onnx="fail";}
+void SetFailure(perception::BEVFusionDetConfig& config) {config.model.graphs["camera"].file="fail";}
+
 using namespace perception;
 void Check(bool ok,const char* message) {if (!ok) throw std::runtime_error(message);}
 void Ok(const Status& status) {Check(status.ok(),status.message.c_str());}
@@ -111,7 +114,7 @@ template<class Case> void Contract() {
     Check(Case::Create(bad,instance).code==ErrorCode::InvalidConfig && instance.get()==original,"frame mismatch replaced instance");
     for (const bool detector:{true,false}) {
         bad=config;
-        if (detector) bad.detector.model_config_path="fail";else bad.tracker.model.spatial_engine_path="fail";
+        if (detector) SetFailure(bad.detector);else bad.tracker.model.spatial_engine_path="fail";
         Check(Case::Create(bad,instance).code==ErrorCode::ModelLoadFailed && instance.get()==original,"child creation replaced instance");
     }
     DetectionTrackingResult result;Ok(Case::Infer(*instance,Context(1),result));
@@ -174,11 +177,11 @@ template<class Case> void Contract() {
 
 namespace perception {
 Status CreateCenterPointVoxel(const CenterPointVoxelConfig& config,std::unique_ptr<ILidarDetector>& out) {
-    if (config.model_config_path=="fail") return {ErrorCode::ModelLoadFailed,"scripted factory"};
+    if (config.model.sparse_onnx=="fail") return {ErrorCode::ModelLoadFailed,"scripted factory"};
     out=std::make_unique<Detector>();return {};
 }
 Status CreateBEVFusionDet(const BEVFusionDetConfig& config,std::unique_ptr<IBEVFusionDet>& out) {
-    if (config.model_config_path=="fail") return {ErrorCode::ModelLoadFailed,"scripted factory"};
+    if (config.model.graphs.count("camera") && config.model.graphs.at("camera").file=="fail") return {ErrorCode::ModelLoadFailed,"scripted factory"};
     out=std::make_unique<FusionDetector>();return {};
 }
 Status CreateGRAEKFTracker(const GRAEKFTrackerConfig& config,std::unique_ptr<IGRAEKFTracker>& out) {

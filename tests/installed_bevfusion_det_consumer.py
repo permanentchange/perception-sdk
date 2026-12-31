@@ -13,11 +13,14 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from algorithm_config import load_config, save_snapshot
 FRAME_LINE = re.compile(
     r"^frame=(\S+) timestamp_ns=(\d+) sequence_id=(\d+) detections=(\d+)$",
     re.MULTILINE,
@@ -93,9 +96,7 @@ def main():
     installed.add_argument("--deb", type=Path, help="Real target-architecture SDK .deb")
     installed.add_argument("--prefix", type=Path, help="Existing real SDK install prefix")
     p.add_argument("--prepared-dir", type=Path, required=True,
-                   help="Saved BEVFusion benchmark directory with runtime.yaml/jobs.yaml; no conversion required")
-    p.add_argument("--model-config", type=Path, required=True,
-                   help="Real Orin/x86_64 model.yaml with compatible engines")
+                   help="Saved BEVFusion benchmark directory with config.yaml/jobs.yaml; no conversion required")
     p.add_argument("--expected-counts",
                    help="Optional comma-separated counts for jobs in manifest order, e.g. 6,1")
     p.add_argument("--work-dir", type=Path,
@@ -103,10 +104,9 @@ def main():
     args = p.parse_args()
 
     prepared = args.prepared_dir.resolve(strict=True)
-    model = args.model_config.resolve(strict=True)
-    config_file, jobs_file = prepared / "runtime.yaml", prepared / "jobs.yaml"
+    config_file, jobs_file = prepared / "config.yaml", prepared / "jobs.yaml"
     if not config_file.is_file() or not jobs_file.is_file():
-        p.error("Prepared runtime.yaml and jobs.yaml are required")
+        p.error("Saved config.yaml and jobs.yaml are required")
     jobs = yaml.safe_load(jobs_file.read_text())
     if not isinstance(jobs, list) or not jobs:
         p.error("Expected nonempty prepared jobs.yaml")
@@ -139,12 +139,9 @@ def main():
             [str(libdir), str(libdir / "perception-sdk")] +
             ([previous] if previous else []))
 
-        runtime = yaml.safe_load(config_file.read_text())
-        runtime["model_config"] = str(model)
-        runtime["score_threshold"] = 0.3
-        runtime.pop("diagnostic_directory", None)
-        runtime_file = work / "test-runtime.yaml"
-        runtime_file.write_text(yaml.safe_dump(runtime, sort_keys=False))
+        runtime = load_config(config_file, "bevfusion_det")
+        runtime["runtime"]["score_threshold"] = 0.3
+        runtime_file = save_snapshot(work, runtime)
 
         # Copy only example sources into the isolated workspace. The consumer
         # builds must not be able to include SDK source-tree/private headers.
@@ -196,7 +193,7 @@ def main():
 
         report = {"package": str(args.deb or args.prefix),
                   "config_dir": str(config_dir), "libdir": str(libdir),
-                  "model_config": str(model),
+                  "config": str(config_file),
                   "minimal": minimal_rows, "streaming": streaming_rows}
         (work / "verification.json").write_text(
             json.dumps(report, indent=2, ensure_ascii=False) + "\n")

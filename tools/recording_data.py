@@ -129,6 +129,17 @@ def write_inputs(output, frames):
 
 
 def select_detection_frames(args, frames):
+    queries = getattr(args, "frame", None)
+    if queries:
+        selected = set()
+        for query in queries:
+            matches = [row for row in frames if str(row["id"]) == query]
+            if not matches:
+                matches = [row for row in frames if query in (Path(row["points"]).name, Path(row["points"]).stem)]
+            if len(matches) != 1:
+                raise ValueError(f"--frame must match exactly one input: {query} ({len(matches)} matches)")
+            selected.add(str(matches[0]["id"]))
+        frames = [row for row in frames if str(row["id"]) in selected]
     if args.mode is None:
         args.mode = "sequence" if getattr(args, "nus_root", None) is not None else "single"
     if args.mode == "single":

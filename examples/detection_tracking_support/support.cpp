@@ -76,7 +76,6 @@ Options ParseOptions(int argc,char** argv,bool centerpoint,int start) {
         else if (arg=="--profile") result.profile=true;
         else if (arg=="--warmup" && i+1<argc) result.warmup=perception::example::BenchmarkCount(argv[++i],0);
         else if (arg=="--iterations" && i+1<argc) result.iterations=perception::example::BenchmarkCount(argv[++i],1);
-        else if (arg=="--predictor-config" && i+1<argc) result.predictor_config=argv[++i];
         else if (arg=="--score-threshold" && i+1<argc) {
             const std::string text=argv[++i];std::size_t used=0;
             const float value=std::stof(text,&used);
@@ -193,9 +192,9 @@ Jsonl::Jsonl(const fs::path& path) {
     out_.imbue(std::locale::classic());out_<<std::setprecision(17);
 }
 void Jsonl::Metadata(const std::string& backend,const ClassTable& classes,const std::vector<std::int32_t>& supported,
-                     const Options& options,float threshold,const std::string& detector_config,const std::string& tracker_config,const RunInfo* info) {
+                     const Options& options,float threshold,const std::string& config,const RunInfo* info) {
     out_<<"{\"record_type\":\"metadata\",\"backend\":"<<Quote(backend)
-        <<",\"detector_config\":"<<Quote(detector_config)<<",\"tracker_config\":"<<Quote(tracker_config)
+        <<",\"config\":"<<Quote(config)
         <<",\"pose_source\":"<<Quote(options.static_ego ? "explicit_static_ego_assumption" : "manifest")
         <<",\"assume_pcd_in_ego\":"<<(options.assume_ego ? "true" : "false")<<",\"score_threshold_override\":";
     if (options.score_threshold) out_<<threshold;else out_<<"null";
@@ -217,7 +216,6 @@ void Jsonl::Metadata(const std::string& backend,const ClassTable& classes,const 
             <<",\"sdk_build\":"<<Quote(GetBuildInfo())<<",\"gpu\":";
         perception::example::WriteGpu(out_,info->device);
     }
-    if (!options.predictor_config.empty()) out_<<",\"predictor_config\":"<<Quote(options.predictor_config);
     out_<<"}\n";out_.flush();
     Check(out_.good(),"Failed to write tracking metadata");
     std::cerr<<"backend="<<backend<<" pose_source="<<(options.static_ego ? "STATIC EGO ASSUMPTION (not measured)" : "manifest")<<'\n';

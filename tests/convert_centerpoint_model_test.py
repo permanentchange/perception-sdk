@@ -9,7 +9,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/"tools"))
-from centerpoint_voxel.convert_centerpoint_model import UniqueLoader, build_package, convert
+from centerpoint_voxel.deploy import UniqueLoader, build_package, convert
 
 # v8.0 configuration from the real smoke-test export, without model binaries.
 SOURCE = yaml.safe_load('''
@@ -58,7 +58,10 @@ postprocess:
 
 class ConvertTest(unittest.TestCase):
     def test_verified_manifest(self):
-        expected = yaml.safe_load((ROOT/"models/centerpoint_voxel/model.v8.example.yaml").read_text())
+        expected = yaml.safe_load((ROOT/"models/centerpoint_voxel/config.example.yaml").read_text())
+        expected["schema_version"] = 1
+        expected["runtime"].pop("device_id")
+        expected["runtime"].pop("ego_frame_id")
         self.assertEqual(convert(SOURCE, [0, 0, 0, 0]), expected)
 
     def test_source_values_not_template(self):
@@ -106,30 +109,32 @@ class ConvertTest(unittest.TestCase):
                                "Path(next(x.split('=',1)[1] for x in sys.argv if x.startswith('--saveEngine='))).write_bytes(b'new engine fixture')\n")
             trtexec.chmod(0o755)
             out = root/"sdk-model"
-            build_package(source, out, [0, 0, 0, 0], trtexec=str(trtexec))
+            build_package(source, out, [0, 0, 0, 0], config={"schema_version": 2, "kind": "centerpoint_voxel", "runtime": {"device_id": 0, "ego_frame_id": "ego"}}, trtexec=str(trtexec))
             self.assertEqual(set(p.name for p in (out/"assets").iterdir()), {"centerpoint.scn.onnx", "rpn_centerhead.onnx", "rpn_centerhead.engine"})
             self.assertEqual((out/"assets/rpn_centerhead.engine").read_bytes(), b"new engine fixture")
-            self.assertEqual(yaml.safe_load((out/"deployment.yaml").read_text()), {"model_config_path": "model.yaml", "device_id": 0, "ego_frame_id": "ego"})
+            self.assertEqual(yaml.safe_load((out/"config.yaml").read_text())["kind"], "centerpoint_voxel")
+            self.assertFalse((out/"model.yaml").exists())
+            self.assertFalse((out/"deployment.yaml").exists())
             for line in (out/"SHA256SUMS").read_text().splitlines():
                 digest, name = line.split("  ", 1)
                 self.assertEqual(hashlib.sha256((out/name).read_bytes()).hexdigest(), digest)
             self.assertEqual({p.name: p.read_bytes() for p in source.iterdir()}, original)
             with self.assertRaises(ValueError):
-                build_package(source, out, [0, 0, 0, 0], trtexec=str(trtexec))
+                build_package(source, out, [0, 0, 0, 0], config={"schema_version": 2, "kind": "centerpoint_voxel", "runtime": {"device_id": 0, "ego_frame_id": "ego"}}, trtexec=str(trtexec))
             with self.assertRaises(ValueError):
-                build_package(source, source/"new", [0, 0, 0, 0], trtexec=str(trtexec))
+                build_package(source, source/"new", [0, 0, 0, 0], config={"schema_version": 2, "kind": "centerpoint_voxel", "runtime": {"device_id": 0, "ego_frame_id": "ego"}}, trtexec=str(trtexec))
             trtexec.write_text("#!/bin/sh\nexit 1\n")
             with self.assertRaises(ValueError):
-                build_package(source, root/"failed", [0, 0, 0, 0], trtexec=str(trtexec))
+                build_package(source, root/"failed", [0, 0, 0, 0], config={"schema_version": 2, "kind": "centerpoint_voxel", "runtime": {"device_id": 0, "ego_frame_id": "ego"}}, trtexec=str(trtexec))
             self.assertFalse((root/"failed").exists())
             trtexec.write_text("#!/bin/sh\nexit 0\n")
             with self.assertRaises(ValueError):
-                build_package(source, root/"empty-engine", [0, 0, 0, 0], trtexec=str(trtexec))
+                build_package(source, root/"empty-engine", [0, 0, 0, 0], config={"schema_version": 2, "kind": "centerpoint_voxel", "runtime": {"device_id": 0, "ego_frame_id": "ego"}}, trtexec=str(trtexec))
             self.assertFalse((root/"empty-engine").exists())
             self.assertFalse(list(root.glob(".centerpoint-convert-*")))
             (source/"rpn_centerhead.onnx").unlink()
             with self.assertRaises(ValueError):
-                build_package(source, root/"missing", [0, 0, 0, 0], trtexec=str(trtexec))
+                build_package(source, root/"missing", [0, 0, 0, 0], config={"schema_version": 2, "kind": "centerpoint_voxel", "runtime": {"device_id": 0, "ego_frame_id": "ego"}}, trtexec=str(trtexec))
             self.assertFalse((root/"missing").exists())
 
 

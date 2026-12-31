@@ -2,6 +2,7 @@
 #include "profiling.hpp"
 #ifdef PERCEPTION_HAS_CV_PREDICTOR
 #include <yaml-cpp/yaml.h>
+#include "common/config_yaml.hpp"
 #endif
 #include <cmath>
 #include <limits>
@@ -102,19 +103,17 @@ private:
 };
 } // namespace
 Status LoadCVPredictorConfig(const std::string& path,CVPredictorConfig& output) {
+    return LoadCVPredictorConfig(path,output,{});
+}
+Status LoadCVPredictorConfig(const std::string& path,CVPredictorConfig& output,const std::string& section) {
     try {
-        const auto root=YAML::LoadFile(path);std::set<std::string> keys;
-        if (!root.IsMap()) return {ErrorCode::InvalidConfig,"Expected CV YAML map"};
-        for (const auto& item:root) {
-            const auto key=item.first.as<std::string>();
-            if ((key!="schema_version" && key!="kind" && key!="horizon_sec" && key!="rate_hz") || !keys.insert(key).second)
-                return {ErrorCode::InvalidConfig,"Unknown/duplicate CV key: "+key};
-        }
-        if (root["schema_version"].as<int>()!=1 || root["kind"].as<std::string>()!="cv_predictor")
-            return {ErrorCode::InvalidConfig,"Expected cv_predictor schema_version 1"};
+        const auto root=config_yaml::Read(path,section,"cv_predictor");
+        config_yaml::Keys(root,{"schema_version","kind","prediction","tools"});
+        const auto prediction=root["prediction"];
+        config_yaml::Keys(prediction,{"horizon_sec","rate_hz"});
         CVPredictorConfig candidate;
-        if (root["horizon_sec"]) candidate.horizon_sec=root["horizon_sec"].as<double>();
-        if (root["rate_hz"]) candidate.rate_hz=root["rate_hz"].as<double>();
+        if (prediction["horizon_sec"]) candidate.horizon_sec=prediction["horizon_sec"].as<double>();
+        if (prediction["rate_hz"]) candidate.rate_hz=prediction["rate_hz"].as<double>();
         Sampling sampling{};auto status=SamplingFor(candidate,sampling);if (!status.ok()) return status;
         output=candidate;return {};
     } catch (const std::bad_alloc&) {return {ErrorCode::OutOfMemory,"CV config allocation failed"};}
@@ -128,6 +127,9 @@ Status CreateCVPredictor(const CVPredictorConfig& config,std::unique_ptr<ICVPred
 }
 #else
 Status LoadCVPredictorConfig(const std::string&,CVPredictorConfig&) {
+    return {ErrorCode::NotSupported,"CVPredictor backend is disabled"};
+}
+Status LoadCVPredictorConfig(const std::string&,CVPredictorConfig&,const std::string&) {
     return {ErrorCode::NotSupported,"CVPredictor backend is disabled"};
 }
 Status CreateCVPredictor(const CVPredictorConfig&,std::unique_ptr<ICVPredictor>&) {

@@ -129,7 +129,7 @@ ctest --test-dir build-empty --output-on-failure
 
 工具按用途和额外依赖分类见 [工具导航](../tools/README.md)。
 
-- CenterPoint：`tools/centerpoint_voxel/convert_centerpoint_model.py` 为已验证的 v8.0 导出生成独立部署包（明确模型坐标及目标机 `trtexec`）。PCD/BIN 示例与模型约束见 [CenterPoint](CENTERPOINT_VOXEL.md)。
+- CenterPoint：`tools/centerpoint_voxel/deploy.py` 为已验证的 v8.0 导出生成独立部署包（明确模型坐标及目标机 `trtexec`）。PCD/BIN 示例与模型约束见 [CenterPoint](CENTERPOINT_VOXEL.md)。
 - BEVFusionDet：在目标 GPU 上构建三个 TensorRT Engine、保留 SparseEncoder ONNX，使用含实际 frustum_axes 的 V2 源包，配置真实标定；部署、原始 Recording 推理、GPU 容量检查和可视化见 [BEVFusionDet](BEVFUSION_DET.md)。
 - CV：独立 CPU 恒速预测，配置、单独构建和安装消费见 [CVPredictor](CV_PREDICTOR.md)。
 - GRAE：Spatial/Temporal Engine 和内嵌模型的单文件部署 YAML，按 [GRAE](GRAE_3DMOT.md) 准备模型与参考数据。
