@@ -12,6 +12,7 @@
 | bevfusion_det | build_bevfusion_det_engines.py | V2 export.yaml/ONNX → 目标机 Engine 和 model.yaml |
 | bevfusion_det | benchmark_bevfusion_det.py | --runtime + --nus-root → 原始 PCD/图像直接 Infer |
 | bevfusion_det | visualize_bevfusion_det.py | 保存检测结果 → BEV PNG/HTML/MP4，不执行推理 |
+| grae_3dmot | deploy.py | 两个已有 ONNX → Spatial/Temporal Engine、日志及构建记录；使用 trtexec，详见 [输入输出](../docs/GRAE_3DMOT.md#从-onnx-构建-tensorrt-engine) |
 | grae_3dmot | benchmark_grae_3dmot.py | 已有检测 + Recording 位姿，或外部 replay/构造输入 → Update |
 | grae_3dmot | visualize_grae_3dmot.py | 保存跟踪结果 → 公共轨迹、速度、历史轨迹和视频 |
 | centerpoint_grae | benchmark_centerpoint_grae.py / visualize_centerpoint_grae.py | 原始 Ego PCD → ICenterPointGRAETracker::Infer；离线绘图 |

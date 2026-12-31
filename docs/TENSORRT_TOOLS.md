@@ -8,7 +8,7 @@
 |---|---|
 | BEVFusionDet V2 | `tools/bevfusion_det/build_bevfusion_det_engines.py`：完整源 export.yaml/ONNX → 三个 TensorRT Engine、libspconv ONNX、model.yaml。仅需 trtexec 和 PyYAML，不依赖 TensorRT Python。完整命令、配置和严格验证见 [BEVFusionDet](BEVFUSION_DET.md)。 |
 | CenterPointVoxel | `tools/centerpoint_voxel/convert_centerpoint_model.py`：已支持的 v8.0 导出 → 独立部署包（含 Head Engine、稀疏 ONNX、manifest）；见 [CenterPoint](CENTERPOINT_VOXEL.md)。 |
-| GRAE-3DMOT | 使用符合 Spatial/Temporal IO、Profile 的已有目标平台 Engine；见 [GRAE](GRAE_3DMOT.md)。 |
+| GRAE-3DMOT / GRAEKF | `tools/grae_3dmot/deploy.py`：两个已有 ONNX → Spatial/Temporal 目标平台 Engine、构建日志及 build.json；调用 trtexec，统一生成动态 Profile，保持 FP32/LINEAR IO。输入输出见 [GRAE](GRAE_3DMOT.md#从-onnx-构建-tensorrt-engine)。 |
 
 各工具只构建或准备部署资产；不自动证明数值一致。SparseEncoder ONNX 不交给 TensorRT。需要冻结输入的模块和整链验证时使用相应算法诊断工具，不另建平行 BEVFusionDet 部署流程。
 

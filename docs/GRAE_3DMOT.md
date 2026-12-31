@@ -19,6 +19,46 @@ Engine 路径相对当前 YAML 解析；CenterPoint 和 BEVFusion 的跟踪配�
 
 C++ 使用 `GRAETrackerConfig::model`（GRAEModelConfig），成员为 spatial_engine_path、temporal_engine_path、n/m（GRAEOptimizationProfile 的 min/opt/max）、feature_dimension 和 classes；直接构造的相对路径按进程工作目录解析。配置创建后不可热更新，修改需要重建实例。
 
+### 从 ONNX 构建 TensorRT Engine
+
+使用 [tools/grae_3dmot/deploy.py](../tools/grae_3dmot/deploy.py)，在目标 GPU 上将已有的两个 ONNX 构建为 Engine，原 GRAE 和 GRAEKF 均可使用。训练、checkpoint 加载、PTH→ONNX 导出由模型侧负责；此工具只接收符合本页固定 IO 契约的 ONNX。
+
+依赖 Python 3、ONNX 和与 SDK 运行环境匹配的 TensorRT 10.3+（主版本 10）trtexec。不需要 PyTorch、上游训练源码、ONNX Runtime 或 TensorRT Python。ONNX 如引用外部权重文件，须保留其相对路径和文件内容。
+
+```bash
+python3 tools/grae_3dmot/deploy.py \
+  --onnx-dir /path/to/onnx \
+  --output-dir test_outputs/grae_3dmot/engines_fp16 \
+  --trtexec /path/to/TensorRT/bin/trtexec \
+  --precision fp16
+```
+
+| 参数 | 含义与默认值 |
+|---|---|
+| `--onnx-dir` | 必填，目录内直接包含 grae_spatial.onnx、grae_temporal.onnx |
+| `--output-dir` | 必填，新的输出目录；拒绝已有路径，不覆盖已有模型或 Engine |
+| `--trtexec` | 默认在 PATH 查找 trtexec；可指定目标 TensorRT 安装中的可执行文件 |
+| `--precision` | fp32 或 fp16，默认 fp32；FP16 只允许内部混合精度，IO 始终 FP32、LINEAR；关闭 TF32 |
+| `--n-profile MIN OPT MAX` | 默认 `1 64 128`；N 为有效检测数 |
+| `--m-profile MIN OPT MAX` | 默认 `1 48 256`；M 为关联前历史轨迹数 |
+| `--workspace-mib` | 构建 workspace 上限，默认 2048 MiB，必须大于零 |
+| `--optimization-level` | TensorRT 构建优化级别，默认 3，范围 0～5 |
+| `--device` | 进程可见 GPU 索引，默认 0，必须非负 |
+
+脚本在构建前检查两个 ONNX 的合法性、IO 名称、FP32 类型、秩、动态轴和固定输入维度；输出维度中尚未确定的常量宽度由 TensorRT 与 SDK 加载时解析检查。N/M 的 MIN 必须为 1，MIN≤OPT≤MAX，N≤128、M≤256；为每个 Engine 生成唯一 Profile，并按本页 IO 表展开维度，Temporal 的 temporal_dist 始终为 `[M,N]`。N/M=0 由 SDK 绕过网络处理，不提交 Engine。
+
+| 相对输出路径 | 内容与使用方 |
+|---|---|
+| `grae_spatial.engine` | 目标 GPU / TensorRT 环境中的 Spatial Engine |
+| `grae_temporal.engine` | 同一环境中的 Temporal Engine |
+| `spatial.build.log` | Spatial 的完整 trtexec 命令及标准输出、错误输出 |
+| `temporal.build.log` | Temporal 的完整 trtexec 命令及标准输出、错误输出 |
+| `build.json` | 两个 Engine 均成功生成后写入的构建记录：来源 ONNX 文件与 Engine SHA256、命令、精度、Profile、设备索引、IO 契约及构建状态 |
+
+构建过程使用 `--skipInference`，不生成参考张量或执行业务推理。失败返回非零退出码，保留日志及已产生的文件，不写成功 build.json；重试选择新目录。build.json 的 status=BUILT 仅表示两个构建命令成功且 Engine 文件非空；numerical_validation=NOT RUN，不代替数值一致性、SDK 加载或精度验收。TensorRT 版本及目标设备详细信息见各构建日志。
+
+使用生成的 Engine 时，在已有单文件部署 YAML 中更新 `model.spatial_engine`、`model.temporal_engine`，并将 `model.profiles.N/M` 与实际构建值保持一致；默认值与本仓库部署模板一致。路径相对 YAML 文件解析，也可填绝对路径。保留模型类别顺序、检测器业务类别映射、历史、关联、生命周期和 KF 参数，工具不自动生成或覆盖业务 YAML。需要独立检查 Engine 或对照已有参考张量做数值验证时，使用 [通用 TensorRT 工具](TENSORRT_TOOLS.md)。
+
 ### 算法参数
 
 三个可选分组对应 C++ 的 GRAEHistoryConfig、GRAEAssociationConfig、GRAELifecycleConfig；省略字段采用下表默认值。独立 Tracker 与各固定组合采用相同参数。

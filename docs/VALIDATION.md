@@ -6,6 +6,7 @@ SDK 0.4.0。PASS/FAIL 仅描述实际执行的项目，SKIP 与 NOT RUN 均不�
 
 | 项目 | 当前状态与边界 |
 |---|---|
+| GRAE ONNX→TensorRT 构建工具 | NOT RUN：已增加两个 ONNX 的契约检查、trtexec 构建、动态 Profile、FP32/LINEAR IO 及构建记录；本次仅静态检查，未构建 Engine、运行测试或推理 |
 | GRAEKF 与组合链路 | NOT RUN：KF 源码改编、预测/关联/校正闭环、事务与历史、五套入口及构建组件；尚未编译、测试或验证平滑效果、性能和真实 Engine |
 | 原始 Recording 检测与联合跟踪入口 | NOT RUN：已修改输入索引、PCD 直读、真实 Header、帧选择及结果输出；未构建或执行测试 |
 | 检测/跟踪可视化与 MP4 | NOT RUN：保存结果读取及视频流程已更新，未绘图或编码 |
