@@ -1,0 +1,103 @@
+# grae_kf 完整单文件配置样例（schema 2）。
+# 资产不随仓库交付。复制为应用 config.yaml，提供匹配模型并核对坐标、类别与标定。
+# assets/ 路径相对本文件所在目录；组合中的所有子模块也以整份文件为基准。
+# 模型端口/训练几何是契约；运行阈值与跟踪/KF/预测参数可按应用需要调整。
+# 配置说明与样例索引见 docs/CONFIGURATION.md；本样例不代表精度或性能验收。
+
+schema_version: 2
+kind: grae_kf
+# GRAE 与 GRAEKF 共享固定模型契约和两个 Engine，不共享跟踪状态。
+model:
+  # 相对整份 YAML 所在目录解析；Engine 必须匹配目标 GPU/TensorRT。
+  spatial_engine: assets/grae_spatial.engine
+  temporal_engine: assets/grae_temporal.engine
+  # 恰好一个动态 Profile，MIN/OPT/MAX 必须匹配实际 Engine。
+  # N 为检测数、M 为内部历史轨迹数；N=0 跳过网络，M=0 只执行 Spatial。
+  profiles:
+    N:
+      min: 1
+      opt: 64
+      max: 128
+    M:
+      min: 1
+      opt: 48
+      max: 256
+  feature_dimension: 128
+  # 固定七类顺序与 feature_dimension=128，不能通过改配置扩展网络类别。
+  classes: [car, pedestrian, bicycle, bus, motorcycle, trailer, truck]
+# 必须与输入检测结果的 ID/名称表完全一致；不可混用两种检测器的类别表。
+object_classes:
+  - id: 0
+    name: vehicle.electric_two_wheeler.unridden
+  - id: 1
+    name: human.pedestrian
+  - id: 2
+    name: vehicle.electric_two_wheeler.ridden
+  - id: 3
+    name: vehicle.bicycle.unridden
+  - id: 4
+    name: vehicle.general
+  - id: 5
+    name: vehicle.sightseeing
+  - id: 6
+    name: vehicle.bicycle.ridden
+  - id: 7
+    name: vehicle.tricycle.unridden
+  - id: 8
+    name: vehicle.tricycle.ridden
+# 明确的业务名称→GRAE 模型类别；每个业务名恰好一次，null 为排除。
+# 此映射仅示范当前业务定义，换类别表时需逐项确认；输出保留业务 ID。
+class_mapping:
+  vehicle.electric_two_wheeler.unridden: null
+  human.pedestrian: pedestrian
+  vehicle.electric_two_wheeler.ridden: null
+  vehicle.bicycle.unridden: null
+  vehicle.general: car
+  vehicle.sightseeing: null
+  vehicle.bicycle.ridden: null
+  vehicle.tricycle.unridden: null
+  vehicle.tricycle.ridden: null
+# 仅控制对外完整历史快照，窗口 [t-duration,t)，不改变关联或内部轨迹寿命。
+history:
+  # 单位秒；0 关闭历史。每帧快照属于其自身 Ego，叠加前须按位姿变换。
+  duration_sec: 6.0
+association:
+  # 检测 score 严格大于此值才进入高分优先关联。
+  high_score_threshold: 0.24
+  # 高分/低分关联的代价上限 [0,1]，越大越宽松。
+  high_score_cost_limit: 0.9
+  low_score_cost_limit: 0.8
+  # 网络关联权重 [0,1]；距离项的权重为 1-weight。
+  neural_affinity_weight: 0.5
+  # 距离项 exp(-distance/scale) 的尺度，米，必须为正。
+  distance_scale_m: 1.0
+lifecycle:
+  # 未匹配检测 score 严格大于此值才新建轨迹。
+  new_track_score_threshold: 0.12
+  # 最多保留 11 次连续漏检，第 12 次删除；按帧计数。
+  max_missed_frames: 11
+  # 有效检测非空时，允许输出连续漏检的前几帧预测；不同于未来 CV 轨迹。
+  prediction_output_frames: 1
+  # 漏检预测的输出分数乘数；不改变内部原始分数。
+  predicted_score_scale: 0.1
+# XY 恒速 KF，使用真实 dt；以下均为标准差，内部平方构造协方差。
+# 位置观测噪声增大通常更平滑但更滞后；过程噪声增大通常更快跟随机动。
+# 这些是示例起始值，效果须在实际序列验证；不附加速度平滑或强制归零。
+kalman:
+  # 过程加速度噪声，m/s²。
+  acceleration_std_mps2: 2.0
+  # 检测中心位置观测噪声，m。
+  position_measurement_std_m: 0.3
+  # 原始检测物理速度观测噪声，m/s；开启检测速度观测时生效。
+  velocity_measurement_std_mps: 1.0
+  # 新轨迹初始位置不确定性，m。
+  initial_position_std_m: 0.3
+  # 未知速度时的初始速度不确定性，m/s。
+  initial_velocity_std_mps: 5.0
+  # false 仅用位置观测；新轨迹速度未知，第二次匹配校正后才发布速度。
+  use_detection_velocity: false
+runtime:
+  # 进程可见 CUDA 设备序号；组合时与 detector.runtime.device_id 相同。
+  device_id: 0
+  # 检测 Header、FrameContext 与输出使用相同 Ego 标识；每帧须提供有效位姿。
+  ego_frame_id: ego

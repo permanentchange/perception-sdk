@@ -53,7 +53,7 @@ BF_MODEL="$BF_OUT/fp16"
 
 ## 3. Runtime 配置和输入
 
-复制 [配置模板](../models/bevfusion_det/config.example.yaml) 并填写 runtime 中的真实标定和预处理；deploy.py 从源 export 生成 model 模块，输出完整 config.yaml。schema_version: 2、kind: bevfusion_det；model 包含图、model_spec、类别和槽位，下面的字段位于 runtime。
+已有匹配资产时，参考 [完整五相机鱼眼样例](../models/bevfusion_det/config.example.yaml)，更新资产路径并核对实际标定、预处理与坐标。构建其他模型时，复制 [通用部署模板](../models/bevfusion_det/config.template.yaml) 并填写 runtime 中的真实标定和预处理；deploy.py 从源 export 生成 model 模块，输出完整 config.yaml。schema_version: 2、kind: bevfusion_det；model 包含图、model_spec、类别和槽位，下面的字段位于 runtime。
 
 | 字段 | 约束 |
 |---|---|

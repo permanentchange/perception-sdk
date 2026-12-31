@@ -15,6 +15,8 @@ Runtime 核对实际 TensorRT Engine 的唯一 optimization profile、名称/方
 
 配置只使用一份 [部署 YAML](../models/grae_3dmot/config.example.yaml)：顶层 `schema_version: 2`、`kind: grae_3dmot`；`model` 内声明 Spatial/Temporal Engine、N/M Profile、feature_dimension=128 和固定类别顺序 `car, pedestrian, bicycle, bus, motorcycle, trailer, truck`；runtime 声明 device_id/ego_frame_id，同文件另含 object_classes、可选 class_mapping 及算法参数。旧 model_config 引用格式不支持。
 
+默认样例的输入类别表及映射对应 CenterPoint 五类业务输出；BEVFusion 九类输出使用 [对应样例](../models/grae_3dmot/config.bevfusion_det.example.yaml)。两份配置使用相同网络类别契约，输入业务类别表不同。更换检测器时需同时核对 object_classes 与 class_mapping。
+
 Engine 路径相对当前 YAML 解析；CenterPoint 和 BEVFusion 的跟踪配置可以引用同一组 Engine。N/M 支持 min=1、1≤opt≤max、N≤128、M≤256，声明必须匹配实际 Engine；超限拒绝，不截断检测或删除额外历史。模型类别、维度及特征构造是固定契约，不能通过修改配置适配其他网络。
 
 C++ 使用 `GRAETrackerConfig::model`（GRAEModelConfig），成员为 spatial_engine_path、temporal_engine_path、n/m（GRAEOptimizationProfile 的 min/opt/max）、feature_dimension 和 classes；直接构造的相对路径按进程工作目录解析。配置创建后不可热更新，修改需要重建实例。

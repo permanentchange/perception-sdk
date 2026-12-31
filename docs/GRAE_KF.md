@@ -26,6 +26,8 @@ KF、协方差、ID、Feature、生命周期、时间和历史一并提交。可
 
 使用 [配置模板](../models/grae_kf/config.example.yaml)：`schema_version: 2`、`kind: grae_kf`，内嵌 model，并包含设备、Ego、业务类别、class_mapping、history、association 和 lifecycle。GRAE 与 GRAEKF 配置的 kind 不可混用。模型维度、类别顺序及 N/M Profile 必须匹配原 Engine，不需要因本次改动重新转换模型。
 
+默认样例对应 CenterPoint 五类业务输出；BEVFusion 九类输出使用 [对应样例](../models/grae_kf/config.bevfusion_det.example.yaml)。切换输入类别表时须确认映射，不能只修改 kind 或 Engine 路径。完整组合样例见 [配置索引](CONFIGURATION.md#完整样例)。
+
 新增的 kalman 分组全部可省略，默认：
 
 ```yaml

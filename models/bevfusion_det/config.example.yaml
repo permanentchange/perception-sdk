@@ -1,63 +1,353 @@
-# Complete BEVFusionDet config TEMPLATE. deploy.py fills model from the source export.
-# Supply confirmed runtime calibration/preprocessing before building. Empty cameras are not runnable.
+# bevfusion_det 完整单文件配置样例（schema 2）。
+# 资产不随仓库交付。复制为应用 config.yaml，提供匹配模型并核对坐标、类别与标定。
+# assets/ 路径相对本文件所在目录；组合中的所有子模块也以整份文件为基准。
+# 模型端口/训练几何是契约；运行阈值与跟踪/KF/预测参数可按应用需要调整。
+# 配置说明与样例索引见 docs/CONFIGURATION.md；本样例不代表精度或性能验收。
+
 schema_version: 2
 kind: bevfusion_det
-model: {}
+# 固定五相机、九类别模型的完整契约；不适用于任意同名 BEVFusion 导出。
+model:
+  deployment_format_version: 2
+  # 模型几何、采样轴和解码语义须与 Engine/ONNX 一致，不能作为普通调参项。
+  model_spec:
+    point_cloud_range: [-8.0, -8.0, -1.0, 16.0, 8.0, 3.0]
+    voxel_size: [0.05, 0.05, 0.1]
+    grid_size: [480, 320, 40]
+    # 每体素最大点数；max_voxels 为模型体素容量描述，point_features=5。
+    max_points: 10
+    max_voxels: [120000, 160000]
+    point_features: 5
+    sparse_shape: [41, 320, 480]
+    num_views: 5
+    # 模型图像输入 [height,width]；每路 runtime.cameras 的 preprocessing.resize 必须与此一致。
+    image_size: [224, 384]
+    feature_size: [28, 48]
+    camera_channels: 80
+    dbound: [1.0, 30.0, 0.5]
+    pool_bounds:
+      - [-8.0, 16.0, 0.2]
+      - [-8.0, 8.0, 0.2]
+      - [-1.0, 3.0, 4.0]
+    classes: [vehicle.electric_two_wheeler.unridden, human.pedestrian, vehicle.electric_two_wheeler.ridden, vehicle.bicycle.unridden,
+      vehicle.general, vehicle.sightseeing, vehicle.bicycle.ridden, vehicle.tricycle.unridden, vehicle.tricycle.ridden]
+    num_classes: 9
+    num_queries: 200
+    hidden_channels: 128
+    nms_kernel_size: 3
+    bev_shape: [40, 60]
+    lidar_channels: 256
+    post_center_range: [-10.0, -10.0, -1.0, 18.0, 10.0, 3.0]
+    pc_range: [-8.0, -8.0]
+    out_size_factor: 8
+    # 模型解码门槛；最终对外过滤由 runtime.score_threshold 控制。
+    score_threshold: 0.0
+    # 导出时确认的 Float32 采样轴；保留精度和顺序，不能用近似等差值替换。
+    frustum_axes:
+      x: [0.0, 8.14893627166748, 16.29787254333496, 24.446807861328125, 32.59574508666992, 40.74468231201172, 48.89361572265625,
+        57.04255294799805, 65.19149017333984, 73.34042358398438, 81.48936462402344, 89.63829803466797, 97.7872314453125,
+        105.93617248535156, 114.0851058959961, 122.23403930664062, 130.3829803466797, 138.53192138671875, 146.68084716796875,
+        154.8297882080078, 162.97872924804688, 171.12765502929688, 179.27659606933594, 187.425537109375, 195.574462890625,
+        203.72340393066406, 211.87232971191406, 220.02127075195312, 228.1702117919922, 236.31915283203125, 244.46807861328125,
+        252.6170196533203, 260.7659606933594, 268.9148864746094, 277.0638427734375, 285.2127685546875, 293.3616943359375,
+        301.5106506347656, 309.6595764160156, 317.8085021972656, 325.95745849609375, 334.10638427734375, 342.2553405761719,
+        350.4042663574219, 358.5531921386719, 366.7021484375, 374.85107421875, 383.0]
+      y: [0.0, 8.259259223937988, 16.518518447875977, 24.77777862548828, 33.03703689575195, 41.296295166015625,
+        49.55555725097656, 57.814815521240234, 66.0740737915039, 74.33333587646484, 82.59259033203125, 90.85185241699219,
+        99.11111450195312, 107.37036895751953, 115.62963104248047, 123.88888549804688, 132.1481475830078, 140.40740966796875,
+        148.6666717529297, 156.92593383789062, 165.1851806640625, 173.44444274902344, 181.70370483398438, 189.9629669189453,
+        198.22222900390625, 206.48147583007812, 214.74073791503906, 223.0]
+      depth: [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0, 10.5,
+        11.0, 11.5, 12.0, 12.5, 13.0, 13.5, 14.0, 14.5, 15.0, 15.5, 16.0, 16.5, 17.0, 17.5, 18.0, 18.5, 19.0, 19.5,
+        20.0, 20.5, 21.0, 21.5, 22.0, 22.5, 23.0, 23.5, 24.0, 24.5, 25.0, 25.5, 26.0, 26.5, 27.0, 27.5, 28.0, 28.5,
+        29.0, 29.5]
+    sparse_dense_shape: [1, 128, 2, 40, 60]
+    camera_slots: [CAM_BACK, CAM_FRONT, CAM_FRONT_EXT, CAM_LEFT, CAM_RIGHT]
+  # 模型类别索引与业务名称；本样例使用九类原始输出，不合并类别。
+  classes:
+    - id: 0
+      name: vehicle.electric_two_wheeler.unridden
+    - id: 1
+      name: human.pedestrian
+    - id: 2
+      name: vehicle.electric_two_wheeler.ridden
+    - id: 3
+      name: vehicle.bicycle.unridden
+    - id: 4
+      name: vehicle.general
+    - id: 5
+      name: vehicle.sightseeing
+    - id: 6
+      name: vehicle.bicycle.ridden
+    - id: 7
+      name: vehicle.tricycle.unridden
+    - id: 8
+      name: vehicle.tricycle.ridden
+  cameras:
+    slots: [CAM_BACK, CAM_FRONT, CAM_FRONT_EXT, CAM_LEFT, CAM_RIGHT]
+  # 各图的资产路径、数据类型和张量形状；三个 TensorRT Engine 与一个稀疏 ONNX。
+  # 路径以本 YAML 所在目录为基准，组合子模块沿用同一基准。
+  graphs:
+    camera:
+      file: assets/camera.engine
+      format: tensorrt
+      inputs:
+        images:
+          dtype: float32
+          shape: [5, 3, 224, 384]
+        sparse_depth:
+          dtype: float32
+          shape: [5, 1, 224, 384]
+        camera_mask:
+          dtype: float32
+          shape: [5]
+      outputs:
+        camera_features:
+          dtype: float32
+          shape: [5, 80, 28, 48]
+        depth_probabilities:
+          dtype: float32
+          shape: [5, 58, 28, 48]
+    bev_features:
+      file: assets/bev_features.engine
+      format: tensorrt
+      inputs:
+        camera_bev:
+          dtype: float32
+          shape: [1, 80, 80, 120]
+        lidar_bev:
+          dtype: float32
+          shape: [1, 256, 40, 60]
+      outputs:
+        features:
+          dtype: float32
+          shape: [1, 128, 40, 60]
+        local_scores:
+          dtype: float32
+          shape: [1, 9, 40, 60]
+        dense_logits:
+          dtype: float32
+          shape: [1, 9, 40, 60]
+    query_decoder:
+      file: assets/query_decoder.engine
+      format: tensorrt
+      inputs:
+        features:
+          dtype: float32
+          shape: [1, 128, 40, 60]
+        local_scores:
+          dtype: float32
+          shape: [1, 9, 40, 60]
+        query_ids:
+          dtype: int64
+          shape: [1, 200]
+      outputs:
+        heatmap:
+          dtype: float32
+          shape: [1, 9, 200]
+        center:
+          dtype: float32
+          shape: [1, 2, 200]
+        height:
+          dtype: float32
+          shape: [1, 1, 200]
+        dim:
+          dtype: float32
+          shape: [1, 3, 200]
+        rot:
+          dtype: float32
+          shape: [1, 2, 200]
+        vel:
+          dtype: float32
+          shape: [1, 2, 200]
+        score:
+          dtype: float32
+          shape: [1, 9, 200]
+    lidar_sparse:
+      file: assets/lidar_sparse.onnx
+      format: libspconv
+  # Query Decoder 输入到 BEV Features 输出的显式端口连接。
+  query_inputs:
+    features: features
+    local_scores: local_scores
+# 以下标定属于这一具体五相机布局；新设备/分辨率必须换成实测值。
 runtime:
-  device_id: 0                  # Process-visible CUDA device (after CUDA_VISIBLE_DEVICES).
-  score_threshold: 0.3          # Final output confidence [0,1]; 0 disables only this filter.
-
-  # Input points are already in point_cloud_frame_id, in metres; output boxes are in Ego FLU.
-  # Names identify coordinates; changing them does not transform XYZ. Input axes/origin
-  # must match training. p_ego = T_ego_from_point_cloud * p_point_cloud.
-  # This example assumes the local Recording's points already use the Ego axes/origin.
-  # For actual LiDAR-frame points set point_cloud_frame_id: lidar and the measured transform.
-  # Applications may use other names, e.g. vehicle for their Ego frame.
+  # 进程可见 CUDA 设备序号；受 CUDA_VISIBLE_DEVICES 影响。
+  device_id: 0
+  # 点云 XYZ 已在模型要求的 Ego FLU 中，故与 ego_frame_id 相同且外参为单位变换。
+  # T_ego_from_point_cloud 参与相机几何及输出变换，不会预先变换模型输入 XYZ。
   point_cloud_frame_id: ego
   ego_frame_id: ego
-  T_ego_from_point_cloud: [0, 0, 0, 1, 0, 0, 0] # [tx,ty,tz,qw,qx,qy,qz]; preserves upright Z.
-  max_time_delta_ns: 0          # Nonnegative int64; each sensor vs Context time, in ns.
-  disabled_camera_ids: []       # Optional model-declared slot IDs; at least one camera enabled.
-
-  # All enabled slots need one entry; IDs match model module (list order irrelevant).
-  # Supply real source and training-facing calibration/normalization.
-  cameras: []
-  # - id: CAM_FRONT_EXT
-  #   T_ego_from_camera: [tx, ty, tz, qw, qx, qy, qz]
-  #   source:
-  #     model: opencv_fisheye  # Or pinhole: already rectified, omit distortion and undistort.
-  #     width: 960            # Actual RGB8 input dimensions.
-  #     height: 768
-  #     intrinsic: [fx, fy, cx, cy]
-  #     distortion: [k1, k2, k3, k4]
-  #   preprocessing:
-  #     undistort:            # Required for opencv_fisheye; logical canvas only.
-  #       width: 1920
-  #       height: 1536
-  #       intrinsic: [fx_new, fy_new, cx_new, cy_new] # Training K'; prefer for existing models.
-  #       # Alternative: remove intrinsic and specify balance, optional fov_scale.
-  #       # balance: 0.0     # [0,1], trades narrower view for fewer invalid pixels.
-  #       # fov_scale: 1.0   # Positive, >1 widens view.
-  #       border_rgb: [0, 0, 0]
-  #     crop:                # Optional, logical rectified coordinates; omitted = full canvas.
-  #       left: 0
-  #       top: 0
-  #       width: 1920
-  #       height: 1120
-  #     resize:
-  #       width: 384          # Must equal Engine input dimensions.
-  #       height: 224
-  #       interpolation: bilinear
-  #       antialias: true     # Adaptive footprint sampling, one fused GPU kernel.
-  #     normalize:
-  #       mean: [mean_r, mean_g, mean_b] # RGB8 units [0,255].
-  #       std: [std_r, std_g, std_b]     # Positive; match training.
-  #
-  # Native reference calibration (pinhole only): omit T_ego_from_camera and
-  # source.intrinsic, provide native_calibration.cam2img/cam2lidar/lidar2img,
-  # each a row-major homogeneous Float32 4x4 matrix; still configure preprocessing.
-  #
-  # Optional diagnostics. Relative paths resolve against this YAML. New infer_N
-  # directory per call reaching network execution; do not reuse occupied directories.
-  # Emits intermediate arrays and run metadata; disable for performance measurements.
-  # diagnostic_directory: diagnostics
+  # 变换数组均为 [tx,ty,tz,qw,qx,qy,qz]，米/单位四元数；T_target_from_source。
+  T_ego_from_point_cloud: [0, 0, 0, 1, 0, 0, 0]
+  # 各传感器相对 Context 的最大时间差，纳秒；0 表示要求相同时间戳。
+  max_time_delta_ns: 0
+  # 禁用的模型槽；Recording benchmark 要求所有模型相机启用。
+  disabled_camera_ids: []
+  # 最终对外置信度门槛 [0,1]；benchmark --score-threshold 可临时覆盖。
+  score_threshold: 0.3
+  # CAM_* 为模型槽 ID；外参从相机 optical（X右/Y下/Z前）到 Ego FLU。
+  # source 描述原始鱼眼图，undistort 是逻辑矫正画布，随后 crop/resize/normalize。
+  # 此处展示 source 分辨率、K'=K 的规则；须确认与实际数据及训练预处理一致。
+  cameras:
+    - id: CAM_BACK
+      T_ego_from_camera: [-0.5490848703504251, -0.0877401800032944, 1.6252902423526483, 0.28002603336735615, -0.6366651706068839,
+        -0.6577352772905226, 0.28918365475975866]
+      # 原始输入尺寸与 OpenCV fisheye 内参 [fx,fy,cx,cy]、畸变 [k1,k2,k3,k4]。
+      source:
+        model: opencv_fisheye
+        width: 640
+        height: 360
+        intrinsic: [174.59386685666666, 173.15254922333332, 319.7615108933333, 183.30406830333334]
+        distortion: [0.09493987, -0.01803719, -0.00167727, 4.72e-06]
+      # 顺序为矫正→裁剪→缩放→归一化；RGB mean/std 使用 0..255 单位。
+      preprocessing:
+        undistort:
+          width: 640
+          height: 360
+          intrinsic: [174.59386685666666, 173.15254922333332, 319.7615108933333, 183.30406830333334]
+          border_rgb: [0, 0, 0]
+        crop:
+          left: 32
+          top: 12
+          width: 576
+          height: 336
+        resize:
+          width: 384
+          height: 224
+          interpolation: bilinear
+          antialias: true
+        normalize:
+          mean: [123.675, 116.28, 103.53]
+          std: [58.395, 57.12, 57.375]
+    - id: CAM_FRONT
+      T_ego_from_camera: [1.4816400251459885, -0.006528678070698032, 1.5033403577272686, 0.25419584652842164, -0.6655768530548061,
+        0.6421421112110863, -0.28292301655172775]
+      # 原始输入尺寸与 OpenCV fisheye 内参 [fx,fy,cx,cy]、畸变 [k1,k2,k3,k4]。
+      source:
+        model: opencv_fisheye
+        width: 640
+        height: 360
+        intrinsic: [174.23521611333334, 172.77770007666666, 326.6052288533333, 183.5593516]
+        distortion: [0.09874519, -0.01484616, -0.00466396, 0.0008377]
+      # 顺序为矫正→裁剪→缩放→归一化；RGB mean/std 使用 0..255 单位。
+      preprocessing:
+        undistort:
+          width: 640
+          height: 360
+          intrinsic: [174.23521611333334, 172.77770007666666, 326.6052288533333, 183.5593516]
+          border_rgb: [0, 0, 0]
+        crop:
+          left: 32
+          top: 12
+          width: 576
+          height: 336
+        resize:
+          width: 384
+          height: 224
+          interpolation: bilinear
+          antialias: true
+        normalize:
+          mean: [123.675, 116.28, 103.53]
+          std: [58.395, 57.12, 57.375]
+    - id: CAM_FRONT_EXT
+      T_ego_from_camera: [1.4884082015214277, 0.019801132781387183, 1.4801313316508506, 0.39445724992305464, -0.5770239458071067,
+        0.5730284363455331, -0.42788462824426343]
+      # 原始输入尺寸与 OpenCV fisheye 内参 [fx,fy,cx,cy]、畸变 [k1,k2,k3,k4]。
+      source:
+        model: opencv_fisheye
+        width: 960
+        height: 768
+        intrinsic: [510.29958286, 506.24438022, 478.08222699, 390.93581324]
+        distortion: [-0.07477687, 0.01058999, -0.02270961, 0.00734029]
+      # 顺序为矫正→裁剪→缩放→归一化；RGB mean/std 使用 0..255 单位。
+      preprocessing:
+        undistort:
+          width: 960
+          height: 768
+          intrinsic: [510.29958286, 506.24438022, 478.08222699, 390.93581324]
+          border_rgb: [0, 0, 0]
+        crop:
+          left: 0
+          top: 0
+          width: 960
+          height: 560
+        resize:
+          width: 384
+          height: 224
+          interpolation: bilinear
+          antialias: true
+        normalize:
+          mean: [123.675, 116.28, 103.53]
+          std: [58.395, 57.12, 57.375]
+    - id: CAM_LEFT
+      T_ego_from_camera: [0.7257327230026532, 0.8639288133826208, 1.6837595306855098, 0.3612584164507706, -0.9284430396082879,
+        0.04329506053041921, 0.07490938846414434]
+      # 原始输入尺寸与 OpenCV fisheye 内参 [fx,fy,cx,cy]、畸变 [k1,k2,k3,k4]。
+      source:
+        model: opencv_fisheye
+        width: 640
+        height: 360
+        intrinsic: [172.52789215666667, 171.20859568333333, 320.31855509999997, 180.94302702]
+        distortion: [0.10139787, -0.02497593, 0.00082694, -0.00010939]
+      # 顺序为矫正→裁剪→缩放→归一化；RGB mean/std 使用 0..255 单位。
+      preprocessing:
+        undistort:
+          width: 640
+          height: 360
+          intrinsic: [172.52789215666667, 171.20859568333333, 320.31855509999997, 180.94302702]
+          border_rgb: [0, 0, 0]
+        crop:
+          left: 32
+          top: 12
+          width: 576
+          height: 336
+        resize:
+          width: 384
+          height: 224
+          interpolation: bilinear
+          antialias: true
+        normalize:
+          mean: [123.675, 116.28, 103.53]
+          std: [58.395, 57.12, 57.375]
+    - id: CAM_RIGHT
+      T_ego_from_camera: [0.6043992085941425, -0.750495932847474, 1.6720689775464532, 0.03217886792272701, 0.01873243240643685,
+        -0.9259224870821761, 0.3758738676084141]
+      # 原始输入尺寸与 OpenCV fisheye 内参 [fx,fy,cx,cy]、畸变 [k1,k2,k3,k4]。
+      source:
+        model: opencv_fisheye
+        width: 640
+        height: 360
+        intrinsic: [175.46810733666666, 174.3481877433333, 319.2322813233333, 183.08219648]
+        distortion: [0.08312177, 0.00255294, -0.0186778, 0.00443242]
+      # 顺序为矫正→裁剪→缩放→归一化；RGB mean/std 使用 0..255 单位。
+      preprocessing:
+        undistort:
+          width: 640
+          height: 360
+          intrinsic: [175.46810733666666, 174.3481877433333, 319.2322813233333, 183.08219648]
+          border_rgb: [0, 0, 0]
+        crop:
+          left: 32
+          top: 12
+          width: 576
+          height: 336
+        resize:
+          width: 384
+          height: 224
+          interpolation: bilinear
+          antialias: true
+        normalize:
+          mean: [123.675, 116.28, 103.53]
+          std: [58.395, 57.12, 57.375]
+# 仅 Python Recording 输入工具消费，SDK 不读取此模块。
+tools:
+  recording:
+    # 模型槽 ID→Recording 的 samples/ 相机目录名；与相机标定不是同一概念。
+    # 目录/传感器关系有歧义时另补内嵌 sensor_map: {目录名: 实际 sensor token}。
+    slot_map:
+      CAM_BACK: CAM_BACK
+      CAM_FRONT: CAM_FRONT
+      CAM_FRONT_EXT: CAM_FRONT_EXT
+      CAM_LEFT: CAM_LEFT
+      CAM_RIGHT: CAM_RIGHT

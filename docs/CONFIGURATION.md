@@ -13,7 +13,7 @@
 | centerpoint_grae / bevfusion_det_grae 及各自 _kf 变体 | detector、tracker |
 | 上述四种组合的 _cv_predictor 变体 | detector、tracker、predictor |
 
-每个组合子模块都是同一算法的完整 schema-2 配置，包含自己的 schema_version/kind。例如 centerpoint_grae_kf_cv_predictor 的 detector.kind 为 centerpoint_voxel、tracker.kind 为 grae_kf、predictor.kind 为 cv_predictor。模板位于 `models/<kind>/config.example.yaml`；CenterPoint 组合目录前缀为 centerpoint。BEVFusion 模板中的空 model 由部署工具填写，空相机标定必须由使用方补齐，不能直接推理。
+每个组合子模块都是同一算法的完整 schema-2 配置，包含自己的 schema_version/kind。例如 centerpoint_grae_kf_cv_predictor 的 detector.kind 为 centerpoint_voxel、tracker.kind 为 grae_kf、predictor.kind 为 cv_predictor。完整样例位于 `models/<kind>/config.example.yaml`；CenterPoint 组合目录前缀为 centerpoint。每份样例独立包含全部配置，不依赖其他样例。
 
 独立 Tracker 必填实际输入类别表 object_classes；组合中可省略，由检测器绑定实际类别。class_mapping 仍由使用方明确确认。detector/tracker 的 runtime.device_id、runtime.ego_frame_id 必须相同，不做隐式继承。历史默认 6 秒；CV 的 prediction.horizon_sec 默认 6、prediction.rate_hz 默认 10。
 
@@ -22,6 +22,32 @@ CenterPoint 的设备/坐标与容量、Top-K 参数都在 runtime；最终阈�
 相对资产路径以完整配置文件的目录解析，嵌套模块不会改变基准目录。直接构造 C++ 配置时，相对资产路径以进程工作目录解析。修改参数后重建实例；模型训练几何和端口不能按普通调参字段随意修改。
 
 可选 tools.recording.slot_map 和 tools.recording.sensor_map 为内嵌映射，分别描述模型相机槽→Recording 目录、目录→sensor token。组合放在顶层 tools 中。SDK 不消费工具模块；Python 负责数据集索引，SDK 不依赖 Python。
+
+## 完整样例
+
+| 算法 | 配置样例 |
+|---|---|
+| CenterPointVoxel | [config.example.yaml](../models/centerpoint_voxel/config.example.yaml) |
+| BEVFusionDet | [config.example.yaml](../models/bevfusion_det/config.example.yaml) |
+| GRAE-3DMOT | [CenterPoint 类别表](../models/grae_3dmot/config.example.yaml)、[BEVFusion 类别表](../models/grae_3dmot/config.bevfusion_det.example.yaml) |
+| GRAEKF | [CenterPoint 类别表](../models/grae_kf/config.example.yaml)、[BEVFusion 类别表](../models/grae_kf/config.bevfusion_det.example.yaml) |
+| CVPredictor | [config.example.yaml](../models/cv_predictor/config.example.yaml) |
+| CenterPoint + GRAE | [config.example.yaml](../models/centerpoint_grae/config.example.yaml) |
+| CenterPoint + GRAE + CV | [config.example.yaml](../models/centerpoint_grae_cv_predictor/config.example.yaml) |
+| CenterPoint + GRAEKF | [config.example.yaml](../models/centerpoint_grae_kf/config.example.yaml) |
+| CenterPoint + GRAEKF + CV | [config.example.yaml](../models/centerpoint_grae_kf_cv_predictor/config.example.yaml) |
+| BEVFusionDet + GRAE | [config.example.yaml](../models/bevfusion_det_grae/config.example.yaml) |
+| BEVFusionDet + GRAE + CV | [config.example.yaml](../models/bevfusion_det_grae_cv_predictor/config.example.yaml) |
+| BEVFusionDet + GRAEKF | [config.example.yaml](../models/bevfusion_det_grae_kf/config.example.yaml) |
+| BEVFusionDet + GRAEKF + CV | [config.example.yaml](../models/bevfusion_det_grae_kf_cv_predictor/config.example.yaml) |
+
+复制所需样例为应用目录中的 `config.yaml`，再提供匹配的模型资产。样例使用相对的 `assets/...` 路径，也可改为应用自己的路径；不会下载或复制资产。Engine 必须与目标 GPU、TensorRT 和导出契约匹配。
+
+CenterPoint 样例使用五个业务类别 `bi/ped/tri/car/sight`；BEVFusion 样例保留模型九类。独立跟踪器有两种类别表版本，组合中的 class_mapping 则已按各自检测器填写，仍需应用确认业务语义。所有 Tracker 输出历史为 6 秒；带 CV 的组合预测未来 6 秒、10 Hz。KF 噪声为调参起始值，不代表已验证的最优效果。
+
+BEVFusion 完整样例包含具体五相机鱼眼标定，输入点云假定已处于模型要求的 Ego 坐标。更换设备或数据时，应核对点云坐标、相机外参、原始图像尺寸/内参/畸变、矫正及训练预处理、时间容差和 Recording 槽映射；不能把样例数值当作通用标定。
+
+构建其他 BEVFusion 导出时，可使用 [通用部署模板](../models/bevfusion_det/config.template.yaml)：填写实测 runtime 标定/预处理，保持 model 为空，由 deploy.py 从源导出生成模型契约。该模板不能直接用于推理；[SA9 标定模板](../models/bevfusion_det/config.sa9.example.yaml) 也需要匹配的模型契约。完整样例与这些待补齐模板的用途不同。
 
 ## SDK 和工具
 

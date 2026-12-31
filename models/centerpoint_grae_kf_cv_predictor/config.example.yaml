@@ -1,191 +1,125 @@
-# Single-file composite TEMPLATE; supply matching assets/calibration.
-# Tracker classes are bound from the detector. Confirm class_mapping for business labels.
+# centerpoint_grae_kf_cv_predictor 完整单文件配置样例（schema 2）。
+# 资产不随仓库交付。复制为应用 config.yaml，提供匹配模型并核对坐标、类别与标定。
+# assets/ 路径相对本文件所在目录；组合中的所有子模块也以整份文件为基准。
+# 模型端口/训练几何是契约；运行阈值与跟踪/KF/预测参数可按应用需要调整。
+# 配置说明与样例索引见 docs/CONFIGURATION.md；本样例不代表精度或性能验收。
+
 schema_version: 2
 kind: centerpoint_grae_kf_cv_predictor
+# 检测器完整配置；此处模型、资产、坐标约定与独立检测样例一致。
 detector:
   schema_version: 2
   kind: centerpoint_voxel
+  # 固定模型契约：必须与导出的 SparseEncoder ONNX 和 Head Engine 同时匹配。
   model:
+    # 相对整份 YAML 所在目录解析；SparseEncoder 使用 libspconv FP16。
     sparse_onnx: assets/centerpoint.scn.onnx
+    # Head TensorRT Engine；需匹配目标 GPU/TensorRT，仓库不包含模型资产。
     head_engine: assets/rpn_centerhead.engine
+    # 精确的 Engine 输入名；动态输入可另设 head_input_shape 为实际正整数维度。
     head_input: input
+    # 模型要求的字段顺序；XYZ 为 Float32、单位米。
+    # 缺少非 XYZ 字段仅在模型约定允许并显式配置 default 时才能补值。
     features:
-    - name: x
-    - name: y
-    - name: z
-    - name: intensity
-    - name: has_intensity
-    range:
-    - -8
-    - -8
-    - -1
-    - 16
-    - 8
-    - 3
-    post_range:
-    - -10
-    - -10
-    - -1
-    - 18
-    - 10
-    - 3
-    voxel_size:
-    - 0.05
-    - 0.05
-    - 0.1
-    sparse_shape:
-    - 41
-    - 320
-    - 480
-    model_to_ego:
-    - 0
-    - 0
-    - 0
-    - 0
+      - name: x
+      - name: y
+      - name: z
+      - name: intensity
+      - name: has_intensity
+    # 模型坐标中的 [xmin,ymin,zmin,xmax,ymax,zmax]，单位米，上界不含。
+    range: [-8.0, -8.0, -1.0, 16.0, 8.0, 3.0]
+    # 解码后几何中心的接受范围，包含边界，单位米。
+    post_range: [-10.0, -10.0, -1.0, 18.0, 10.0, 3.0]
+    # 体素尺寸 [x,y,z]，单位米；sparse_shape 顺序为 [z,y,x]。
+    voxel_size: [0.05, 0.05, 0.1]
+    sparse_shape: [41, 320, 480]
+    # [tx,ty,tz,yaw]，米/弧度；此样例假定模型坐标与 Ego 完全重合。
+    model_to_ego: [0, 0, 0, 0]
+    # Head 相对 XY 体素网格的下采样倍数；log_dimensions 决定尺寸是否 exp 解码。
     stride: 8
     log_dimensions: true
     has_velocity: true
+    # 虽然有速度张量，此模型的物理速度语义未确认，因此不向下游提供检测速度。
     velocity_semantics: unavailable
-    model_labels:
-    - vehicle.electric_two_wheeler.unridden
-    - human.pedestrian
-    - vehicle.electric_two_wheeler.ridden
-    - vehicle.bicycle.unridden
-    - vehicle.general
-    - vehicle.sightseeing
-    - vehicle.bicycle.ridden
-    - vehicle.tricycle.unridden
-    - vehicle.tricycle.ridden
+    # 固定模型类别顺序；tasks.labels、NMS 与 class_thresholds 都使用其索引。
+    model_labels: [vehicle.electric_two_wheeler.unridden, human.pedestrian, vehicle.electric_two_wheeler.ridden,
+      vehicle.bicycle.unridden, vehicle.general, vehicle.sightseeing, vehicle.bicycle.ridden, vehicle.tricycle.unridden,
+      vehicle.tricycle.ridden]
+    # 对外业务类别表；ID 不要求等于模型索引。
     public_classes:
-    - id: 0
-      name: bi
-    - id: 1
-      name: ped
-    - id: 2
-      name: tri
-    - id: 3
-      name: car
-    - id: 4
-      name: sight
-    label_mapping:
-    - 0
-    - 1
-    - 0
-    - 0
-    - 3
-    - 4
-    - 0
-    - 2
-    - 2
+      - id: 0
+        name: bi
+      - id: 1
+        name: ped
+      - id: 2
+        name: tri
+      - id: 3
+        name: car
+      - id: 4
+        name: sight
+    # 依 model_labels 顺序映射到业务 ID；null 表示 NMS 后排除该模型类。
+    label_mapping: [0, 1, 0, 0, 3, 4, 0, 2, 2]
+    # 每个任务的张量依次为 reg、height、dim、rot(sin,cos)、vel(vx,vy)、heatmap logits。
     tasks:
-    - labels:
-      - 0
-      - 2
-      tensors:
-      - reg_0
-      - height_0
-      - dim_0
-      - rot_0
-      - vel_0
-      - hm_0
-    - labels:
-      - 1
-      tensors:
-      - reg_1
-      - height_1
-      - dim_1
-      - rot_1
-      - vel_1
-      - hm_1
-    - labels:
-      - 3
-      - 6
-      tensors:
-      - reg_2
-      - height_2
-      - dim_2
-      - rot_2
-      - vel_2
-      - hm_2
-    - labels:
-      - 4
-      tensors:
-      - reg_3
-      - height_3
-      - dim_3
-      - rot_3
-      - vel_3
-      - hm_3
-    - labels:
-      - 5
-      tensors:
-      - reg_4
-      - height_4
-      - dim_4
-      - rot_4
-      - vel_4
-      - hm_4
-    - labels:
-      - 7
-      - 8
-      tensors:
-      - reg_5
-      - height_5
-      - dim_5
-      - rot_5
-      - vel_5
-      - hm_5
+      - labels: [0, 2]
+        tensors: [reg_0, height_0, dim_0, rot_0, vel_0, hm_0]
+      - labels: [1]
+        tensors: [reg_1, height_1, dim_1, rot_1, vel_1, hm_1]
+      - labels: [3, 6]
+        tensors: [reg_2, height_2, dim_2, rot_2, vel_2, hm_2]
+      - labels: [4]
+        tensors: [reg_3, height_3, dim_3, rot_3, vel_3, hm_3]
+      - labels: [5]
+        tensors: [reg_4, height_4, dim_4, rot_4, vel_4, hm_4]
+      - labels: [7, 8]
+        tensors: [reg_5, height_5, dim_5, rot_5, vel_5, hm_5]
+  # 运行资源和候选解码设置；不改变模型训练几何。
   runtime:
-    device_id: 0
-    ego_frame_id: ego
+    # 容量上限；总点数/占用体素超限时拒绝，不静默裁掉整帧尾部。
     max_points: 300000
     max_voxels: 100000
+    # 每体素按输入顺序最多保留的点数，其均值形成 VFE 特征。
     max_points_per_voxel: 16
+    # 每任务候选上限；filter_then_topk 先做解码/几何过滤再取 Top-K。
     topk: 500
     topk_policy: filter_then_topk
+    # 候选置信度门槛，与 NMS 后最终阈值不同。
     decode_threshold: 0.1
+    # 进程可见 CUDA 设备序号；受 CUDA_VISIBLE_DEVICES 影响。
+    device_id: 0
+    # 点云 Header 与输出的 Ego FLU 坐标标识；改名不会变换 XYZ。
+    ego_frame_id: ego
   postprocess:
+    # iou_min_bev 为 BEV 交叠面积/较小面积；也支持 iou_bev、circle（平方距离 m²）。
     nms: iou_min_bev
+    # 模型类别划分为不重叠 NMS 分组，每个模型类恰好出现一次。
+    # pre_max/post_max 为抑制前后数量上限，threshold 单位取决于 nms。
     groups:
-    - labels:
-      - 0
-      - 1
-      - 2
-      - 3
-      - 4
-      - 5
-      - 6
-      - 7
-      - 8
-      threshold: 0.3
-      pre_max: 500
-      post_max: 50
-    class_thresholds:
-    - 0.52
-    - 0.63
-    - 0.55
-    - 0.6
-    - 0.5
-    - 0.1
-    - 0.47
-    - 0.4
-    - 0.6
+      - labels: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+        threshold: 0.3
+        pre_max: 500
+        post_max: 50
+    # 依 model_labels 顺序的逐模型类置信度门槛。
+    class_thresholds: [0.52, 0.63, 0.55, 0.6, 0.5, 0.1, 0.47, 0.4, 0.6]
+    # NMS 后最终输出置信度；benchmark --score-threshold 仅覆盖此值。
     final_threshold: 0.3
-    self_box:
-    - 0.7
-    - 0
-    - 0
-    - 1.8
-    - 1.4
-    - 0.2
-    - 0
+    # 自车过滤框 [cx,cy,cz,length,width,height,yaw]，位于模型坐标，单位米/弧度。
+    # 仅用于 BEV 交叠指标；不启用时同时删除 self_box/self_threshold。
+    self_box: [0.7, 0.0, 0.0, 1.8, 1.4, 0.2, 0.0]
+    # 与自车框交叠指标超过此值则抑制。
     self_threshold: 0.01
+# 跟踪器完整配置；组合自动绑定检测器实际类别表，因此不重复 object_classes。
+# 保留显式 class_mapping；检测与跟踪的 device_id、ego_frame_id 必须一致。
 tracker:
   schema_version: 2
   kind: grae_kf
+  # GRAE 与 GRAEKF 共享固定模型契约和两个 Engine，不共享跟踪状态。
   model:
+    # 相对整份 YAML 所在目录解析；Engine 必须匹配目标 GPU/TensorRT。
     spatial_engine: assets/grae_spatial.engine
     temporal_engine: assets/grae_temporal.engine
+    # 恰好一个动态 Profile，MIN/OPT/MAX 必须匹配实际 Engine。
+    # N 为检测数、M 为内部历史轨迹数；N=0 跳过网络，M=0 只执行 Spatial。
     profiles:
       N:
         min: 1
@@ -196,40 +130,68 @@ tracker:
         opt: 48
         max: 256
     feature_dimension: 128
-    classes:
-    - car
-    - pedestrian
-    - bicycle
-    - bus
-    - motorcycle
-    - trailer
-    - truck
-  runtime:
-    device_id: 0
-    ego_frame_id: ego
+    # 固定七类顺序与 feature_dimension=128，不能通过改配置扩展网络类别。
+    classes: [car, pedestrian, bicycle, bus, motorcycle, trailer, truck]
+  # 明确的业务名称→GRAE 模型类别；每个业务名恰好一次，null 为排除。
+  # 此映射仅示范当前业务定义，换类别表时需逐项确认；输出保留业务 ID。
+  class_mapping:
+    bi: bicycle
+    ped: pedestrian
+    tri: null
+    car: car
+    sight: car
+  # 仅控制对外完整历史快照，窗口 [t-duration,t)，不改变关联或内部轨迹寿命。
   history:
+    # 单位秒；0 关闭历史。每帧快照属于其自身 Ego，叠加前须按位姿变换。
     duration_sec: 6.0
   association:
+    # 检测 score 严格大于此值才进入高分优先关联。
     high_score_threshold: 0.24
+    # 高分/低分关联的代价上限 [0,1]，越大越宽松。
     high_score_cost_limit: 0.9
     low_score_cost_limit: 0.8
+    # 网络关联权重 [0,1]；距离项的权重为 1-weight。
     neural_affinity_weight: 0.5
+    # 距离项 exp(-distance/scale) 的尺度，米，必须为正。
     distance_scale_m: 1.0
   lifecycle:
+    # 未匹配检测 score 严格大于此值才新建轨迹。
     new_track_score_threshold: 0.12
+    # 最多保留 11 次连续漏检，第 12 次删除；按帧计数。
     max_missed_frames: 11
+    # 有效检测非空时，允许输出连续漏检的前几帧预测；不同于未来 CV 轨迹。
     prediction_output_frames: 1
+    # 漏检预测的输出分数乘数；不改变内部原始分数。
     predicted_score_scale: 0.1
+  # XY 恒速 KF，使用真实 dt；以下均为标准差，内部平方构造协方差。
+  # 位置观测噪声增大通常更平滑但更滞后；过程噪声增大通常更快跟随机动。
+  # 这些是示例起始值，效果须在实际序列验证；不附加速度平滑或强制归零。
   kalman:
+    # 过程加速度噪声，m/s²。
     acceleration_std_mps2: 2.0
+    # 检测中心位置观测噪声，m。
     position_measurement_std_m: 0.3
+    # 原始检测物理速度观测噪声，m/s；开启检测速度观测时生效。
     velocity_measurement_std_mps: 1.0
+    # 新轨迹初始位置不确定性，m。
     initial_position_std_m: 0.3
+    # 未知速度时的初始速度不确定性，m/s。
     initial_velocity_std_mps: 5.0
+    # false 仅用位置观测；新轨迹速度未知，第二次匹配校正后才发布速度。
     use_detection_velocity: false
+  runtime:
+    # 进程可见 CUDA 设备序号；组合时与 detector.runtime.device_id 相同。
+    device_id: 0
+    # 检测 Header、FrameContext 与输出使用相同 Ego 标识；每帧须提供有效位姿。
+    ego_frame_id: ego
+# 独立 CV 预测器；使用当前跟踪速度，不更改跟踪状态或历史。
 predictor:
   schema_version: 2
   kind: cv_predictor
+  # CPU 恒速外推：使用当前目标 XY 物理速度，Z 保持当前值；无跨帧状态。
+  # 坐标固定在基准 Ego(t)，不预测自车未来运动；未知速度保留 ID 但 points 为空。
   prediction:
+    # 未来时域，秒；0 关闭未来采样，不含当前时刻。
     horizon_sec: 6.0
+    # 未来采样频率，Hz，必须为正；6 秒/10 Hz 为 +0.1..+6 秒共 60 点。
     rate_hz: 10.0
